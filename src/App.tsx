@@ -1,0 +1,2811 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Session } from '@supabase/supabase-js'
+import {
+  LayoutDashboard, CalendarClock, Bell, MessageSquare, Users, UserRound, BadgeCheck,
+  CalendarRange, Clock3, ListTodo, FolderOpen, Palmtree, TriangleAlert, ShieldAlert,
+  FileText, ScrollText, Wallet, FileSignature, Receipt, Banknote, Sparkles, Building2,
+  Settings, KeyRound, Palette, Activity, Search, Sun, Moon, Menu, X, Plus, ChevronLeft,
+  ChevronRight, LogOut, Flame, HeartHandshake, GraduationCap, Landmark, Brain, Baby,
+  ShieldCheck, CheckCircle2, Send, UserPlus, Copy, Link2, Timer, Play, Square,
+  Trash2, Mail, ChevronDown, Megaphone, ArrowRight, type LucideIcon,
+} from 'lucide-react'
+import { supabase, isMockMode } from './lib/supabase'
+import {
+  organisations as mockOrgs, audit as mockAudit,
+  notifications as mockNotifications, invitations as mockInvitations,
+  shiftClocks as mockShiftClocks,
+} from './data/mock'
+import {
+  demoParticipants as ecoParticipants, demoWorkers as ecoWorkers, demoShifts as ecoShifts,
+  demoIncidents as ecoIncidents, demoCredentials, demoAnnouncements, demoActivity,
+  demoTasks, demoGoals, demoRisks, demoDocuments, demoMedications,
+} from './data/ecosystem'
+import { PAGES, PAGE_GROUPS, pageById } from './pages/registry'
+import { GenericPage } from './pages/GenericPage'
+import {
+  Tabs, ProgressBar, ProgressRing, Donut, BarChart, HBars, Timeline, Checklist,
+  InfoCard, DetailRow, Drawer, Breadcrumbs, Avatar, SeverityMatrix, money,
+} from './components/widgets'
+
+const SECTORS = [
+  ['disability', 'Disability / NDIS'], ['aged_home_care', 'Aged & home care'],
+  ['mental_health', 'Mental health'], ['youth', 'Youth'], ['family', 'Family'],
+  ['security', 'Security'], ['other', 'Other'],
+] as const
+const sectorLabel = (s?: string | null) => SECTORS.find(([v]) => v === s)?.[1] ?? s ?? '—'
+const roleLabel = (r: string) => r.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+
+type Org = { id: string; name: string; slug: string; sector: string; status: string; users?: number; participants?: number }
+type Membership = { organisation_id: string; role: string; organisations: Org | null }
+type Participant = { id: string; organisation_id?: string; display_name: string; sector: string | null; risk_level: string | null; notes: string | null; created_at: string; status?: string; goal?: string }
+type Shift = { id: string; organisation_id?: string; participant_id: string | null; worker_id?: string | null; worker_name?: string; starts_at: string; ends_at: string; status: string; location: string | null }
+type Incident = { id: string; organisation_id?: string; title: string; description: string | null; severity: string; status: string; participant_id: string | null; created_at: string }
+type Notification = { id: string; title: string; body: string | null; read_at: string | null; created_at: string }
+type AuditRow = { id: string; actor?: string; actor_id?: string | null; action: string; entity: string | null; risk: string; created_at: string }
+type Worker = { id: string; name: string; role: string; status: string; credentials: string; hours: number }
+type Member = { id: string; user_id: string; organisation_id: string; role: string; name: string; email: string; status: string; credentials: string; hours: number }
+type Invitation = { id: string; organisation_id: string; email: string; role: string; token: string; status: string; invited_by?: string | null; expires_at: string; created_at: string }
+type ShiftClock = { id: string; organisation_id: string; shift_id: string; worker_id: string; clock_in: string; clock_out: string | null; clock_in_note: string | null; clock_out_note: string | null; created_at: string }
+type InviteInfo = { organisation_name: string; role: string; email: string; status: string; expires_at: string }
+const APP_ROLES = ['developer', 'org_admin', 'coordinator', 'support_worker', 'participant', 'family'] as const
+const DEMO_ME = 'demo-me'
+type Toast = { id: number; kind: 'success' | 'error'; text: string }
+
+const fmtDT = (iso: string) => new Date(iso).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })
+const fmtDay = (d: Date) => d.toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })
+const slugify = (n: string) => n.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'organisation'
+const initials = (n: string) => n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase() || 'FS'
+const cap = (s: string) => s.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
+const inviteLink = (token: string) => `${window.location.origin}/?invite=${encodeURIComponent(token)}`
+function newInviteToken() {
+  const bytes = new Uint8Array(32)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+const fmtElapsed = (fromIso: string, nowMs: number) => {
+  const mins = Math.max(0, Math.floor((nowMs - new Date(fromIso).getTime()) / 60000))
+  const h = Math.floor(mins / 60); const m = mins % 60
+  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`
+}
+
+const HEROES: Record<string, string> = {
+  dashboard: 'linear-gradient(120deg,#172554,#1d4ed8 55%,#0891b2)',
+  incidents: 'linear-gradient(120deg,#7f1d1d,#dc2626 55%,#ea580c)',
+  funding: 'linear-gradient(120deg,#042f2e,#0f766e 55%,#16a34a)',
+  ai: 'linear-gradient(120deg,#020617,#1e293b 60%,#334155)',
+  training: 'linear-gradient(120deg,#3b0764,#7c3aed 60%,#4f46e5)',
+  default: 'linear-gradient(120deg,#1e3a8a,#2563eb 55%,#06b6d4)',
+}
+function LogoMark({ size = 40 }: { size?: number }) {
+  return (
+    <div className="rounded-2xl flex items-center justify-center shrink-0 text-white font-black"
+      style={{ width: size, height: size, background: 'linear-gradient(135deg,#f59e0b,#f97316)', boxShadow: '0 8px 18px rgba(245,158,11,.4)', fontSize: size * 0.42 }}>
+      <Flame size={size * 0.58} strokeWidth={2.4} />
+    </div>
+  )
+}
+function Hero({ gradient, eyebrow, title, subtitle, stats, cta }: {
+  gradient: string; eyebrow?: string; title: string; subtitle: string
+  stats?: { label: string; value: string | number }[]
+  cta?: { label: string; onClick: () => void }
+}) {
+  return (
+    <section className="hero p-6 sm:p-8" style={{ background: gradient }}>
+      <div className="relative z-10 flex flex-wrap items-end justify-between gap-5">
+        <div className="min-w-[240px] flex-1">
+          {eyebrow && <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-white/70">{eyebrow}</div>}
+          <h1 className="text-2xl sm:text-3xl font-black mt-1 leading-tight">{title}</h1>
+          <p className="text-white/85 mt-2 max-w-xl text-[15px]">{subtitle}</p>
+          {cta && <button className="btn-white mt-5" onClick={cta.onClick}><Plus size={17} />{cta.label}</button>}
+        </div>
+        {stats && stats.length > 0 && (
+          <div className="flex flex-wrap gap-3">
+            {stats.map((s) => (
+              <div key={s.label} className="hero-stat min-w-[104px]">
+                <div className="text-2xl font-black leading-none">{s.value}</div>
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-white/75 mt-1.5">{s.label}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+function Kpi({ icon: Icon, chip, label, value, sub }: { icon: LucideIcon; chip: string; label: string; value: string | number; sub: string }) {
+  return (
+    <div className="card card-top p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>{label}</div>
+          <div className="text-[32px] font-black leading-tight mt-1">{value}</div>
+          <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{sub}</div>
+        </div>
+        <div className="rounded-2xl p-3 shrink-0" style={{ background: chip }}><Icon size={22} color="#1e3a8a" /></div>
+      </div>
+    </div>
+  )
+}
+function Badge({ text, tone }: { text: string; tone: 'blue' | 'green' | 'amber' | 'red' | 'purple' | 'slate' }) {
+  const map = {
+    blue: ['#dbeafe', '#1d4ed8'], green: ['#dcfce7', '#15803d'], amber: ['#fef3c7', '#b45309'],
+    red: ['#fee2e2', '#b91c1c'], purple: ['#ede9fe', '#6d28d9'], slate: ['#e2e8f0', '#475569'],
+  } as const
+  const [bg, fg] = map[tone]
+  return <span className="badge" style={{ background: bg, color: fg }}>{text}</span>
+}
+const riskTone = (r?: string | null) => (r === 'high' || r === 'critical' ? 'red' : r === 'medium' ? 'amber' : 'green') as 'red' | 'amber' | 'green'
+const statusTone = (s: string) =>
+  /confirm|active|closed|completed|approved|accepted/i.test(s) ? 'green' as const
+  : /cover|open|high|critical|revoked|expired|cancelled/i.test(s) ? 'red' as const
+  : /review|scheduled|setup|leave|pending|in_progress/i.test(s) ? 'amber' as const : 'blue' as const
+
+function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: React.ReactNode; footer: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-label={title}>
+      <button aria-label="Close" className="absolute inset-0 bg-slate-950/55" onClick={onClose} />
+      <div className="modal-panel relative w-full max-w-lg rounded-3xl flex flex-col max-h-[92vh]" style={{ background: 'var(--surface)', color: 'var(--text)', boxShadow: '0 30px 70px rgba(0,0,0,.35)' }}>
+        <div className="flex items-center justify-between px-6 py-4 border-b" style={{ borderColor: 'var(--border)' }}>
+          <h2 className="text-lg font-extrabold">{title}</h2>
+          <button className="btn-ghost !p-2" onClick={onClose} aria-label="Close dialog"><X size={18} /></button>
+        </div>
+        <div className="px-6 py-5 overflow-y-auto">{children}</div>
+        <div className="px-6 py-4 border-t flex flex-wrap justify-end gap-3" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)', borderRadius: '0 0 24px 24px' }}>{footer}</div>
+      </div>
+    </div>
+  )
+}
+function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>{label}</span>
+      <div className="mt-1.5">{children}</div>
+      {error && <span className="block text-[13px] font-medium text-red-600 mt-1.5">{error}</span>}
+    </label>
+  )
+}
+function Empty({ title, sub }: { title: string; sub: string }) {
+  return (
+    <div className="card p-8 text-center">
+      <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center" style={{ background: '#dbeafe' }}>
+        <HeartHandshake size={26} color="#2563eb" />
+      </div>
+      <div className="font-extrabold mt-4">{title}</div>
+      <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>{sub}</p>
+    </div>
+  )
+}
+
+export default function App() {
+  const sb = supabase
+  const [page, setPage] = useState('dashboard')
+  const [session, setSession] = useState<Session | null>(null)
+  const [authReady, setAuthReady] = useState(isMockMode)
+  const [demoMode, setDemoMode] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [loadingData, setLoadingData] = useState(false)
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => (localStorage.getItem('fs-theme') as 'light' | 'dark') || 'light')
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [paletteQuery, setPaletteQuery] = useState('')
+  const [modal, setModal] = useState<null | 'participant' | 'shift' | 'incident' | 'org' | 'invite' | 'remove-member'>(null)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  // Invite token: captured from ?invite= on load, kept across sign-up/sign-in.
+  const [inviteToken, setInviteToken] = useState<string>(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get('invite')
+    if (fromUrl) {
+      localStorage.setItem('fs-invite', fromUrl)
+      const url = new URL(window.location.href)
+      url.searchParams.delete('invite')
+      window.history.replaceState({}, '', url.toString())
+      return fromUrl
+    }
+    return localStorage.getItem('fs-invite') ?? ''
+  })
+  const [inviteInfo, setInviteInfo] = useState<InviteInfo | null>(null)
+  const [inviteError, setInviteError] = useState('')
+  const [inviteBusy, setInviteBusy] = useState(false)
+
+  const toast = useCallback((kind: Toast['kind'], text: string) => {
+    const id = Date.now() + Math.random()
+    setToasts((t) => [...t, { id, kind, text }])
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5200)
+  }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('fs-theme', theme)
+  }, [theme])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen((o) => !o) }
+      if (e.key === 'Escape') { setPaletteOpen(false); setModal(null); setSidebarOpen(false) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // live data
+  const [memberships, setMemberships] = useState<Membership[]>([])
+  const [liveParticipants, setLiveParticipants] = useState<Participant[]>([])
+  const [liveShifts, setLiveShifts] = useState<Shift[]>([])
+  const [liveIncidents, setLiveIncidents] = useState<Incident[]>([])
+  const [liveNotifications, setLiveNotifications] = useState<Notification[]>([])
+  const [liveAudit, setLiveAudit] = useState<AuditRow[]>([])
+  const [liveMembers, setLiveMembers] = useState<Member[]>([])
+  const [liveInvitations, setLiveInvitations] = useState<Invitation[]>([])
+  const [liveClocks, setLiveClocks] = useState<ShiftClock[]>([])
+  const [teamWarning, setTeamWarning] = useState('')
+  // demo data (local copies so demo actions work, never touches live)
+  const [demoOrgs, setDemoOrgs] = useState<Org[]>(mockOrgs)
+  const [demoParticipants, setDemoParticipants] = useState<Participant[]>(ecoParticipants as unknown as Participant[])
+  const [demoShifts, setDemoShifts] = useState<Shift[]>(ecoShifts as unknown as Shift[])
+  const [demoIncidents, setDemoIncidents] = useState<Incident[]>(ecoIncidents as unknown as Incident[])
+  const [demoNotifications, setDemoNotifications] = useState<Notification[]>(mockNotifications as Notification[])
+  const [demoMembers, setDemoMembers] = useState<Member[]>(() => [
+    ...mockOrgs.filter((o) => o.id !== 'org-brocare').map((o) => ({
+      id: `mem-me-${o.id}`, user_id: DEMO_ME, organisation_id: o.id, role: 'org_admin',
+      name: 'Michael (Demo)', email: 'michael@example.com', status: 'active',
+      credentials: 'WWVP · First Aid', hours: 20,
+    })),
+    ...ecoWorkers.map((w) => ({
+      id: `mem-${w.id}`, user_id: w.user_id, organisation_id: w.organisation_id, role: w.app_role,
+      name: w.name, email: w.email, status: w.status,
+      credentials: demoCredentials.filter((c) => c.worker_id === w.id).slice(0, 2).map((c) => c.type).join(' · ') || 'Credentials pending',
+      hours: w.hours,
+    })),
+  ])
+  const [demoInvitations, setDemoInvitations] = useState<Invitation[]>(mockInvitations as Invitation[])
+  const [demoClocks, setDemoClocks] = useState<ShiftClock[]>(mockShiftClocks as ShiftClock[])
+  const [orgId, setOrgId] = useState<string>(() => localStorage.getItem('fs-org') ?? '')
+
+  const live = !!supabase && !!session && !demoMode
+  const demo = !live
+  const myOrgs: Org[] = useMemo(
+    () => (live ? memberships.map((m) => m.organisations).filter((o): o is Org => !!o) : demoOrgs),
+    [live, memberships, demoOrgs],
+  )
+  const currentOrg = myOrgs.find((o) => o.id === orgId) ?? myOrgs[0]
+  const myRole = live ? memberships.find((m) => m.organisation_id === currentOrg?.id)?.role ?? '' : 'org_admin'
+  const canWrite = ['developer', 'org_admin', 'coordinator'].includes(myRole)
+  const isAdmin = ['developer', 'org_admin'].includes(myRole)
+  const userName = live
+    ? (session!.user.user_metadata?.full_name as string) || session!.user.email?.split('@')[0] || 'User'
+    : 'Michael (Demo)'
+  const firstName = userName.split(/\s+/)[0]
+
+  const participants = useMemo(
+    () => (live ? liveParticipants : demoParticipants.filter((p) => p.organisation_id === currentOrg?.id)),
+    [live, liveParticipants, demoParticipants, currentOrg?.id],
+  )
+  const shifts = useMemo(
+    () => (live ? liveShifts : demoShifts.filter((s) => s.organisation_id === currentOrg?.id)),
+    [live, liveShifts, demoShifts, currentOrg?.id],
+  )
+  const incidents = useMemo(
+    () => (live ? liveIncidents : demoIncidents.filter((i) => i.organisation_id === currentOrg?.id)),
+    [live, liveIncidents, demoIncidents, currentOrg?.id],
+  )
+  const notifications = live ? liveNotifications : demoNotifications
+  const audit = live ? liveAudit : (mockAudit as AuditRow[])
+  const unread = notifications.filter((n) => !n.read_at).length
+  const members: Member[] = useMemo(
+    () => (live ? liveMembers : demoMembers.filter((m) => m.organisation_id === currentOrg?.id)),
+    [live, liveMembers, demoMembers, currentOrg?.id],
+  )
+  const workers: Worker[] = useMemo(
+    () => members.map((m) => ({
+      id: m.user_id, name: m.name, role: roleLabel(m.role), status: m.status,
+      credentials: m.credentials, hours: m.hours,
+    })),
+    [members],
+  )
+  const invitations = useMemo(
+    () => (live ? liveInvitations : demoInvitations.filter((i) => i.organisation_id === currentOrg?.id)),
+    [live, liveInvitations, demoInvitations, currentOrg?.id],
+  )
+  const pendingInvitations = invitations.filter(
+    (i) => i.status === 'pending' && new Date(i.expires_at) > new Date(),
+  )
+  const clocks = useMemo(
+    () => (live ? liveClocks : demoClocks.filter((c) => c.organisation_id === currentOrg?.id)),
+    [live, liveClocks, demoClocks, currentOrg?.id],
+  )
+  const openClocks = clocks.filter((c) => !c.clock_out)
+  const myUserId = live ? session!.user.id : DEMO_ME
+  const canInvite = ['developer', 'org_admin', 'coordinator'].includes(myRole)
+  const memberName = useCallback(
+    (userId: string | null | undefined) => members.find((m) => m.user_id === userId)?.name ?? 'Unassigned',
+    [members],
+  )
+  const openClockFor = useCallback(
+    (shiftId: string) => openClocks.find((c) => c.shift_id === shiftId && c.worker_id === myUserId),
+    [openClocks, myUserId],
+  )
+  const myOpenClock = openClocks.find((c) => c.worker_id === myUserId)
+  const participantName = useCallback(
+    (id: string | null) => participants.find((p) => p.id === id)?.display_name ?? (id ? 'Participant' : '—'),
+    [participants],
+  )
+  const openIncidents = incidents.filter((i) => i.status === 'open').length
+  const upcomingShifts = shifts.filter((s) => new Date(s.ends_at) >= new Date()).sort((a, b) => a.starts_at.localeCompare(b.starts_at))
+
+  // ---- auth ----
+  useEffect(() => {
+    if (!supabase) return
+    supabase.auth.getSession().then(({ data }) => { setSession(data.session); setAuthReady(true) })
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
+      setSession(s); setAuthReady(true)
+      if (s) setDemoMode(false)
+    })
+    return () => sub.subscription.unsubscribe()
+  }, [])
+
+  const ensureProfile = useCallback(async (s: Session) => {
+    if (!sb) return
+    const { error } = await sb.from('profiles').upsert(
+      { id: s.user.id, email: s.user.email ?? '', full_name: (s.user.user_metadata?.full_name as string) || null },
+      { onConflict: 'id', ignoreDuplicates: true },
+    )
+    if (error) throw new Error(`Could not create your profile (${error.message}). Has migration 0002 been run in the Supabase SQL Editor?`)
+  }, [sb])
+
+  const loadMemberships = useCallback(async (s: Session) => {
+    if (!sb) return
+    await ensureProfile(s)
+    const { data, error } = await sb.from('memberships')
+      .select('organisation_id, role, organisations(id, name, slug, sector, status)')
+      .eq('user_id', s.user.id)
+    if (error) throw new Error(error.message)
+    setMemberships((data ?? []) as unknown as Membership[])
+  }, [sb, ensureProfile])
+
+  useEffect(() => {
+    if (!session) { setMemberships([]); return }
+    loadMemberships(session).catch((e) => toast('error', String(e.message ?? e)))
+  }, [session, loadMemberships, toast])
+  useEffect(() => { if (currentOrg) localStorage.setItem('fs-org', currentOrg.id) }, [currentOrg])
+
+  const loadOrgData = useCallback(async () => {
+    if (!sb || !currentOrg || !session) return
+    setLoadingData(true)
+    try {
+      const [p, sh, inc, notif, aud, mem, inv, clk] = await Promise.all([
+        sb.from('participants').select('*').eq('organisation_id', currentOrg.id).order('created_at'),
+        sb.from('shifts').select('*').eq('organisation_id', currentOrg.id).order('starts_at'),
+        sb.from('incidents').select('*').eq('organisation_id', currentOrg.id).order('created_at', { ascending: false }),
+        sb.from('notifications').select('*').eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(30),
+        sb.from('audit_log').select('*').eq('organisation_id', currentOrg.id).order('created_at', { ascending: false }).limit(50),
+        sb.from('memberships').select('id, user_id, organisation_id, role').eq('organisation_id', currentOrg.id),
+        sb.from('invitations').select('*').eq('organisation_id', currentOrg.id).order('created_at', { ascending: false }),
+        sb.from('shift_clocks').select('*').eq('organisation_id', currentOrg.id).order('clock_in', { ascending: false }).limit(100),
+      ])
+      const firstError = [p, sh, inc, notif, aud].find((r) => r.error)?.error
+      if (firstError) toast('error', firstError.message)
+      // Team/invite/clock tables arrive with migration 0003 — degrade with a
+      // clear hint instead of breaking the whole dashboard if it isn't run yet.
+      const teamError = [mem, inv, clk].find((r) => r.error)?.error
+      setTeamWarning(teamError
+        ? 'Team invites and clock in/out need supabase/migrations/0003_invites_clock.sql run in the Supabase SQL Editor.'
+        : '')
+      setLiveParticipants((p.data ?? []) as Participant[])
+      setLiveShifts((sh.data ?? []) as Shift[])
+      setLiveIncidents((inc.data ?? []) as Incident[])
+      setLiveNotifications((notif.data ?? []) as Notification[])
+      setLiveAudit((aud.data ?? []) as AuditRow[])
+      setLiveInvitations((inv.data ?? []) as Invitation[])
+      setLiveClocks((clk.data ?? []) as ShiftClock[])
+      const memberRows = (mem.data ?? []) as { id: string; user_id: string; organisation_id: string; role: string }[]
+      if (memberRows.length) {
+        const { data: profiles } = await sb.from('profiles')
+          .select('id, email, full_name')
+          .in('id', memberRows.map((m) => m.user_id))
+        const byId = new Map((profiles ?? []).map((pr) => [pr.id as string, pr]))
+        setLiveMembers(memberRows.map((m) => {
+          const pr = byId.get(m.user_id)
+          return {
+            ...m,
+            name: (pr?.full_name as string) || (pr?.email as string)?.split('@')[0] || 'Team member',
+            email: (pr?.email as string) || '',
+            status: 'active', credentials: 'Credentials on roadmap', hours: 0,
+          }
+        }))
+      } else {
+        setLiveMembers([])
+      }
+    } finally { setLoadingData(false) }
+  }, [sb, currentOrg, session, toast])
+
+  useEffect(() => { if (live && currentOrg) loadOrgData() }, [live, currentOrg?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!openClocks.length) return
+    const t = setInterval(() => setNowMs(Date.now()), 30000)
+    return () => clearInterval(t)
+  }, [openClocks.length])
+
+  async function run(fn: () => Promise<void>, success?: string) {
+    setBusy(true)
+    try { await fn(); if (success) toast('success', success) }
+    catch (e) { toast('error', e instanceof Error ? e.message : String(e)); throw e }
+    finally { setBusy(false) }
+  }
+
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signup')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [fullName, setFullName] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [authNotice, setAuthNotice] = useState('')
+
+  async function handleAuth(e: React.FormEvent) {
+    e.preventDefault()
+    if (!sb) return
+    setAuthError(''); setAuthNotice('')
+    if (!/^\S+@\S+\.\S+$/.test(email)) { setAuthError('Enter a valid email address.'); return }
+    if (password.length < 6) { setAuthError('Password must be at least 6 characters.'); return }
+    setBusy(true)
+    try {
+      if (authMode === 'signup') {
+        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: fullName } } })
+        if (error) throw new Error(error.message)
+        if (!data.session) {
+          setAuthNotice(`Account created for ${email}. Check your inbox and click the confirmation link, then come back and sign in.`)
+          setAuthMode('signin')
+        }
+      } else {
+        const { error } = await sb.auth.signInWithPassword({ email, password })
+        if (error) throw new Error(error.message)
+      }
+    } catch (err) { setAuthError(err instanceof Error ? err.message : String(err)) }
+    finally { setBusy(false) }
+  }
+
+  // ---- create organisation (live + demo) ----
+  const [orgName, setOrgName] = useState('')
+  const [orgSector, setOrgSector] = useState('disability')
+  const [orgError, setOrgError] = useState('')
+  async function createOrganisation() {
+    if (orgName.trim().length < 2) { setOrgError('Organisation name needs at least 2 characters.'); return }
+    setOrgError('')
+    try {
+      await run(async () => {
+        if (demo) {
+          const org: Org = { id: `org-${Date.now()}`, name: orgName.trim(), slug: slugify(orgName), sector: orgSector, status: 'active', users: 1, participants: 0 }
+          setDemoOrgs((o) => [...o, org]); setOrgId(org.id)
+        } else if (sb && session) {
+          await ensureProfile(session)
+          const id = crypto.randomUUID()
+          const { error: orgErr } = await sb.from('organisations').insert({
+            id, name: orgName.trim(), slug: `${slugify(orgName)}-${id.slice(0, 6)}`, sector: orgSector, created_by: session.user.id,
+          })
+          if (orgErr) throw new Error(`${orgErr.message} — if this mentions row-level security or created_by, run supabase/migrations/0002_bootstrap_policies.sql in the Supabase SQL Editor first.`)
+          const { error: memErr } = await sb.from('memberships').insert({ organisation_id: id, user_id: session.user.id, role: 'org_admin' })
+          if (memErr) throw new Error(memErr.message)
+          await loadMemberships(session)
+          setOrgId(id)
+        }
+        setOrgName(''); setModal(null); setPage('dashboard')
+      }, 'Organisation created — you are its Org Admin.')
+    } catch { /* toast already shown; keep modal open */ }
+  }
+
+  // ---- add participant / shift / incident ----
+  const [pName, setPName] = useState(''); const [pRisk, setPRisk] = useState('low'); const [pNotes, setPNotes] = useState(''); const [pError, setPError] = useState('')
+  async function addParticipant() {
+    if (pName.trim().length < 2) { setPError('Enter the participant’s name (at least 2 characters).'); return }
+    setPError('')
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoParticipants((list) => [...list, {
+            id: `p-${Date.now()}`, organisation_id: currentOrg!.id, display_name: pName.trim(),
+            sector: currentOrg!.sector, risk_level: pRisk, notes: pNotes.trim() || null,
+            status: 'active', goal: 'Goals to be set', created_at: new Date().toISOString(),
+          }])
+        } else if (sb && currentOrg) {
+          const { error } = await sb.from('participants').insert({
+            organisation_id: currentOrg.id, display_name: pName.trim(), sector: currentOrg.sector,
+            risk_level: pRisk, notes: pNotes.trim() || null,
+          })
+          if (error) throw new Error(error.message)
+          await loadOrgData()
+        }
+        setPName(''); setPNotes(''); setModal(null)
+      }, demo ? 'Participant added to the demo.' : 'Participant added.')
+    } catch { /* keep modal open */ }
+  }
+
+  const [sParticipant, setSParticipant] = useState(''); const [sWorker, setSWorker] = useState(''); const [sStart, setSStart] = useState(''); const [sEnd, setSEnd] = useState(''); const [sLocation, setSLocation] = useState(''); const [sError, setSError] = useState('')
+  async function addShift() {
+    if (!sStart || !sEnd) { setSError('Choose both a start and an end time.'); return }
+    if (new Date(sEnd) <= new Date(sStart)) { setSError('Shift end must be after shift start.'); return }
+    setSError('')
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoShifts((list) => [...list, {
+            id: `s-${Date.now()}`, organisation_id: currentOrg!.id, participant_id: sParticipant || null,
+            worker_id: sWorker || null, worker_name: sWorker ? memberName(sWorker) : 'Unassigned',
+            starts_at: new Date(sStart).toISOString(), ends_at: new Date(sEnd).toISOString(),
+            status: sWorker ? 'scheduled' : 'cover needed', location: sLocation.trim() || null,
+          }])
+        } else if (sb && currentOrg && session) {
+          const { error } = await sb.from('shifts').insert({
+            organisation_id: currentOrg.id, participant_id: sParticipant || null, worker_id: sWorker || null,
+            starts_at: new Date(sStart).toISOString(), ends_at: new Date(sEnd).toISOString(),
+            location: sLocation.trim() || null, status: 'scheduled',
+          })
+          if (error) throw new Error(error.message)
+          await loadOrgData()
+        }
+        setSLocation(''); setModal(null)
+      }, demo ? 'Shift added to the demo roster.' : 'Shift added to the roster.')
+    } catch { /* keep modal open */ }
+  }
+
+  const [iTitle, setITitle] = useState(''); const [iSeverity, setISeverity] = useState('low'); const [iDesc, setIDesc] = useState(''); const [iParticipant, setIParticipant] = useState(''); const [iError, setIError] = useState('')
+  async function reportIncident() {
+    if (iTitle.trim().length < 4) { setIError('Give the incident a clear title (at least 4 characters).'); return }
+    setIError('')
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoIncidents((list) => [{
+            id: `i-${Date.now()}`, organisation_id: currentOrg!.id, participant_id: iParticipant || null,
+            title: iTitle.trim(), description: iDesc.trim() || null, severity: iSeverity, status: 'open',
+            created_at: new Date().toISOString(),
+          }, ...list])
+        } else if (sb && currentOrg && session) {
+          const { error } = await sb.from('incidents').insert({
+            organisation_id: currentOrg.id, participant_id: iParticipant || null, reported_by: session.user.id,
+            title: iTitle.trim(), description: iDesc.trim() || null, severity: iSeverity,
+          })
+          if (error) throw new Error(error.message)
+          await loadOrgData()
+        }
+        setITitle(''); setIDesc(''); setModal(null)
+      }, demo ? 'Incident reported in the demo.' : 'Incident reported.')
+    } catch { /* keep modal open */ }
+  }
+
+  async function markRead(n: Notification) {
+    if (n.read_at) return
+    if (demo) {
+      setDemoNotifications((list) => list.map((x) => (x.id === n.id ? { ...x, read_at: new Date().toISOString() } : x)))
+      return
+    }
+    if (!sb) return
+    const { error } = await sb.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', n.id)
+    if (error) toast('error', error.message); else loadOrgData()
+  }
+
+
+  // ---- worker invites, roles, clock in/out ----
+  const [invEmail, setInvEmail] = useState('')
+  const [invRole, setInvRole] = useState('support_worker')
+  const [invError, setInvError] = useState('')
+  const [createdInvite, setCreatedInvite] = useState<Invitation | null>(null)
+  const [memberToRemove, setMemberToRemove] = useState<Member | null>(null)
+  const [clockNotes, setClockNotes] = useState<Record<string, string>>({})
+
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast('success', `${label} copied — send it to your worker however you like.`)
+    } catch {
+      toast('error', 'Copy failed — select the link and copy it manually.')
+    }
+  }
+
+  async function createInvite() {
+    if (!/^\S+@\S+\.\S+$/.test(invEmail.trim())) { setInvError('Enter a valid email address for the invitee.'); return }
+    if (members.some((m) => m.email.toLowerCase() === invEmail.trim().toLowerCase())) {
+      setInvError('That person is already a member of this organisation.'); return
+    }
+    if (pendingInvitations.some((i) => i.email.toLowerCase() === invEmail.trim().toLowerCase())) {
+      setInvError('There is already a pending invite for that email — revoke it first to re-invite.'); return
+    }
+    setInvError('')
+    try {
+      await run(async () => {
+        const token = newInviteToken()
+        if (demo) {
+          const inv: Invitation = {
+            id: `inv-${Date.now()}`, organisation_id: currentOrg!.id, email: invEmail.trim().toLowerCase(),
+            role: invRole, token, status: 'pending', invited_by: DEMO_ME,
+            expires_at: new Date(Date.now() + 14 * 86400_000).toISOString(), created_at: new Date().toISOString(),
+          }
+          setDemoInvitations((list) => [inv, ...list])
+          setCreatedInvite(inv)
+        } else if (sb && currentOrg && session) {
+          const { data, error } = await sb.from('invitations').insert({
+            organisation_id: currentOrg.id, email: invEmail.trim().toLowerCase(),
+            role: invRole, token, invited_by: session.user.id,
+          }).select('*').single()
+          if (error) throw new Error(error.message)
+          setCreatedInvite(data as Invitation)
+          await loadOrgData()
+        }
+        setInvEmail('')
+      }, demo ? 'Demo invite created — copy the link below.' : 'Invite created — copy the link and send it to your worker.')
+    } catch { /* keep modal open */ }
+  }
+
+  async function revokeInvite(inv: Invitation) {
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoInvitations((list) => list.map((i) => (i.id === inv.id ? { ...i, status: 'revoked' } : i)))
+        } else if (sb) {
+          const { error } = await sb.from('invitations').update({ status: 'revoked' }).eq('id', inv.id)
+          if (error) throw new Error(error.message)
+          await loadOrgData()
+        }
+      }, `Invite for ${inv.email} revoked.`)
+    } catch { /* toast shown */ }
+  }
+
+  const adminCount = members.filter((m) => ['developer', 'org_admin'].includes(m.role)).length
+  async function changeMemberRole(member: Member, role: string) {
+    if (member.user_id === myUserId) { toast('error', 'You can’t change your own role — ask another admin.'); return }
+    if (['developer', 'org_admin'].includes(member.role) && !['developer', 'org_admin'].includes(role) && adminCount <= 1) {
+      toast('error', 'This is the last admin — promote someone else before demoting them.'); return
+    }
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoMembers((list) => list.map((m) => (m.id === member.id ? { ...m, role } : m)))
+        } else if (sb) {
+          const { error } = await sb.from('memberships').update({ role }).eq('id', member.id)
+          if (error) throw new Error(error.message)
+          await loadOrgData()
+        }
+      }, `${member.name} is now ${roleLabel(role)}.`)
+    } catch { /* toast shown */ }
+  }
+
+  async function removeMember(member: Member) {
+    if (member.user_id === myUserId) { toast('error', 'You can’t remove yourself.'); return }
+    if (['developer', 'org_admin'].includes(member.role) && adminCount <= 1) {
+      toast('error', 'This is the last admin — promote someone else before removing them.'); return
+    }
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoMembers((list) => list.filter((m) => m.id !== member.id))
+        } else if (sb) {
+          const { error } = await sb.from('memberships').delete().eq('id', member.id)
+          if (error) throw new Error(error.message)
+          await loadOrgData()
+        }
+        setMemberToRemove(null); setModal(null)
+      }, `${member.name} removed from ${currentOrg?.name}.`)
+    } catch { /* toast shown */ }
+  }
+
+  // Accept-invite preview once signed in (live) or in demo mode.
+  useEffect(() => {
+    if (!inviteToken) { setInviteInfo(null); return }
+    if (demo) {
+      const inv = demoInvitations.find((i) => i.token === inviteToken)
+      if (inv) {
+        setInviteInfo({
+          organisation_name: demoOrgs.find((o) => o.id === inv.organisation_id)?.name ?? 'Organisation',
+          role: inv.role, email: inv.email,
+          status: inv.status === 'pending' && new Date(inv.expires_at) <= new Date() ? 'expired' : inv.status,
+          expires_at: inv.expires_at,
+        })
+        setInviteError('')
+      } else {
+        setInviteInfo(null)
+        setInviteError('Invitation not found in the demo. Create one under People → Workers, or sign in to accept a live invite.')
+      }
+      return
+    }
+    if (!sb || !session) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        await ensureProfile(session)
+        const { data, error } = await sb.rpc('get_invitation', { invite_token: inviteToken })
+        if (cancelled) return
+        if (error) throw new Error(error.message)
+        const row = Array.isArray(data) ? data[0] : data
+        if (!row) {
+          setInviteInfo(null)
+          setInviteError('Invitation not found. Check the link, or ask your coordinator for a new invite.')
+        } else {
+          setInviteInfo(row as InviteInfo)
+          setInviteError('')
+        }
+      } catch (e) {
+        if (!cancelled) setInviteError(e instanceof Error ? e.message : String(e))
+      }
+    })()
+    return () => { cancelled = true }
+  }, [inviteToken, demo, session]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  function clearInvite() {
+    localStorage.removeItem('fs-invite')
+    setInviteToken(''); setInviteInfo(null); setInviteError('')
+  }
+
+  async function acceptInvite() {
+    if (!inviteToken) return
+    setInviteBusy(true)
+    try {
+      if (demo) {
+        const inv = demoInvitations.find((i) => i.token === inviteToken)
+        if (!inv) throw new Error('Invitation not found in the demo.')
+        if (inv.status !== 'pending') throw new Error(`This invitation is ${inv.status}.`)
+        if (new Date(inv.expires_at) <= new Date()) throw new Error('This invitation has expired.')
+        setDemoInvitations((list) => list.map((i) => (i.id === inv.id ? { ...i, status: 'accepted' } : i)))
+        setOrgId(inv.organisation_id)
+        toast('success', `Demo invite accepted — welcome to ${inviteInfo?.organisation_name ?? 'the organisation'} as ${roleLabel(inv.role)}.`)
+      } else if (sb && session) {
+        await ensureProfile(session)
+        const { data, error } = await sb.rpc('accept_invitation', { invite_token: inviteToken })
+        if (error) throw new Error(error.message)
+        await loadMemberships(session)
+        if (typeof data === 'string') setOrgId(data)
+        toast('success', `Invite accepted — welcome to ${inviteInfo?.organisation_name ?? 'your organisation'} as ${roleLabel(inviteInfo?.role ?? 'member')}.`)
+      }
+      clearInvite()
+      setPage('dashboard')
+    } catch (e) {
+      setInviteError(e instanceof Error ? e.message : String(e))
+    } finally { setInviteBusy(false) }
+  }
+
+  async function clockIn(shift: Shift) {
+    if (myOpenClock) {
+      toast('error', 'You are already clocked in to another shift — clock out first.')
+      return
+    }
+    const note = clockNotes[shift.id]?.trim() || null
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoClocks((list) => [{
+            id: `c-${Date.now()}`, organisation_id: currentOrg!.id, shift_id: shift.id, worker_id: DEMO_ME,
+            clock_in: new Date().toISOString(), clock_out: null,
+            clock_in_note: note, clock_out_note: null, created_at: new Date().toISOString(),
+          }, ...list])
+          setDemoShifts((list) => list.map((s) => (s.id === shift.id ? { ...s, status: 'in_progress' } : s)))
+        } else if (sb && currentOrg && session) {
+          const { error } = await sb.from('shift_clocks').insert({
+            organisation_id: currentOrg.id, shift_id: shift.id, worker_id: session.user.id, clock_in_note: note,
+          })
+          if (error) throw new Error(error.message)
+          const { error: statusErr } = await sb.from('shifts').update({ status: 'in_progress' }).eq('id', shift.id)
+          if (statusErr) throw new Error(`Clocked in, but shift status did not update: ${statusErr.message}`)
+          await loadOrgData()
+        }
+        setClockNotes((n) => ({ ...n, [shift.id]: '' }))
+        setNowMs(Date.now())
+      }, demo ? 'Clocked in (demo).' : 'Clocked in — have a good shift.')
+    } catch { /* toast shown */ }
+  }
+
+  async function clockOut(shift: Shift) {
+    const open = openClockFor(shift.id)
+    if (!open) { toast('error', 'No open clock found for this shift.'); return }
+    const note = clockNotes[shift.id]?.trim() || null
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoClocks((list) => list.map((c) => (c.id === open.id
+            ? { ...c, clock_out: new Date().toISOString(), clock_out_note: note } : c)))
+          setDemoShifts((list) => list.map((s) => (s.id === shift.id ? { ...s, status: 'completed' } : s)))
+        } else if (sb) {
+          const { error } = await sb.from('shift_clocks')
+            .update({ clock_out: new Date().toISOString(), clock_out_note: note }).eq('id', open.id)
+          if (error) throw new Error(error.message)
+          const { error: statusErr } = await sb.from('shifts').update({ status: 'completed' }).eq('id', shift.id)
+          if (statusErr) throw new Error(`Clocked out, but shift status did not update: ${statusErr.message}`)
+          await loadOrgData()
+        }
+        setClockNotes((n) => ({ ...n, [shift.id]: '' }))
+      }, demo ? 'Clocked out (demo).' : 'Clocked out — timesheet entry saved.')
+    } catch { /* toast shown */ }
+  }
+
+  function ClockedInNow() {
+    if (!openClocks.length) return null
+    return (
+      <div className="card card-top p-5">
+        <div className="flex items-center gap-2.5">
+          <span className="rounded-2xl p-2.5" style={{ background: '#dcfce7' }}><Timer size={20} color="#15803d" /></span>
+          <h2 className="font-extrabold text-lg">Clocked in now ({openClocks.length})</h2>
+        </div>
+        <div className="mt-2">
+          {openClocks.map((c) => {
+            const shift = shifts.find((s) => s.id === c.shift_id)
+            return (
+              <div key={c.id} className="flex flex-wrap items-center gap-3 py-3 border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+                <div className="w-10 h-10 rounded-2xl flex items-center justify-center text-white font-extrabold shrink-0"
+                  style={{ background: 'linear-gradient(135deg,#16a34a,#06b6d4)' }}>{initials(memberName(c.worker_id))}</div>
+                <div className="flex-1 min-w-[180px]">
+                  <div className="font-bold">{memberName(c.worker_id)}</div>
+                  <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                    {shift ? `${participantName(shift.participant_id)} · ${fmtTime(shift.starts_at)} – ${fmtTime(shift.ends_at)}${shift.location ? ` · ${shift.location}` : ''}` : 'Shift details unavailable'}
+                  </div>
+                </div>
+                <Badge text={`In since ${fmtTime(c.clock_in)} · ${fmtElapsed(c.clock_in, nowMs)}`} tone="green" />
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  function MyShiftCard({ s }: { s: Shift }) {
+    const open = openClockFor(s.id)
+    const done = s.status === 'completed'
+    return (
+      <div className="card card-top p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="font-extrabold text-lg">{participantName(s.participant_id)}</div>
+            <div className="text-sm mt-0.5" style={{ color: 'var(--muted)' }}>
+              {fmtDT(s.starts_at)} – {fmtTime(s.ends_at)}{s.location ? ` · ${s.location}` : ''}
+            </div>
+          </div>
+          <Badge text={cap(s.status)} tone={statusTone(s.status)} />
+        </div>
+        {open && (
+          <p className="text-sm font-semibold mt-3" style={{ color: '#15803d' }}>
+            Clocked in at {fmtTime(open.clock_in)} · elapsed {fmtElapsed(open.clock_in, nowMs)}
+            {open.clock_in_note ? ` · “${open.clock_in_note}”` : ''}
+          </p>
+        )}
+        {!done && (
+          <div className="flex flex-col sm:flex-row gap-2.5 mt-4">
+            <input key={`${s.id}-${open ? 'out' : 'in'}`} className="input flex-1"
+              placeholder={open ? 'Clock-out note (optional)' : 'Clock-in note (optional)'}
+              defaultValue={clockNotes[s.id] ?? ''}
+              onInput={(e) => { clockNotes[s.id] = (e.target as HTMLInputElement).value }} />
+            {open ? (
+              <button className="btn-primary" disabled={busy} onClick={() => clockOut(s)}>
+                <Square size={16} />Clock out
+              </button>
+            ) : (
+              <button className="btn-primary" disabled={busy || !!myOpenClock} onClick={() => clockIn(s)}
+                title={myOpenClock ? 'Clock out of your current shift first' : undefined}>
+                <Play size={16} />Clock in
+              </button>
+            )}
+          </div>
+        )}
+        {done && <p className="text-sm mt-3" style={{ color: 'var(--muted)' }}>Completed — clock times are saved for timesheets.</p>}
+      </div>
+    )
+  }
+
+  const go = (id: string) => { setPage(id); setSidebarOpen(false); setPaletteOpen(false); window.scrollTo({ top: 0 }) }
+
+  // ---- page-local state ----
+  const [pSearch, setPSearch] = useState(''); const [pFilter, setPFilter] = useState('all')
+  const [wSearch, setWSearch] = useState('')
+  const [iFilter, setIFilter] = useState('all')
+  const [rosterView, setRosterView] = useState<'board' | 'list'>('board')
+  const [selParticipant, setSelParticipant] = useState<string>('')
+  const [selWorker, setSelWorker] = useState<string>('')
+  const [selIncident, setSelIncident] = useState<string>('')
+  const [drawerShift, setDrawerShift] = useState<Shift | null>(null)
+  const [rosterWorker, setRosterWorker] = useState('all')
+  const [rosterParticipant, setRosterParticipant] = useState('all')
+  const [rosterStatus, setRosterStatus] = useState('all')
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ Dashboards: true, Today: true, People: true, Operations: true })
+  const [followDone, setFollowDone] = useState<Record<string, boolean>>({})
+  const [liveEco, setLiveEco] = useState<Record<string, any[]>>({})
+  const [ecoWarning, setEcoWarning] = useState('')
+  useEffect(() => {
+    if (!live || !sb || !currentOrg) return
+    let cancelled = false
+    ;(async () => {
+      const tables = ['participant_goals','credentials','tasks','leave_requests','announcements','activity_events','incident_follow_ups']
+      const out: Record<string, any[]> = {}
+      let missing = false
+      for (const t of tables) {
+        const { data, error } = await sb.from(t).select('*').eq('organisation_id', currentOrg.id).limit(200)
+        if (error) { missing = true; out[t] = [] } else out[t] = data ?? []
+      }
+      if (!cancelled) {
+        setLiveEco(out)
+        setEcoWarning(missing ? 'Ecosystem detail tables need supabase/migrations/0004_ecosystem_core.sql run in the Supabase SQL Editor, then exposed in Integrations → Data API settings.' : '')
+      }
+    })()
+    return () => { cancelled = true }
+  }, [live, currentOrg?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const openParticipant = (id: string) => { setSelParticipant(id); go('ParticipantDetail') }
+  const openWorker = (id: string) => { setSelWorker(id); go('WorkerDetail') }
+  const openIncident = (id: string) => { setSelIncident(id); go('IncidentDetail') }
+  const shiftConflicts = useMemo(() => {
+    const bad = new Set<string>()
+    const byWorker = new Map<string, Shift[]>()
+    shifts.filter((x) => x.worker_id && x.status !== 'cancelled').forEach((x) => {
+      const list = byWorker.get(x.worker_id!) ?? []; list.push(x); byWorker.set(x.worker_id!, list)
+    })
+    byWorker.forEach((list) => {
+      const sorted = [...list].sort((a,b)=>a.starts_at.localeCompare(b.starts_at))
+      for (let i=0;i<sorted.length;i++) for (let j=i+1;j<sorted.length;j++) {
+        if (new Date(sorted[j].starts_at) < new Date(sorted[i].ends_at)) { bad.add(sorted[i].id); bad.add(sorted[j].id) }
+      }
+    })
+    return bad
+  }, [shifts])
+  const [weekOffset, setWeekOffset] = useState(0)
+  const [aiInput, setAiInput] = useState('')
+  const [aiChat, setAiChat] = useState<{ role: 'user' | 'ai'; text: string; provider?: string; model?: string; sources?: { source: string; heading: string }[] }[]>([])
+  const [aiLive, setAiLive] = useState<boolean | null>(null) // null = checking
+  const [aiProviders, setAiProviders] = useState<{ cloudflare: boolean; groq: boolean; gemini: boolean } | null>(null)
+  const [aiBusy, setAiBusy] = useState(false)
+  useEffect(() => {
+    if (page !== 'ai' || aiLive !== null) return
+    let cancelled = false
+    fetch('/api/ai/health')
+      .then(async (r) => {
+        const data = r.ok ? await r.json().catch(() => null) : null
+        if (!cancelled) {
+          setAiLive(!!data?.aiConfigured)
+          if (data?.providers) setAiProviders({
+            cloudflare: !!data.providers.cloudflare,
+            groq: !!data.providers.groq,
+            gemini: !!data.providers.gemini,
+          })
+        }
+      })
+      .catch(() => { if (!cancelled) setAiLive(false) })
+    return () => { cancelled = true }
+  }, [page, aiLive])
+  const paletteRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (paletteOpen) setTimeout(() => paletteRef.current?.focus(), 30) }, [paletteOpen])
+
+  function offlineAiAnswer(q: string) {
+    const lower = q.toLowerCase()
+    if (lower.includes('cover') || lower.includes('unassigned') || lower.includes('roster'))
+      return `Offline summary: ${shifts.filter((s) => /cover/i.test(s.status)).length} shift(s) currently need cover. Check Rostering → week board for the unassigned cards highlighted in red.`
+    if (lower.includes('incident') || lower.includes('risk')) {
+      const sev = ['critical', 'high', 'medium', 'low']
+        .map((s) => ({ s, n: incidents.filter((i) => i.status === 'open' && i.severity === s).length }))
+        .filter((x) => x.n > 0).map((x) => `${x.n} ${x.s}`).join(', ')
+      return `Offline summary: ${openIncidents} incident(s) are open${sev ? ` (${sev} severity)` : ''}. Open Safety & Compliance → Incidents to review them.`
+    }
+    if (lower.includes('funding') || lower.includes('ndis') || lower.includes('plan'))
+      return 'Offline summary: funding tracking is on the rebuild roadmap (Money → Funding). Once connected, Forge AI will forecast plan burn-rate and flag overspend risk early.'
+    if (lower.includes('compliance') || lower.includes('credential') || lower.includes('expir'))
+      return 'Offline summary: credential expiry tracking is on the roadmap (People → Credentials). Forge AI will alert you before WWVP and First Aid lapse.'
+    return `Offline summary: I can see ${participants.length} participants, ${upcomingShifts.length} upcoming shifts and ${openIncidents} open incidents in ${currentOrg?.name ?? 'your organisation'}. Live AI is unavailable right now, so this is a canned summary, not model reasoning.`
+  }
+
+  async function askAi(prompt: string) {
+    const q = prompt.trim()
+    if (!q || aiBusy) return
+    setAiInput('')
+    const history = [...aiChat, { role: 'user' as const, text: q }]
+    setAiChat(history)
+    // Aggregates only — no participant names or details ever leave the browser.
+    const coverNeeded = shifts.filter((s) => /cover/i.test(s.status)).length
+    const context = `Organisation: ${currentOrg?.name ?? 'not selected'} (${currentOrg ? sectorLabel(currentOrg.sector) : 'unknown sector'}). Participants: ${participants.length}. Upcoming shifts: ${upcomingShifts.length}. Shifts needing cover: ${coverNeeded}. Open incidents: ${openIncidents} of ${incidents.length} total. Mode: ${demo ? 'demo data' : 'live data'}.`
+    setAiBusy(true)
+    try {
+      const res = await fetch('/api/ai', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          messages: history.slice(-20).map((m) => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: m.text.slice(0, 2000) })),
+          context,
+        }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.reply) throw new Error(data?.error || `AI request failed (${res.status})`)
+      setAiLive(true)
+      setAiChat((c) => [...c, { role: 'ai', text: data.reply, provider: data.provider, model: data.model, sources: Array.isArray(data.sources) ? data.sources : undefined }])
+    } catch (err) {
+      setAiLive(false)
+      toast('error', err instanceof Error ? err.message : 'Live AI unavailable — showing offline summary.')
+      setAiChat((c) => [...c, { role: 'ai', text: offlineAiAnswer(q) }])
+    } finally {
+      setAiBusy(false)
+    }
+  }
+
+  const hour = new Date().getHours()
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+
+  function ShiftRow({ s }: { s: Shift }) {
+    return (
+      <button className="w-full text-left flex items-center gap-4 py-3.5 border-b last:border-0 hover:bg-blue-500/5 rounded-xl px-1" style={{ borderColor: 'var(--border)' }}
+        onClick={() => setDrawerShift(s)} aria-label={`Shift details for ${participantName(s.participant_id)}`}>
+        <div className="rounded-2xl p-2.5 shrink-0" style={{ background: '#dbeafe' }}><CalendarClock size={19} color="#2563eb" /></div>
+        <div className="flex-1 min-w-0">
+          <div className="font-bold truncate">{participantName(s.participant_id)}</div>
+          <div className="text-[13px] truncate" style={{ color: 'var(--muted)' }}>
+            {fmtDT(s.starts_at)} – {fmtTime(s.ends_at)}{s.location ? ` · ${s.location}` : ''} · {s.worker_name ?? memberName(s.worker_id)}
+          </div>
+        </div>
+        <Badge text={cap(s.status)} tone={statusTone(s.status)} />
+        {shiftConflicts.has(s.id) && <Badge text="Overlap" tone="red" />}
+      </button>
+    )
+  }
+  function IncidentRow({ i }: { i: Incident }) {
+    const bar = i.severity === 'critical' || i.severity === 'high' ? '#dc2626' : i.severity === 'medium' ? '#f59e0b' : '#22c55e'
+    return (
+      <div className="flex gap-4 py-3.5 border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+        <div className="w-1.5 rounded-full shrink-0" style={{ background: bar }} />
+        <div className="flex-1 min-w-0">
+          <div className="font-bold">{i.title}</div>
+          <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
+            {participantName(i.participant_id)} · {fmtDT(i.created_at)}
+          </div>
+          {i.description && <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>{i.description}</p>}
+        </div>
+        <div className="flex flex-col items-end gap-1.5 shrink-0">
+          <Badge text={`${cap(i.severity)} severity`} tone={riskTone(i.severity)} />
+          <Badge text={cap(i.status)} tone={statusTone(i.status)} />
+        </div>
+      </div>
+    )
+  }
+
+  function DashboardPage() {
+    const byStatus = ['confirmed', 'scheduled', 'in_progress', 'cover needed', 'completed'].map((st) => ({
+      st, n: shifts.filter((s) => s.status.toLowerCase() === st).length,
+    })).filter((x) => x.n > 0)
+    const total = Math.max(1, byStatus.reduce((a, x) => a + x.n, 0))
+    const colours: Record<string, string> = { confirmed: '#22c55e', scheduled: '#2563eb', in_progress: '#06b6d4', 'cover needed': '#ef4444', completed: '#94a3b8' }
+    let acc = 0
+    const donut = byStatus.length
+      ? `conic-gradient(${byStatus.map((x) => { const from = (acc / total) * 360; acc += x.n; return `${colours[x.st]} ${from}deg ${(acc / total) * 360}deg` }).join(',')})`
+      : 'conic-gradient(#e2e8f0 0deg 360deg)'
+    const sev = ['low', 'medium', 'high', 'critical'].map((sv) => ({ sv, n: incidents.filter((i) => i.severity === sv).length }))
+    const sevMax = Math.max(1, ...sev.map((x) => x.n))
+    const quick = [
+      { label: 'Add participant', icon: Users, chip: '#dbeafe', act: () => setModal('participant') },
+      { label: 'Add shift', icon: CalendarRange, chip: '#dcfce7', act: () => setModal('shift') },
+      { label: 'Report incident', icon: TriangleAlert, chip: '#fee2e2', act: () => setModal('incident') },
+      { label: 'Ask Forge AI', icon: Sparkles, chip: '#ede9fe', act: () => go('ai') },
+      { label: 'View roster', icon: CalendarClock, chip: '#fef3c7', act: () => go('roster') },
+      canInvite
+        ? { label: 'Invite worker', icon: UserPlus, chip: '#ede9fe', act: () => { setCreatedInvite(null); setModal('invite') } }
+        : { label: 'My Shifts', icon: Timer, chip: '#cffafe', act: () => go('my-shifts') },
+    ]
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.dashboard} eyebrow={currentOrg ? `${currentOrg.name} · ${sectorLabel(currentOrg.sector)}` : 'ForgeSync'}
+          title={`${greeting}, ${firstName}`}
+          subtitle="Predict funding risks, automate compliance, and empower every role from workers to families — in one modern system."
+          stats={[
+            { label: 'Participants', value: participants.length },
+            { label: 'Upcoming shifts', value: upcomingShifts.length },
+            { label: 'Open incidents', value: openIncidents },
+          ]}
+          cta={{ label: 'Add shift', onClick: () => setModal('shift') }} />
+        {loadingData ? (
+          <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">{[1, 2, 3, 4].map((n) => <div key={n} className="skeleton h-32" />)}</div>
+        ) : (
+          <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <Kpi icon={Users} chip="#dbeafe" label="Participants" value={participants.length} sub={currentOrg ? `In ${currentOrg.name}` : ''} />
+            <Kpi icon={UserRound} chip="#dcfce7" label={live ? 'Team members' : 'Workers'} value={workers.length} sub={`${openClocks.length} clocked in now · ${pendingInvitations.length} pending invite${pendingInvitations.length === 1 ? '' : 's'}`} />
+            <Kpi icon={TriangleAlert} chip="#fee2e2" label="Open incidents" value={openIncidents} sub={openIncidents ? 'Needs coordinator review' : 'All clear'} />
+            <Kpi icon={CalendarClock} chip="#fef3c7" label="Upcoming shifts" value={upcomingShifts.length} sub={`${shifts.filter((s) => /cover/i.test(s.status)).length} need cover`} />
+          </div>
+        )}
+        {canWrite && <ClockedInNow />}
+        {(() => {
+          const myToday = shifts
+            .filter((sh) => sh.worker_id === myUserId)
+            .filter((sh) => sh.status === 'in_progress' || new Date(sh.starts_at).toDateString() === new Date().toDateString())
+            .sort((a, b) => a.starts_at.localeCompare(b.starts_at))
+          return myToday.length ? (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-extrabold text-lg">My shift today</h2>
+                <button className="text-sm font-bold text-blue-600" onClick={() => go('my-shifts')}>All my shifts</button>
+              </div>
+              <div className="grid lg:grid-cols-2 gap-4">{myToday.map((sh) => <MyShiftCard key={sh.id} s={sh} />)}</div>
+            </section>
+          ) : null
+        })()}
+        <div className="card card-top p-5">
+          <h2 className="font-extrabold text-lg">Quick Actions</h2>
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mt-4">
+            {quick.map((q) => (
+              <button key={q.label} onClick={q.act} className="rounded-2xl border p-4 text-left hover:-translate-y-0.5 transition-transform"
+                style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
+                <span className="inline-flex rounded-xl p-2.5" style={{ background: q.chip }}><q.icon size={20} color="#1e3a8a" /></span>
+                <span className="block font-bold text-sm mt-2.5">{q.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid xl:grid-cols-5 gap-5">
+          <div className="card p-5 xl:col-span-3">
+            <div className="flex items-center justify-between"><h2 className="font-extrabold text-lg">Upcoming shifts</h2>
+              <button className="text-sm font-bold text-blue-600" onClick={() => go('roster')}>Open roster</button></div>
+            {upcomingShifts.length ? upcomingShifts.slice(0, 5).map((s) => <ShiftRow key={s.id} s={s} />)
+              : <p className="text-sm py-4" style={{ color: 'var(--muted)' }}>No upcoming shifts. Add one from Quick Actions.</p>}
+          </div>
+          <div className="card p-5 xl:col-span-2">
+            <h2 className="font-extrabold text-lg">Shifts by status</h2>
+            <div className="flex items-center gap-5 mt-4">
+              <div className="rounded-full shrink-0" style={{ width: 118, height: 118, background: donut, WebkitMask: 'radial-gradient(circle, transparent 56%, #000 57%)', mask: 'radial-gradient(circle, transparent 56%, #000 57%)' }} />
+              <div className="space-y-2 text-sm">
+                {byStatus.length ? byStatus.map((x) => (
+                  <div key={x.st} className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded" style={{ background: colours[x.st] }} />
+                    <span className="capitalize">{x.st.replace(/_/g, ' ')}</span><b>{x.n}</b>
+                  </div>
+                )) : <span style={{ color: 'var(--muted)' }}>No shifts yet</span>}
+              </div>
+            </div>
+            <h3 className="font-extrabold mt-6">Incidents by severity</h3>
+            <div className="space-y-2.5 mt-3">
+              {sev.map((x) => (
+                <div key={x.sv} className="flex items-center gap-3 text-sm">
+                  <span className="w-16 capitalize" style={{ color: 'var(--muted)' }}>{x.sv}</span>
+                  <div className="flex-1 h-3 rounded-full" style={{ background: 'var(--surface-2)' }}>
+                    <div className="h-3 rounded-full" style={{ width: `${(x.n / sevMax) * 100}%`, background: x.sv === 'critical' || x.sv === 'high' ? '#dc2626' : x.sv === 'medium' ? '#f59e0b' : '#22c55e' }} />
+                  </div>
+                  <b className="w-6 text-right">{x.n}</b>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+        {(() => {
+          const expiring = demo ? demoCredentials.filter((c) => c.organisation_id === currentOrg?.id && c.status !== 'verified') : []
+          const cover = shifts.filter((x) => /cover/i.test(x.status))
+          const overdueFu = demo ? ecoIncidents.filter((i) => i.organisation_id === currentOrg?.id)
+            .flatMap((i) => i.follow_ups.filter((f) => !f.done && new Date(f.due_at) < new Date())) : []
+          const setup = [
+            { id:'org', label:'Organisation created', done: myOrgs.length > 0 },
+            { id:'team', label:'Invite your team', done: members.length > 1 },
+            { id:'participants', label:'Add participants', done: participants.length > 0 },
+            { id:'roster', label:'Publish a roster', done: shifts.length > 0 },
+            { id:'clock', label:'First clock in/out', done: clocks.length > 0 },
+            { id:'ai', label:'Ask Forge AI', done: aiChat.length > 0 },
+          ]
+          const setupPct = Math.round((setup.filter((x) => x.done).length / setup.length) * 100)
+          const trend = Array.from({ length: 14 }, (_, i) => {
+            const d = new Date(); d.setDate(d.getDate() - (13 - i))
+            return { label: d.toLocaleDateString('en-AU', { day: 'numeric' }),
+              value: incidents.filter((x) => new Date(x.created_at).toDateString() === d.toDateString()).length,
+              color: '#dc2626' }
+          })
+          const fundingRows = demo ? ecoParticipants.filter((x) => x.organisation_id === currentOrg?.id)
+            .map((x) => ({ label: x.display_name, value: x.funding_budget ? Math.round((x.funding_used / x.funding_budget) * 100) : 0,
+              display: `${x.funding_budget ? Math.round((x.funding_used / x.funding_budget) * 100) : 0}%`, color: '#0f766e' }))
+            .sort((a,b)=>b.value-a.value).slice(0,5) : []
+          const roleRows = Object.entries(members.reduce<Record<string, number>>((acc, m) => { acc[roleLabel(m.role)] = (acc[roleLabel(m.role)] ?? 0) + 1; return acc }, {}))
+            .map(([label, value]) => ({ label, value, color: '#7c3aed' }))
+          const announcements = demo ? demoAnnouncements.filter((a) => a.organisation_id === currentOrg?.id)
+            : (liveEco.announcements ?? [])
+          const activity = demo ? demoActivity.filter((a) => a.organisation_id === currentOrg?.id)
+            : (liveEco.activity_events ?? []).map((a:any)=>({id:a.id,actor:a.actor_id?'Team member':'System',summary:a.summary,created_at:a.created_at,risk:'normal'}))
+          return (
+            <>
+              {(cover.length > 0 || expiring.length > 0 || overdueFu.length > 0 || shiftConflicts.size > 0) && (
+                <div className="card p-5" style={{ borderColor: '#f59e0b' }}>
+                  <h2 className="font-extrabold text-lg flex items-center gap-2"><TriangleAlert size={20} color="#d97706" />Compliance & cover alerts</h2>
+                  <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-3 mt-4 text-sm">
+                    <button className="rounded-2xl border p-4 text-left" style={{borderColor:'var(--border)'}} onClick={()=>go('CoverNeededBoard')}>
+                      <b className="text-xl">{cover.length}</b><br/>shifts need cover</button>
+                    <button className="rounded-2xl border p-4 text-left" style={{borderColor:'var(--border)'}} onClick={()=>go('CredentialExpiryCentre')}>
+                      <b className="text-xl">{expiring.length}</b><br/>credentials expiring/expired{demo?'':' (demo detail)'}</button>
+                    <button className="rounded-2xl border p-4 text-left" style={{borderColor:'var(--border)'}} onClick={()=>go('incidents')}>
+                      <b className="text-xl">{overdueFu.length}</b><br/>overdue incident follow-ups</button>
+                    <button className="rounded-2xl border p-4 text-left" style={{borderColor:'var(--border)'}} onClick={()=>go('roster')}>
+                      <b className="text-xl">{shiftConflicts.size}</b><br/>shifts in worker overlap conflicts</button>
+                  </div>
+                </div>
+              )}
+              <div className="grid xl:grid-cols-3 gap-5">
+                <InfoCard title="Setup checklist">
+                  <div className="flex items-center gap-4 mb-3"><ProgressRing value={setupPct} label="set up" />
+                    <p className="text-sm" style={{color:'var(--muted)'}}>{setup.filter((x)=>x.done).length} of {setup.length} steps complete for {currentOrg?.name}.</p></div>
+                  <Checklist items={setup} />
+                </InfoCard>
+                <InfoCard title="Incidents — last 14 days"><BarChart bars={trend} height={150} /></InfoCard>
+                <InfoCard title="Workforce by role"><HBars rows={roleRows} /></InfoCard>
+              </div>
+              <div className="grid xl:grid-cols-3 gap-5">
+                <InfoCard title="Funding utilisation (top 5)">
+                  {fundingRows.length ? <HBars rows={fundingRows} /> : <p className="text-sm" style={{color:'var(--muted)'}}>Live funding plans in Money → Funding Tracker.</p>}
+                  <button className="btn-ghost mt-4" onClick={()=>go('FundingTracker')}>Funding Tracker <ArrowRight size={15}/></button>
+                </InfoCard>
+                <InfoCard title="Announcements">
+                  {announcements.length ? announcements.slice(0,3).map((a:any)=>(
+                    <div key={a.id} className="py-2.5 border-b last:border-0" style={{borderColor:'var(--border)'}}>
+                      <div className="font-bold text-sm flex gap-2 items-center"><Megaphone size={15} color="#2563eb"/>{a.title}{a.pinned && <Badge text="Pinned" tone="amber"/>}</div>
+                      <p className="text-sm mt-1" style={{color:'var(--muted)'}}>{a.body}</p>
+                      <div className="text-xs mt-1" style={{color:'var(--muted)'}}>{a.author ?? 'Admin'} · {fmtDT(a.created_at)}</div>
+                    </div>)) : <p className="text-sm" style={{color:'var(--muted)'}}>No announcements yet.</p>}
+                  <button className="btn-ghost mt-3" onClick={()=>go('Announcements')}>All announcements <ArrowRight size={15}/></button>
+                </InfoCard>
+                <InfoCard title="Activity feed">
+                  {activity.length ? <Timeline items={activity.slice(0,5).map((a:any)=>({at:a.created_at,actor:a.actor,event:a.summary,tone:a.risk==='high'?'red':'blue'}))} />
+                    : <p className="text-sm" style={{color:'var(--muted)'}}>Activity appears here as the team works.</p>}
+                  <button className="btn-ghost mt-3" onClick={()=>go('ActivityFeed')}>Full activity feed <ArrowRight size={15}/></button>
+                </InfoCard>
+              </div>
+            </>
+          )
+        })()}
+        <div className="card p-5">
+          <div className="flex items-center justify-between"><h2 className="font-extrabold text-lg">Recent incidents</h2>
+            <button className="text-sm font-bold text-blue-600" onClick={() => go('incidents')}>View all</button></div>
+          {incidents.length ? incidents.slice(0, 3).map((i) => <IncidentRow key={i.id} i={i} />)
+            : <p className="text-sm py-4" style={{ color: 'var(--muted)' }}>No incidents reported. Good news travels fast here too.</p>}
+        </div>
+      </div>
+    )
+  }
+
+  function ParticipantsPage() {
+    const filtered = participants.filter((p) =>
+      (pFilter === 'all' || (p.status ?? 'active') === pFilter || p.risk_level === pFilter) &&
+      p.display_name.toLowerCase().includes(pSearch.toLowerCase()))
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.default} eyebrow="People" title="Participants"
+          subtitle="Privacy-safe cards — contact details and NDIS numbers stay in the record, never on the card."
+          stats={[{ label: 'Participants', value: participants.length }, { label: 'High risk', value: participants.filter((p) => p.risk_level === 'high').length }]}
+          cta={canWrite ? { label: 'Add participant', onClick: () => setModal('participant') } : undefined} />
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2" color="#94a3b8" />
+            <input className="input !pl-10" placeholder="Search participants…" value={pSearch} onChange={(e) => setPSearch(e.target.value)} />
+          </div>
+          {['all', 'active', 'review', 'high'].map((f) => (
+            <button key={f} className={`pill ${pFilter === f ? 'pill-active' : ''}`} onClick={() => setPFilter(f)}>
+              {f === 'all' ? 'All' : f === 'high' ? 'High risk' : cap(f)}
+            </button>
+          ))}
+        </div>
+        {!canWrite && <p className="text-sm" style={{ color: 'var(--muted)' }}>Your role ({roleLabel(myRole)}) can view participants but not add them.</p>}
+        {filtered.length ? (
+          <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filtered.map((p) => {
+              const next = upcomingShifts.find((s) => s.participant_id === p.id)
+              const ecoP: any = demo ? ecoParticipants.find((x) => x.id === p.id) : null
+              return (
+                <div key={p.id} className="card card-top p-5 cursor-pointer hover:-translate-y-0.5 transition-transform" role="button" tabIndex={0}
+                  onClick={() => openParticipant(p.id)} onKeyDown={(e) => { if (e.key === 'Enter') openParticipant(p.id) }}
+                  aria-label={`Open ${p.display_name}`}>
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-extrabold shrink-0"
+                      style={{ background: 'linear-gradient(135deg,#2563eb,#06b6d4)' }}>{initials(p.display_name)}</div>
+                    <div className="min-w-0">
+                      <div className="font-extrabold truncate">{p.display_name}</div>
+                      <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{sectorLabel(p.sector)}</div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 mt-4">
+                    <Badge text={`${cap(p.risk_level ?? 'low')} risk`} tone={riskTone(p.risk_level)} />
+                    <Badge text={cap(p.status ?? 'active')} tone={statusTone(p.status ?? 'active')} />
+                  </div>
+                  {p.goal && <p className="text-sm mt-3" style={{ color: 'var(--muted)' }}><b style={{ color: 'var(--text)' }}>Goal:</b> {p.goal}</p>}
+                  <p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>
+                    <b style={{ color: 'var(--text)' }}>Next shift:</b> {next ? fmtDT(next.starts_at) : 'Not rostered'}
+                  </p>
+                  {ecoP && <div className="mt-3"><div className="flex justify-between text-xs font-semibold" style={{color:'var(--muted)'}}>
+                    <span>{ecoP.funding_type}</span><span>{Math.round((ecoP.funding_used/ecoP.funding_budget)*100)}% used</span></div>
+                    <ProgressBar value={(ecoP.funding_used/ecoP.funding_budget)*100} tone={(ecoP.funding_used/ecoP.funding_budget)>0.85?'red':'blue'} /></div>}
+                  <div className="text-sm font-bold text-blue-600 mt-3">Open profile <ArrowRight size={14} className="inline" /></div>
+                </div>
+              )
+            })}
+          </div>
+        ) : <Empty title="No participants match" sub={participants.length ? 'Try a different search or filter.' : 'Add your first participant to get started.'} />}
+      </div>
+    )
+  }
+
+  function WorkersPage() {
+    const filtered = members.filter((m) =>
+      `${m.name} ${m.email} ${roleLabel(m.role)}`.toLowerCase().includes(wSearch.toLowerCase()))
+    const roleOptions = APP_ROLES.filter((r) => r !== 'developer' || myRole === 'developer')
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.training} eyebrow="People" title="Workers"
+          subtitle="Invite your team with a secure link, set their role, and see who is clocked in. Private contact details stay off the cards."
+          stats={[
+            { label: 'Team members', value: members.length },
+            { label: 'Pending invites', value: pendingInvitations.length },
+            { label: 'Clocked in', value: openClocks.length },
+          ]}
+          cta={canInvite ? { label: 'Invite worker', onClick: () => { setCreatedInvite(null); setInvError(''); setModal('invite') } } : undefined} />
+        {teamWarning && live && (
+          <div className="card p-4 text-sm font-medium" style={{ borderColor: '#f59e0b' }}>{teamWarning}</div>
+        )}
+        {!canInvite && (
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>
+            Your role ({roleLabel(myRole)}) can view the team. Coordinators and admins send invites and manage roles.
+          </p>
+        )}
+        <div className="relative max-w-md">
+          <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2" color="#94a3b8" />
+          <input className="input !pl-10" placeholder="Search team…" value={wSearch} onChange={(e) => setWSearch(e.target.value)} />
+        </div>
+        {filtered.length ? (
+          <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filtered.map((m) => {
+              const clock = openClocks.find((c) => c.worker_id === m.user_id)
+              const isSelf = m.user_id === myUserId
+              return (
+                <div key={m.id} className="card card-top p-5">
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-extrabold shrink-0"
+                      style={{ background: 'linear-gradient(135deg,#7c3aed,#4f46e5)' }}>{initials(m.name)}</div>
+                    <div className="min-w-0">
+                      <div className="font-extrabold truncate">{m.name}{isSelf ? ' (you)' : ''}</div>
+                      <div className="text-[13px] truncate" style={{ color: 'var(--muted)' }}>{m.email || roleLabel(m.role)}</div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 mt-4">
+                    <Badge text={roleLabel(m.role)} tone="purple" />
+                    <Badge text={cap(m.status)} tone={statusTone(m.status)} />
+                    {clock && <Badge text={`Clocked in · ${fmtElapsed(clock.clock_in, nowMs)}`} tone="green" />}
+                  </div>
+                  <p className="text-sm mt-3" style={{ color: 'var(--muted)' }}>
+                    {m.credentials}{m.hours ? <> · <b style={{ color: 'var(--text)' }}>{m.hours} hrs</b> rostered this week</> : null}
+                  </p>
+                  {isAdmin && !isSelf && (
+                    <div className="flex gap-2 mt-4">
+                      <select className="input flex-1" aria-label={`Role for ${m.name}`} value={m.role}
+                        onChange={(e) => changeMemberRole(m, e.target.value)}>
+                        {roleOptions.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
+                      </select>
+                      <button className="btn-ghost" aria-label={`Remove ${m.name}`}
+                        onClick={() => { setMemberToRemove(m); setModal('remove-member') }}>
+                        <Trash2 size={16} />Remove
+                      </button>
+                    </div>
+                  )}
+                  {isAdmin && isSelf && (
+                    <p className="text-xs mt-4" style={{ color: 'var(--muted)' }}>Your role can only be changed by another admin.</p>
+                  )}
+                  <button className="btn-ghost w-full mt-4" onClick={() => openWorker(m.user_id)}>Open worker profile <ArrowRight size={15} /></button>
+                </div>
+              )
+            })}
+          </div>
+        ) : <Empty title="No team members match" sub={members.length ? 'Try a different search.' : 'Invite your first worker to build the team.'} />}
+        {canInvite && (
+          <div className="card card-top p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-extrabold text-lg">Pending invitations</h2>
+                <p className="text-sm" style={{ color: 'var(--muted)' }}>
+                  Links expire after 14 days. Anyone holding a link can accept it once signed in — revoke it if it leaks.
+                </p>
+              </div>
+              <button className="btn-primary" onClick={() => { setCreatedInvite(null); setInvError(''); setModal('invite') }}>
+                <UserPlus size={17} />Invite worker
+              </button>
+            </div>
+            {pendingInvitations.length ? (
+              <div className="mt-2">
+                {pendingInvitations.map((inv) => (
+                  <div key={inv.id} className="flex flex-wrap items-center gap-3 py-3.5 border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+                    <span className="rounded-2xl p-2.5 shrink-0" style={{ background: '#ede9fe' }}><Mail size={19} color="#6d28d9" /></span>
+                    <div className="flex-1 min-w-[190px]">
+                      <div className="font-bold break-all">{inv.email}</div>
+                      <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                        {roleLabel(inv.role)} · expires {fmtDT(inv.expires_at)}
+                      </div>
+                    </div>
+                    <Badge text="Pending" tone="amber" />
+                    <button className="btn-ghost" onClick={() => copyText(inviteLink(inv.token), 'Invite link')}>
+                      <Copy size={15} />Copy link
+                    </button>
+                    <button className="btn-ghost" disabled={busy} onClick={() => revokeInvite(inv)}>Revoke</button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm py-4" style={{ color: 'var(--muted)' }}>No pending invitations.</p>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  function RosterPage() {
+    const monday = new Date()
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + weekOffset * 7)
+    monday.setHours(0, 0, 0, 0)
+    const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(monday); d.setDate(d.getDate() + i); return d })
+    const sameDay = (iso: string, d: Date) => new Date(iso).toDateString() === d.toDateString()
+    const rosterShifts = shifts.filter((x) =>
+      (rosterWorker === 'all' || (rosterWorker === 'unassigned' ? !x.worker_id : x.worker_id === rosterWorker)) &&
+      (rosterParticipant === 'all' || x.participant_id === rosterParticipant) &&
+      (rosterStatus === 'all' || x.status === rosterStatus))
+    const shiftColour = (s: Shift) => /cover/i.test(s.status) ? '#ef4444' : /confirm/i.test(s.status) ? '#22c55e' : /complete/i.test(s.status) ? '#94a3b8' : '#2563eb'
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.default} eyebrow="Operations" title="Rostering"
+          subtitle="Week board first — unassigned shifts glow red until covered. Switch to list view any time."
+          stats={[{ label: 'Shifts', value: shifts.length }, { label: 'Need cover', value: shifts.filter((s) => /cover/i.test(s.status)).length }]}
+          cta={canWrite ? { label: 'Add shift', onClick: () => setModal('shift') } : undefined} />
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="btn-ghost !px-3" onClick={() => setWeekOffset((w) => w - 1)} aria-label="Previous week"><ChevronLeft size={17} /></button>
+          <button className="pill" onClick={() => setWeekOffset(0)}>This week</button>
+          <button className="btn-ghost !px-3" onClick={() => setWeekOffset((w) => w + 1)} aria-label="Next week"><ChevronRight size={17} /></button>
+          <span className="font-bold">{fmtDay(days[0])} – {fmtDay(days[6])}</span>
+          <span className="flex-1" />
+          {(['board', 'list'] as const).map((v) => (
+            <button key={v} className={`pill ${rosterView === v ? 'pill-active' : ''}`} onClick={() => setRosterView(v)}>{cap(v)} view</button>
+          ))}
+        </div>
+        {!canWrite && <p className="text-sm" style={{ color: 'var(--muted)' }}>Your role ({roleLabel(myRole)}) can view the roster but not add shifts. Clock in/out from My Shifts.</p>}
+        {canWrite && <ClockedInNow />}
+        <div className="flex flex-wrap gap-3">
+          <select className="input !w-auto" aria-label="Filter by worker" value={rosterWorker} onChange={(e)=>setRosterWorker(e.target.value)}>
+            <option value="all">All workers</option><option value="unassigned">Unassigned</option>
+            {members.map((m)=><option key={m.user_id} value={m.user_id}>{m.name}</option>)}
+          </select>
+          <select className="input !w-auto" aria-label="Filter by participant" value={rosterParticipant} onChange={(e)=>setRosterParticipant(e.target.value)}>
+            <option value="all">All participants</option>
+            {participants.map((x)=><option key={x.id} value={x.id}>{x.display_name}</option>)}
+          </select>
+          <select className="input !w-auto" aria-label="Filter by status" value={rosterStatus} onChange={(e)=>setRosterStatus(e.target.value)}>
+            <option value="all">All statuses</option>
+            {['scheduled','confirmed','in_progress','cover needed','completed','cancelled'].map((x)=><option key={x} value={x}>{cap(x)}</option>)}
+          </select>
+          {(rosterWorker!=='all'||rosterParticipant!=='all'||rosterStatus!=='all') &&
+            <button className="pill" onClick={()=>{setRosterWorker('all');setRosterParticipant('all');setRosterStatus('all')}}>Clear filters</button>}
+        </div>
+        {(() => {
+          const pool = shifts.filter((x) => /cover/i.test(x.status) || !x.worker_id)
+            .filter((x) => new Date(x.ends_at) >= new Date()).sort((a,b)=>a.starts_at.localeCompare(b.starts_at))
+          return pool.length ? (
+            <div className="card p-5" style={{ borderColor: '#ef4444' }}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-extrabold text-lg flex items-center gap-2"><TriangleAlert size={20} color="#dc2626" />Cover-needed pool ({pool.length})</h2>
+                <button className="btn-ghost" onClick={()=>go('CoverNeededBoard')}>Open cover board <ArrowRight size={15}/></button>
+              </div>
+              <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3 mt-4">
+                {pool.slice(0,6).map((x)=>(
+                  <button key={x.id} className="rounded-2xl border p-4 text-left hover:bg-red-500/5" style={{borderColor:'var(--border)'}} onClick={()=>setDrawerShift(x)}>
+                    <div className="font-extrabold">{participantName(x.participant_id)}</div>
+                    <div className="text-sm" style={{color:'var(--muted)'}}>{fmtDT(x.starts_at)} – {fmtTime(x.ends_at)}{x.location?` · ${x.location}`:''}</div>
+                    <div className="mt-2"><Badge text="Cover needed" tone="red" /></div>
+                  </button>))}
+              </div>
+            </div>
+          ) : null
+        })()}
+        {rosterView === 'board' ? (
+          <div className="overflow-x-auto pb-2">
+            <div className="grid grid-cols-7 gap-3 min-w-[980px]">
+              {days.map((d) => {
+                const dayShifts = rosterShifts.filter((s) => sameDay(s.starts_at, d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at))
+                const isToday = d.toDateString() === new Date().toDateString()
+                return (
+                  <div key={d.toISOString()} className="rounded-3xl border p-3 min-h-[180px]"
+                    style={{ borderColor: isToday ? '#38bdf8' : 'var(--border)', background: isToday ? 'rgba(56,189,248,.08)' : 'var(--surface)' }}>
+                    <div className="text-[12px] font-extrabold uppercase tracking-wide" style={{ color: isToday ? '#0284c7' : 'var(--muted)' }}>
+                      {d.toLocaleDateString('en-AU', { weekday: 'short' })} {d.getDate()}{isToday ? ' · Today' : ''}
+                    </div>
+                    <div className="text-[11px] font-semibold mt-1" style={{ color: 'var(--muted)' }}>
+                      {dayShifts.length} shifts · {(dayShifts.reduce((a,x)=>a+(new Date(x.ends_at).getTime()-new Date(x.starts_at).getTime()),0)/3600000).toFixed(1)} hrs · {new Set(dayShifts.map((x)=>x.worker_id).filter(Boolean)).size} workers
+                    </div>
+                    <div className="space-y-2.5 mt-3">
+                      {dayShifts.map((s) => (
+                        <div key={s.id} className="rounded-2xl border-l-4 p-3 text-[13px] cursor-pointer hover:shadow-md transition-shadow" role="button" tabIndex={0}
+                          onClick={() => setDrawerShift(s)} onKeyDown={(e)=>{if(e.key==='Enter')setDrawerShift(s)}}
+                          style={{ borderLeftColor: shiftColour(s), background: 'var(--surface-2)', borderTop: '1px solid var(--border)', borderRight: '1px solid var(--border)', borderBottom: '1px solid var(--border)' }}>
+                          <div className="font-extrabold">{fmtTime(s.starts_at)} – {fmtTime(s.ends_at)}</div>
+                          <div className="font-semibold mt-0.5">{participantName(s.participant_id)}</div>
+                          <div style={{ color: 'var(--muted)' }}>{s.worker_name ?? memberName(s.worker_id)}</div>
+                          {s.location && <div style={{ color: 'var(--muted)' }}>{s.location}</div>}
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <Badge text={cap(s.status)} tone={statusTone(s.status)} />
+                            {shiftConflicts.has(s.id) && <Badge text="⚠ Overlap" tone="red" />}
+                            {s.worker_id === myUserId && s.status !== 'completed' && (
+                              openClockFor(s.id)
+                                ? <button className="pill" disabled={busy} onClick={(e) => { e.stopPropagation(); clockOut(s) }}><Square size={13} /> Clock out · {fmtElapsed(openClockFor(s.id)!.clock_in, nowMs)}</button>
+                                : <button className="pill" disabled={busy || !!myOpenClock} onClick={(e) => { e.stopPropagation(); clockIn(s) }}><Play size={13} /> Clock in</button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                      {!dayShifts.length && <div className="text-[13px] py-3 text-center" style={{ color: 'var(--muted)' }}>No shifts</div>}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="card p-5">
+            {rosterShifts.length ? [...rosterShifts].sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((s) => <ShiftRow key={s.id} s={s} />)
+              : <p className="text-sm" style={{ color: 'var(--muted)' }}>No shifts yet.</p>}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  function IncidentsPage() {
+    const filtered = incidents.filter((i) => iFilter === 'all' || i.status === iFilter || i.severity === iFilter)
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.incidents} eyebrow="Safety & Compliance" title="Incidents"
+          subtitle="Report fast, review properly. Severity colours match the original — the follow-through is better."
+          stats={[{ label: 'Open', value: openIncidents }, { label: 'Total', value: incidents.length }]}
+          cta={{ label: 'Report incident', onClick: () => setModal('incident') }} />
+        <div className="flex flex-wrap gap-2.5">
+          {[['all', 'All'], ['open', 'Open'], ['in review', 'In review'], ['closed', 'Closed'], ['high', 'High severity']].map(([v, l]) => (
+            <button key={v} className={`pill ${iFilter === v ? 'pill-active' : ''}`} onClick={() => setIFilter(v)}>{l}</button>
+          ))}
+        </div>
+        {filtered.length ? (
+          <div className="grid lg:grid-cols-2 gap-4">
+            {filtered.map((i) => (
+              <div key={i.id} className="card p-5 cursor-pointer hover:-translate-y-0.5 transition-transform" role="button" tabIndex={0}
+                onClick={() => openIncident(i.id)} onKeyDown={(e) => { if (e.key === 'Enter') openIncident(i.id) }}
+                style={{ borderTop: `4px solid ${i.severity === 'high' || i.severity === 'critical' ? '#dc2626' : i.severity === 'medium' ? '#f59e0b' : '#22c55e'}` }}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="font-extrabold">{i.title}</div>
+                  <Badge text={cap(i.status)} tone={statusTone(i.status)} />
+                </div>
+                <div className="text-[13px] mt-1" style={{ color: 'var(--muted)' }}>{participantName(i.participant_id)} · {fmtDT(i.created_at)}</div>
+                {i.description && <p className="text-sm mt-2.5" style={{ color: 'var(--muted)' }}>{i.description}</p>}
+                <div className="mt-3.5 flex items-center gap-2"><Badge text={`${cap(i.severity)} severity`} tone={riskTone(i.severity)} />
+                  <span className="text-sm font-bold text-blue-600">Open incident <ArrowRight size={14} className="inline" /></span></div>
+              </div>
+            ))}
+          </div>
+        ) : <Empty title="No incidents here" sub="Nothing matches this filter. Report an incident if something happened." />}
+      </div>
+    )
+  }
+
+  function NotificationsPage() {
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.default} eyebrow="Today" title="Notifications"
+          subtitle="One source of truth — the bell badge and this list always agree."
+          stats={[{ label: 'Unread', value: unread }, { label: 'Total', value: notifications.length }]} />
+        {notifications.length ? (
+          <div className="card p-2 sm:p-3">
+            {notifications.map((n) => (
+              <button key={n.id} onClick={() => markRead(n)} className="w-full text-left flex gap-4 p-4 rounded-2xl hover:bg-slate-500/5">
+                <span className="rounded-2xl p-2.5 h-fit shrink-0" style={{ background: n.read_at ? '#e2e8f0' : '#cffafe' }}>
+                  <Bell size={19} color={n.read_at ? '#64748b' : '#0891b2'} />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className={`block font-bold ${n.read_at ? 'opacity-60' : ''}`}>{n.title}</span>
+                  {n.body && <span className="block text-sm" style={{ color: 'var(--muted)' }}>{n.body}</span>}
+                  <span className="block text-xs mt-1" style={{ color: 'var(--muted)' }}>{fmtDT(n.created_at)}{n.read_at ? ' · Read' : ' · Click to mark read'}</span>
+                </span>
+                {!n.read_at && <span className="w-2.5 h-2.5 rounded-full bg-cyan-500 mt-2 shrink-0" />}
+              </button>
+            ))}
+          </div>
+        ) : <Empty title="All caught up" sub="No notifications yet. Shift cover requests and incident reviews will land here." />}
+        <div className="grid lg:grid-cols-2 gap-5">
+          <InfoCard title="Announcements">
+            {(demo ? demoAnnouncements.filter((a) => a.organisation_id === currentOrg?.id) : (liveEco.announcements ?? [])).slice(0,4).map((a:any)=>(
+              <div key={a.id} className="py-2.5 border-b last:border-0" style={{borderColor:'var(--border)'}}>
+                <div className="font-bold text-sm flex gap-2 items-center"><Megaphone size={15} color="#2563eb"/>{a.title}{a.pinned && <Badge text="Pinned" tone="amber"/>}</div>
+                <p className="text-sm mt-1" style={{color:'var(--muted)'}}>{a.body}</p>
+              </div>))}
+            <button className="btn-ghost mt-3" onClick={()=>go('Announcements')}>All announcements <ArrowRight size={15}/></button>
+          </InfoCard>
+          <InfoCard title="Recent activity">
+            {(demo ? demoActivity.filter((a) => a.organisation_id === currentOrg?.id) : []).length
+              ? <Timeline items={demoActivity.filter((a) => a.organisation_id === currentOrg?.id).slice(0,5).map((a)=>({at:a.created_at,actor:a.actor,event:a.summary,tone:a.risk==='high'?'red':'blue'}))} />
+              : <p className="text-sm" style={{color:'var(--muted)'}}>Live activity events appear after migration 0004 triggers start recording.</p>}
+            <button className="btn-ghost mt-3" onClick={()=>go('ActivityFeed')}>Full activity feed <ArrowRight size={15}/></button>
+          </InfoCard>
+        </div>
+      </div>
+    )
+  }
+
+  function OrganisationsPage() {
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.default} eyebrow="Admin" title="Organisations"
+          subtitle="Multi-organisation from day one — row-level security keeps every organisation’s data separate."
+          stats={[{ label: 'Organisations', value: myOrgs.length }]}
+          cta={{ label: 'Create organisation', onClick: () => setModal('org') }} />
+        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {myOrgs.map((o) => {
+            const role = live ? memberships.find((m) => m.organisation_id === o.id)?.role ?? '' : 'org_admin'
+            const pCount = live ? (o.id === currentOrg?.id ? participants.length : '—') : demoParticipants.filter((p) => p.organisation_id === o.id).length
+            return (
+              <div key={o.id} className="card card-top p-5">
+                <div className="flex items-start gap-3.5">
+                  <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-extrabold shrink-0"
+                    style={{ background: 'linear-gradient(135deg,#2563eb,#06b6d4)' }}>{initials(o.name)}</div>
+                  <div className="min-w-0">
+                    <div className="font-extrabold truncate">{o.name}</div>
+                    <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{sectorLabel(o.sector)} · {o.slug}</div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-4">
+                  <Badge text={cap(o.status)} tone={statusTone(o.status)} />
+                  <Badge text={`Your role: ${roleLabel(role)}`} tone="purple" />
+                  {o.id === currentOrg?.id && <Badge text="Selected" tone="blue" />}
+                </div>
+                <p className="text-sm mt-3" style={{ color: 'var(--muted)' }}>
+                  {o.users ? `${o.users} users · ` : ''}{pCount} participants
+                </p>
+                {o.id !== currentOrg?.id && (
+                  <button className="btn-ghost w-full mt-4" onClick={() => { setOrgId(o.id); toast('success', `Switched to ${o.name}.`) }}>Switch to {o.name}</button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  function AuditPage() {
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.ai} eyebrow="Safety & Compliance" title="Audit Log"
+          subtitle="Who did what, when. Written server-side only — the browser can never forge an entry."
+          stats={[{ label: 'Entries', value: isAdmin ? audit.length : 0 }]} />
+        {!isAdmin ? (
+          <Empty title="Admins only" sub={`The audit log is visible to Developer and Org Admin roles. Your role: ${roleLabel(myRole)}.`} />
+        ) : audit.length ? (
+          <div className="card overflow-x-auto">
+            <table className="w-full text-left text-sm min-w-[560px]">
+              <thead><tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                <th className="p-4 font-bold">Actor</th><th className="p-4 font-bold">Action</th>
+                <th className="p-4 font-bold">Entity</th><th className="p-4 font-bold">Risk</th><th className="p-4 font-bold">When</th>
+              </tr></thead>
+              <tbody>
+                {audit.map((a) => (
+                  <tr key={a.id} className="border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+                    <td className="p-4 font-semibold">{a.actor ?? 'System / server'}</td>
+                    <td className="p-4"><code className="text-[13px]">{a.action}</code></td>
+                    <td className="p-4">{a.entity ?? '—'}</td>
+                    <td className="p-4"><Badge text={cap(a.risk)} tone={riskTone(a.risk === 'normal' ? 'low' : a.risk)} /></td>
+                    <td className="p-4" style={{ color: 'var(--muted)' }}>{fmtDT(a.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <Empty title="No audit entries yet" sub="Entries appear as server-side functions and triggers record activity." />}
+      </div>
+    )
+  }
+
+  function HubsPage() {
+    const hubs = [
+      { name: 'NDIS Hub', icon: HeartHandshake, chip: '#dbeafe', desc: 'Plans, funding, service agreements and claims for disability providers.' },
+      { name: 'Aged Care Hub', icon: Users, chip: '#dcfce7', desc: 'Home care packages, visit scheduling and wellness checks.' },
+      { name: 'Mental Health Hub', icon: Brain, chip: '#ede9fe', desc: 'Check-ins, outcomes tracking and crisis escalation pathways.' },
+      { name: 'Youth Hub', icon: GraduationCap, chip: '#fef3c7', desc: 'Mentoring, education support and family engagement.' },
+      { name: 'Family Hub', icon: Baby, chip: '#fce7f3', desc: 'Family portal, visit notes and shared calendars.' },
+      { name: 'Security Hub', icon: ShieldCheck, chip: '#e2e8f0', desc: 'Sites, patrols, duress alarms and incident response.' },
+    ]
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.training} eyebrow="Hubs" title="Sector Hubs"
+          subtitle="One platform, tuned per sector — NDIS, aged care, mental health, youth, family and security."
+          stats={[{ label: 'Hubs', value: hubs.length }]} />
+        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {hubs.map((h) => (
+            <div key={h.name} className="card card-top p-5">
+              <span className="inline-flex rounded-2xl p-3" style={{ background: h.chip }}><h.icon size={24} color="#1e3a8a" /></span>
+              <div className="font-extrabold text-lg mt-3.5">{h.name}</div>
+              <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>{h.desc}</p>
+              <div className="mt-4"><Badge text="On the rebuild roadmap" tone="purple" /></div>
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  function AiPage() {
+    const caps = [
+      { icon: CalendarRange, chip: '#dbeafe', title: 'Roster intelligence', desc: 'Spot cover gaps and suggest the right worker for each shift.' },
+      { icon: ShieldAlert, chip: '#fee2e2', title: 'Compliance watch', desc: 'Flag expiring credentials, overdue reviews and reportable incidents.' },
+      { icon: Wallet, chip: '#dcfce7', title: 'Funding forecasts', desc: 'Predict plan burn-rate and warn before budgets run dry.' },
+      { icon: FileText, chip: '#ede9fe', title: 'Note drafting', desc: 'Turn rough shift notes into clean, audit-ready records.' },
+    ]
+    const suggestions = ['Which shifts need cover?', 'Summarise open incidents', 'Any compliance risks?', 'How is NDIS funding tracking?']
+    const providerNames = aiProviders
+      ? [
+          aiProviders.cloudflare && 'Cloudflare',
+          aiProviders.groq && 'Groq',
+          aiProviders.gemini && 'Gemini',
+        ].filter(Boolean) as string[]
+      : []
+    const providerLabel = providerNames.length > 1
+      ? `${providerNames.join(' + ')} free tiers`
+      : providerNames.length === 1
+        ? `${providerNames[0]} free tier`
+        : 'free-tier providers'
+    const providerDisplay = (p?: string) =>
+      p === 'cloudflare' ? 'Cloudflare Workers AI' : p === 'groq' ? 'Groq' : p === 'gemini' ? 'Google Gemini' : p
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.ai} eyebrow="AI" title="Forge AI"
+          subtitle="Your care-operations copilot, powered by free-tier AI providers with automatic fallback. No API keys in the browser — providers are connected server-side to this site."
+          stats={[{ label: 'Mode', value: aiLive === null ? 'Checking…' : aiLive ? 'Live AI' : 'Offline demo' }]} />
+        <div className="card p-4 flex gap-3 items-start" style={{ borderColor: aiLive ? '#22c55e' : '#f59e0b' }}>
+          <Sparkles size={20} color={aiLive ? '#16a34a' : '#d97706'} className="shrink-0 mt-0.5" />
+          <p className="text-sm">
+            {aiLive === null && <><b>Checking AI connection…</b></>}
+            {aiLive === true && <><b>Live AI · {providerLabel}.</b> <span style={{ color: 'var(--muted)' }}>
+              Replies come from a real model{providerNames.length > 1 ? ', with automatic fallback if one provider hits its free limit' : ''}. Only aggregate counts (participants, shifts, incidents) are sent as context — never participant names or details.</span></>}
+            {aiLive === false && <><b>Offline demo.</b> <span style={{ color: 'var(--muted)' }}>
+              Live AI isn’t reachable from here (local dev, or no provider is configured / free limits are used up), so replies are honest offline summaries from your current data. On the deployed site, add the Workers AI binding named <code>AI</code> and/or <code>GROQ_API_KEY</code> / <code>GEMINI_API_KEY</code> in Cloudflare Pages settings to switch it on.</span></>}
+          </p>
+        </div>
+        <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {caps.map((c) => (
+            <div key={c.title} className="card card-top p-5">
+              <span className="inline-flex rounded-2xl p-3" style={{ background: c.chip }}><c.icon size={22} color="#1e3a8a" /></span>
+              <div className="font-extrabold mt-3">{c.title}</div>
+              <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>{c.desc}</p>
+            </div>
+          ))}
+        </div>
+        <div className="card p-5">
+          <div className="space-y-3.5 max-h-[380px] overflow-y-auto pr-1">
+            {!aiChat.length && <p className="text-sm" style={{ color: 'var(--muted)' }}>Ask about rosters, incidents, compliance or funding — or tap a suggestion.</p>}
+            {aiChat.map((m, i) => (
+              <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                <div className="max-w-[85%] rounded-3xl py-3 text-sm px-4"
+                  style={m.role === 'user'
+                    ? { background: 'linear-gradient(90deg,#2563eb,#0891b2)', color: '#fff', borderBottomRightRadius: 8 }
+                    : { background: 'var(--surface-2)', border: '1px solid var(--border)', borderBottomLeftRadius: 8 }}>
+                  {m.text}
+                  {m.role === 'ai' && (m.provider || m.sources?.length) && (
+                    <div className="text-[11px] mt-2 pt-2" style={{ color: 'var(--muted)', borderTop: '1px solid var(--border)' }}>
+                      {m.provider && <>Answered by {providerDisplay(m.provider)}{m.model ? ` · ${m.model}` : ''}</>}
+                      {!!m.sources?.length && (
+                        <div className="mt-1">Sources: {m.sources.map((s) => `${s.source} › ${s.heading}`).join(' · ')}</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+            {aiBusy && (
+              <div className="flex justify-start">
+                <div className="rounded-3xl py-3 text-sm px-4" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderBottomLeftRadius: 8, color: 'var(--muted)' }}>
+                  Forge AI is thinking…
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2 mt-4">
+            {suggestions.map((s) => <button key={s} className="pill" disabled={aiBusy} onClick={() => askAi(s)}>{s}</button>)}
+            {!!aiChat.length && <button className="pill" disabled={aiBusy} onClick={() => setAiChat([])}>New chat</button>}
+          </div>
+          <form className="flex gap-2.5 mt-4" onSubmit={(e) => { e.preventDefault(); askAi(aiInput) }}>
+            <input className="input flex-1" placeholder="Ask Forge AI…" value={aiInput} disabled={aiBusy} onChange={(e) => setAiInput(e.target.value)} />
+            <button className="btn-primary" type="submit" disabled={aiBusy || !aiInput.trim()}><Send size={17} />{aiBusy ? 'Sending…' : 'Send'}</button>
+          </form>
+          <p className="text-xs mt-2.5" style={{ color: 'var(--muted)' }}>
+            Privacy: don’t paste identifying participant information (names, addresses, NDIS numbers, health details) into Forge AI. It only receives aggregate counts from this screen, and it isn’t a substitute for clinical or legal advice — escalate safety incidents to a human supervisor.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  function DesignPage() {
+    const swatches = [
+      ['Primary', '#2563eb'], ['Cyan', '#06b6d4'], ['Amber accent', '#f59e0b'],
+      ['Background', '#f0f4f8'], ['Ink', '#0f172a'], ['Muted', '#64748b'],
+    ]
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.ai} eyebrow="Developer" title="Design System"
+          subtitle="Original ForgeSync identity, fixed: WCAG-safe primary, Inter, blueprint grid, gradient heroes, pastel icon chips."
+          stats={[{ label: 'Theme', value: cap(theme) }]} />
+        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {swatches.map(([name, hex]) => (
+            <div key={hex} className="card overflow-hidden">
+              <div className="h-20" style={{ background: hex }} />
+              <div className="p-4"><div className="font-extrabold">{name}</div>
+                <code className="text-sm" style={{ color: 'var(--muted)' }}>{hex}</code></div>
+            </div>
+          ))}
+        </div>
+        <div className="card card-top p-6 space-y-5">
+          <div><div className="text-3xl font-black">Heading — Inter Black</div>
+            <p style={{ color: 'var(--muted)' }}>Body text in Inter. Australian spelling throughout: Organisation, Rostering, NDIS.</p></div>
+          <div className="flex flex-wrap gap-3">
+            <button className="btn-primary">Primary button</button>
+            <button className="btn-ghost">Ghost button</button>
+            <Badge text="Active" tone="green" /><Badge text="Cover needed" tone="red" />
+            <Badge text="In review" tone="amber" /><Badge text="NDIS" tone="blue" />
+          </div>
+          <button className="btn-ghost" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />} Switch to {theme === 'dark' ? 'light' : 'dark'} mode
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  function ApiPage() {
+    const rows: [string, string, boolean][] = [
+      ['Supabase project', isMockMode ? 'No env vars — pure mock mode' : 'Configured (publishable key + RLS)', !isMockMode],
+      ['Session', live ? `Signed in as ${session!.user.email}` : demo ? 'Demo mode — no account' : 'Signed out', live],
+      ['Database', 'Postgres · 10 tables · row-level security on every table', true],
+      ['Data API', 'Public schema exposed; anonymous access revoked', true],
+      ['AI Edge Function', 'ai-assistant scaffolded, provider not configured ($0)', false],
+      ['Hosting', 'Cloudflare Pages free tier', true],
+    ]
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.ai} eyebrow="Developer" title="API Status"
+          subtitle="Plain-English status — no raw JSON dumps of your data, ever."
+          stats={[{ label: 'Mode', value: live ? 'Live' : 'Demo' }]} />
+        <div className="card p-2 sm:p-3">
+          {rows.map(([name, desc, ok]) => (
+            <div key={name} className="flex items-center gap-4 p-4 border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+              <span className="w-3 h-3 rounded-full shrink-0" style={{ background: ok ? '#22c55e' : '#f59e0b' }} />
+              <div className="flex-1 min-w-0"><div className="font-bold">{name}</div>
+                <div className="text-sm" style={{ color: 'var(--muted)' }}>{desc}</div></div>
+              <Badge text={ok ? 'Ready' : 'Pending'} tone={ok ? 'green' : 'amber'} />
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  function MyShiftsPage() {
+    const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0)
+    const mine = shifts
+      .filter((s) => s.worker_id === myUserId)
+      .filter((s) => s.status === 'in_progress' || new Date(s.ends_at) >= startOfToday)
+      .sort((a, b) => a.starts_at.localeCompare(b.starts_at))
+    const today = mine.filter((s) => new Date(s.starts_at).toDateString() === new Date().toDateString() || s.status === 'in_progress')
+    const upcoming = mine.filter((s) => !today.includes(s))
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.default} eyebrow="Today" title="My Shifts"
+          subtitle="Clock in when you arrive, clock out when you finish — times flow to timesheets for coordinator approval."
+          stats={[
+            { label: 'Today', value: today.length },
+            { label: 'Upcoming', value: upcoming.length },
+            { label: 'Clocked in', value: myOpenClock ? fmtElapsed(myOpenClock.clock_in, nowMs) : 'No' },
+          ]}
+          cta={{ label: 'Open roster', onClick: () => go('roster') }} />
+        {canWrite && <ClockedInNow />}
+        {mine.length ? (
+          <>
+            {!!today.length && (
+              <section className="space-y-3">
+                <h2 className="font-extrabold text-lg">Today</h2>
+                <div className="grid lg:grid-cols-2 gap-4">{today.map((s) => <MyShiftCard key={s.id} s={s} />)}</div>
+              </section>
+            )}
+            {!!upcoming.length && (
+              <section className="space-y-3">
+                <h2 className="font-extrabold text-lg">Upcoming</h2>
+                <div className="grid lg:grid-cols-2 gap-4">{upcoming.map((s) => <MyShiftCard key={s.id} s={s} />)}</div>
+              </section>
+            )}
+          </>
+        ) : (
+          <Empty title="No shifts assigned to you yet"
+            sub={canWrite ? 'Add a shift in Rostering and assign it to yourself, or assign shifts to your workers.' : 'When a coordinator rosters you, your shifts and clock in/out buttons appear here.'} />
+        )}
+      </div>
+    )
+  }
+
+
+  function AcceptInviteCard() {
+    if (!inviteToken) return null
+    const alreadyMember = !!inviteInfo && memberships.some(
+      (m) => m.organisations?.name === inviteInfo.organisation_name,
+    )
+    const wrongEmail = live && !!inviteInfo && !!session?.user.email
+      && inviteInfo.email.toLowerCase() !== session.user.email.toLowerCase()
+    return (
+      <div className="card card-top p-6 max-w-xl mx-auto w-full" role="region" aria-label="Accept invitation">
+        <div className="flex items-start gap-3.5">
+          <span className="rounded-2xl p-3 shrink-0" style={{ background: '#ede9fe' }}><UserPlus size={24} color="#6d28d9" /></span>
+          <div className="min-w-0">
+            <h2 className="font-extrabold text-xl">You’ve been invited to ForgeSync</h2>
+            {inviteInfo ? (
+              <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
+                Join <b style={{ color: 'var(--text)' }}>{inviteInfo.organisation_name}</b> as{' '}
+                <b style={{ color: 'var(--text)' }}>{roleLabel(inviteInfo.role)}</b>.
+                Invited email: {inviteInfo.email}. Link expires {fmtDT(inviteInfo.expires_at)}.
+              </p>
+            ) : (
+              <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
+                {inviteError ? 'We couldn’t load this invitation.' : 'Loading invitation details…'}
+              </p>
+            )}
+          </div>
+        </div>
+        {inviteInfo && inviteInfo.status !== 'pending' && (
+          <div className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 text-amber-800 p-4 text-sm font-medium">
+            This invitation is {inviteInfo.status}. Ask your coordinator for a fresh invite link.
+          </div>
+        )}
+        {wrongEmail && inviteInfo?.status === 'pending' && (
+          <div className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 text-amber-800 p-4 text-sm font-medium">
+            Heads up: this invite was sent to {inviteInfo!.email}, but you’re signed in as {session!.user.email}.
+            Accepting will add this account to the organisation.
+          </div>
+        )}
+        {alreadyMember && inviteInfo?.status === 'pending' && (
+          <p className="text-sm mt-4" style={{ color: 'var(--muted)' }}>
+            You may already be a member — accepting again is safe and won’t duplicate your membership.
+          </p>
+        )}
+        {inviteError && (
+          <div className="mt-4 rounded-2xl border border-red-300 bg-red-50 text-red-700 p-4 text-sm font-medium">{inviteError}</div>
+        )}
+        <div className="flex flex-wrap gap-3 mt-5">
+          <button className="btn-primary" disabled={inviteBusy || !inviteInfo || inviteInfo.status !== 'pending'}
+            onClick={acceptInvite}>
+            <CheckCircle2 size={17} />{inviteBusy ? 'Accepting…' : 'Accept invitation'}
+          </button>
+          <button className="btn-ghost" disabled={inviteBusy} onClick={clearInvite}>Dismiss</button>
+        </div>
+        {demo && <p className="text-xs mt-3" style={{ color: 'var(--muted)' }}>Demo mode: accepting simulates joining with sample data.</p>}
+      </div>
+    )
+  }
+
+  // ---- Wave 1 detail pages ----
+  function ParticipantDetailPage() {
+    const [tab, setTab] = useState('overview')
+    const p: any = participants.find((x) => x.id === selParticipant) ?? participants[0]
+    if (!p) return <Empty title="No participant selected" sub="Pick a participant from People → Participants." />
+    const ecoP: any = demo ? ecoParticipants.find((x) => x.id === p.id) : null
+    const pShifts = shifts.filter((x) => x.participant_id === p.id).sort((a,b)=>b.starts_at.localeCompare(a.starts_at))
+    const pIncidents = incidents.filter((x) => x.participant_id === p.id)
+    const goals: any[] = demo ? demoGoals.filter((g) => g.participant_id === p.id)
+      : (liveEco.participant_goals ?? []).filter((g:any)=>g.participant_id===p.id)
+    const risks: any[] = demo ? demoRisks.filter((r) => r.participant_id === p.id) : []
+    const docs: any[] = demo ? demoDocuments.filter((d) => d.participant_id === p.id) : []
+    const meds: any[] = demo ? demoMedications.filter((m) => m.participant_id === p.id) : []
+    const budget = ecoP?.funding_budget ?? 0, used = ecoP?.funding_used ?? 0
+    const util = budget ? Math.round((used / budget) * 100) : 0
+    const tabs = [
+      { id:'overview',label:'Overview' },{ id:'goals',label:'Goals & Plan',badge:goals.length },
+      { id:'risks',label:'Risks & Safety',badge:risks.length },{ id:'shifts',label:'Shifts',badge:pShifts.length },
+      { id:'incidents',label:'Incidents',badge:pIncidents.length },{ id:'funding',label:'Funding' },
+      { id:'documents',label:'Documents',badge:docs.length },{ id:'family',label:'Family' },
+    ]
+    return (
+      <div className="space-y-5">
+        <Breadcrumbs items={[{label:'People',onClick:()=>go('participants')},{label:'Participants',onClick:()=>go('participants')},{label:p.display_name}]} />
+        <Hero gradient={HEROES.default} eyebrow={`${sectorLabel(p.sector)} · ${currentOrg?.name ?? ''}${demo?' · DEMO':''}`}
+          title={p.display_name} subtitle={p.goal ?? ecoP?.goal ?? 'Participant profile'}
+          stats={[{label:'Risk',value:cap(p.risk_level??'low')},{label:'Upcoming shifts',value:pShifts.filter((x:Shift)=>new Date(x.ends_at)>=new Date()).length},{label:'Open incidents',value:pIncidents.filter((x:Incident)=>x.status==='open').length},{label:'Funding used',value:budget?`${util}%`:'—'}]} />
+        <div className="flex flex-wrap gap-2">
+          <Badge text={`${cap(p.risk_level??'low')} risk`} tone={riskTone(p.risk_level)} />
+          <Badge text={cap(p.status??'active')} tone={statusTone(p.status??'active')} />
+          {ecoP && <Badge text={ecoP.funding_type} tone="blue" />}
+          {ecoP && <Badge text={ecoP.suburb} tone="slate" />}
+          <span className="flex-1" />
+          <button className="btn-ghost" onClick={()=>go('participants')}>Back to participants</button>
+          {canWrite && <button className="btn-primary" onClick={()=>{setSParticipant(p.id);setModal('shift')}}><Plus size={16}/>Add shift</button>}
+        </div>
+        <Tabs tabs={tabs} active={tab} onChange={setTab} ariaLabel="Participant sections" />
+        {tab==='overview' && (
+          <div className="grid lg:grid-cols-3 gap-5">
+            <InfoCard title="About" className="lg:col-span-2">
+              <DetailRow label="Goal" value={p.goal ?? '—'} />
+              <DetailRow label="Notes" value={p.notes ?? 'No notes recorded.'} />
+              <DetailRow label="Coordinator" value={ecoP?.coordinator ?? (live?'See Workers':'—')} />
+              <DetailRow label="Preferred times" value={ecoP?.preferred_times ?? '—'} />
+              <DetailRow label="Communication" value={ecoP?.communication ?? '—'} />
+              <DetailRow label="Support needs" value={ecoP ? ecoP.support_needs.join(', ') : 'Recorded in support plan (live detail via migration 0004 goals).'} />
+              <DetailRow label="Participant since" value={fmtDT(p.created_at)} />
+            </InfoCard>
+            <div className="space-y-5">
+              <InfoCard title="Funding snapshot">
+                {budget ? <><div className="flex items-center gap-4"><ProgressRing value={util} label="used" />
+                  <div className="text-sm"><b>{money(used)}</b> of {money(budget)}<br/><span style={{color:'var(--muted)'}}>{ecoP.funding_type}</span></div></div>
+                  <ProgressBar value={util} tone={util>85?'red':util>65?'amber':'green'} showLabel /></>
+                : <p className="text-sm" style={{color:'var(--muted)'}}>No live funding plan linked yet. Funding plans arrive with the Money module; demo mode shows the full picture.</p>}
+              </InfoCard>
+              <InfoCard title="Next shift">
+                {pShifts.find((x:Shift)=>new Date(x.ends_at)>=new Date())
+                  ? <ShiftRow s={pShifts.find((x:Shift)=>new Date(x.ends_at)>=new Date())!} />
+                  : <p className="text-sm" style={{color:'var(--muted)'}}>Not rostered. Add a shift to get support booked.</p>}
+              </InfoCard>
+            </div>
+          </div>
+        )}
+        {tab==='goals' && (goals.length ? (
+          <div className="grid md:grid-cols-2 gap-4">{goals.map((g:any)=>(
+            <div key={g.id} className="card card-top p-5">
+              <div className="flex justify-between gap-3"><div className="font-extrabold">{g.title}</div><Badge text={cap(g.status)} tone={statusTone(g.status)} /></div>
+              <div className="text-sm mt-1" style={{color:'var(--muted)'}}>{g.category} · Owner {g.owner ?? 'Coordinator'} · Target {fmtDT(g.target_at ?? g.target_date)}</div>
+              <div className="mt-4"><ProgressBar value={g.progress_percent ?? 0} showLabel /></div>
+            </div>))}</div>
+        ) : <Empty title="No goals recorded yet" sub={live?'Goals table is live after migration 0004 — add goals from Case Management.':'No demo goals for this participant.'} />)}
+        {tab==='risks' && (
+          <div className="space-y-5">
+            {risks.length ? risks.map((r:any)=>(
+              <div key={r.id} className="card card-top p-5 grid lg:grid-cols-2 gap-5">
+                <div>
+                  <div className="flex gap-2 flex-wrap"><div className="font-extrabold text-lg">{r.category}</div><Badge text={`${cap(r.rating)} risk`} tone={riskTone(r.rating)} /></div>
+                  <p className="text-sm mt-2" style={{color:'var(--muted)'}}>{r.hazard}</p>
+                  <div className="mt-3"><DetailRow label="Owner" value={r.owner} /><DetailRow label="Review" value={fmtDT(r.review_at)} /></div>
+                  <h3 className="font-bold mt-4 mb-2">Controls</h3>
+                  <Checklist items={r.controls.map((c:string,i:number)=>({id:`${r.id}-${i}`,label:c,done:true}))} />
+                </div>
+                <SeverityMatrix likelihood={r.likelihood} consequence={r.consequence} />
+              </div>)) : <Empty title="No risk assessments" sub={live?'Risk register detail is demo-populated; live assessments land with the safety suite.':'No demo risks for this participant.'} />}
+            {!!meds.length && <InfoCard title="Medication schedule (demo)">
+              {meds.map((m:any)=><DetailRow key={m.id} label={`${m.medication} ${m.dose}`} value={`${m.times.join(', ')} · ${m.stock_days} days stock · ${m.instructions}`} />)}
+            </InfoCard>}
+          </div>
+        )}
+        {tab==='shifts' && <div className="card p-5">{pShifts.length?pShifts.slice(0,20).map((x:Shift)=><ShiftRow key={x.id} s={x}/>):<p className="text-sm" style={{color:'var(--muted)'}}>No shifts yet.</p>}</div>}
+        {tab==='incidents' && <div className="card p-5">{pIncidents.length?pIncidents.map((x:Incident)=><button key={x.id} className="w-full text-left" onClick={()=>openIncident(x.id)}><IncidentRow i={x}/></button>):<p className="text-sm" style={{color:'var(--muted)'}}>No incidents — good news.</p>}</div>}
+        {tab==='funding' && (
+          <div className="grid lg:grid-cols-2 gap-5">
+            <InfoCard title="Plan budget">
+              {budget ? <><DetailRow label="Funding type" value={ecoP.funding_type} /><DetailRow label="Budget" value={money(budget)} />
+                <DetailRow label="Used" value={money(used)} /><DetailRow label="Remaining" value={money(budget-used)} />
+                <DetailRow label="Plan period" value={`${fmtDT(ecoP.plan_start)} → ${fmtDT(ecoP.plan_end)}`} />
+                <div className="mt-4"><ProgressBar value={util} tone={util>85?'red':util>65?'amber':'green'} showLabel /></div>
+                {util>85 && <p className="text-sm font-semibold text-red-600 mt-3">Burn-rate warning: over 85% used — review before plan end.</p>}</>
+              : <p className="text-sm" style={{color:'var(--muted)'}}>Live funding plans are in Money → Funding Tracker. No plan linked to this live record yet.</p>}
+            </InfoCard>
+            <InfoCard title="Utilisation">
+              <Donut centreValue={budget?`${util}%`:'—'} centreLabel="used" segments={budget?[{label:'Used',value:used,color:'#2563eb'},{label:'Remaining',value:Math.max(0,budget-used),color:'#22c55e'}]:[]} />
+            </InfoCard>
+          </div>
+        )}
+        {tab==='documents' && (docs.length ? <div className="grid md:grid-cols-2 gap-4">{docs.map((d:any)=>(
+          <div key={d.id} className="card card-top p-5"><div className="font-extrabold">{d.title}</div>
+            <div className="text-sm mt-1" style={{color:'var(--muted)'}}>{d.category} · {d.owner} · {d.size_kb} KB · Updated {fmtDT(d.updated_at)}</div>
+            <div className="mt-3"><Badge text={cap(d.status)} tone={statusTone(d.status)} /></div></div>))}</div>
+          : <Empty title="No documents" sub="Support plans, consents and reports will live here with version history." />)}
+        {tab==='family' && (
+          <div className="grid lg:grid-cols-2 gap-5">
+            <InfoCard title="Family contact (privacy-safe)">
+              <DetailRow label="Primary contact" value={ecoP?.family_contact_role ?? 'Recorded in secure record'} />
+              <DetailRow label="Communication" value={ecoP?.communication ?? '—'} />
+              <p className="text-sm mt-3" style={{color:'var(--muted)'}}>Names and phone numbers stay in the secure record — cards and family views show role only until consent is verified.</p>
+            </InfoCard>
+            <InfoCard title="Family portal preview">
+              <p className="text-sm" style={{color:'var(--muted)'}}>Families see upcoming shifts, shared updates and plan dates in Family Portal — never other participants or worker private details.</p>
+              <button className="btn-ghost mt-4" onClick={()=>go('FamilyPortal')}>Open Family Portal <ArrowRight size={16}/></button>
+            </InfoCard>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  function WorkerDetailPage() {
+    const [tab, setTab] = useState('overview')
+    const m = members.find((x) => x.user_id === selWorker) ?? members[0]
+    if (!m) return <Empty title="No worker selected" sub="Pick a worker from People → Workers." />
+    const ecoW: any = demo ? ecoWorkers.find((x) => x.id === m.user_id) : null
+    const creds: any[] = demo ? demoCredentials.filter((c) => c.worker_id === m.user_id)
+      : (liveEco.credentials ?? []).filter((c:any)=>c.worker_id===m.user_id)
+    const wShifts = shifts.filter((x) => x.worker_id === m.user_id).sort((a,b)=>b.starts_at.localeCompare(a.starts_at))
+    const wClocks = clocks.filter((c) => c.worker_id === m.user_id)
+    const tabs = [{id:'overview',label:'Overview'},{id:'credentials',label:'Credentials',badge:creds.length},
+      {id:'availability',label:'Availability'},{id:'training',label:'Training'},
+      {id:'shifts',label:'Shifts & Clock',badge:wShifts.length},{id:'appraisals',label:'Appraisals'}]
+    return (
+      <div className="space-y-5">
+        <Breadcrumbs items={[{label:'People',onClick:()=>go('workers')},{label:'Workers',onClick:()=>go('workers')},{label:m.name}]} />
+        <Hero gradient={HEROES.training} eyebrow={`${roleLabel(m.role)} · ${currentOrg?.name ?? ''}${demo?' · DEMO':''}`}
+          title={m.name} subtitle={ecoW?.role ?? roleLabel(m.role)}
+          stats={[{label:'Hours / fortnight',value:m.hours||'—'},{label:'Training',value:ecoW?`${ecoW.training_completion}%`:'—'},{label:'Credentials',value:creds.length},{label:'Upcoming shifts',value:wShifts.filter((x:Shift)=>new Date(x.ends_at)>=new Date()).length}]} />
+        <div className="flex flex-wrap gap-2">
+          <Badge text={roleLabel(m.role)} tone="purple" /><Badge text={cap(m.status)} tone={statusTone(m.status)} />
+          {openClocks.some((c)=>c.worker_id===m.user_id) && <Badge text="Clocked in now" tone="green" />}
+          <span className="flex-1" /><button className="btn-ghost" onClick={()=>go('workers')}>Back to workers</button>
+        </div>
+        <Tabs tabs={tabs} active={tab} onChange={setTab} ariaLabel="Worker sections" />
+        {tab==='overview' && <div className="grid lg:grid-cols-2 gap-5">
+          <InfoCard title="Profile">
+            <DetailRow label="Email" value={m.email || '—'} /><DetailRow label="Role" value={roleLabel(m.role)} />
+            <DetailRow label="Job title" value={ecoW?.role ?? roleLabel(m.role)} />
+            <DetailRow label="Suburb" value={ecoW?.suburb ?? '—'} />
+            <DetailRow label="Started" value={ecoW ? fmtDT(ecoW.started_at) : '—'} />
+            <DetailRow label="Credentials summary" value={m.credentials} />
+          </InfoCard>
+          <InfoCard title="This fortnight">
+            <div className="flex items-center gap-4"><ProgressRing value={ecoW?.training_completion ?? 0} label="training" />
+              <div className="text-sm"><b>{m.hours} hrs</b> rostered<br/><span style={{color:'var(--muted)'}}>{wClocks.length} clock records · {wShifts.filter((x:Shift)=>x.status==='completed').length} completed shifts</span></div></div>
+          </InfoCard>
+        </div>}
+        {tab==='credentials' && (creds.length ? <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{creds.map((c:any)=>{
+          const days = Math.ceil((new Date(c.expires_at).getTime()-Date.now())/86400000)
+          return <div key={c.id} className="card card-top p-5"><div className="flex justify-between gap-3"><div className="font-extrabold">{c.type}</div>
+            <Badge text={cap(c.status)} tone={c.status==='verified'?'green':c.status==='expired'?'red':'amber'} /></div>
+            <div className="text-sm mt-2" style={{color:'var(--muted)'}}>Issued {fmtDT(c.issued_at)}<br/>Expires {fmtDT(c.expires_at)} ({days<0?`${-days} days ago`:`in ${days} days`})<br/>Verified by {c.verified_by ?? '—'}</div>
+            {days<30 && <p className="text-sm font-semibold mt-3" style={{color:days<0?'#dc2626':'#d97706'}}>{days<0?'Expired — block rostering until renewed.':'Renewal due soon — reminder sent.'}</p>}
+          </div>})}</div>
+          : <Empty title="No credentials recorded" sub={live?'Credentials table is live after migration 0004 — add WWVP, First Aid and checks here.':'No demo credentials for this worker.'} />)}
+        {tab==='availability' && <InfoCard title="Availability">
+          {ecoW ? <><div className="flex flex-wrap gap-2">{['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d)=>(
+            <span key={d} className="pill" style={ecoW.availability.days.includes(d)?{background:'#2563eb',color:'#fff',borderColor:'#2563eb'}:{opacity:.55}}>{d}</span>))}</div>
+            <p className="text-sm mt-4" style={{color:'var(--muted)'}}>{ecoW.availability.notes}</p></>
+          : <p className="text-sm" style={{color:'var(--muted)'}}>Live availability preferences land with worker onboarding; coordinators currently confirm by message.</p>}
+        </InfoCard>}
+        {tab==='training' && <div className="grid lg:grid-cols-2 gap-5">
+          <InfoCard title="Completion"><div className="flex items-center gap-4"><ProgressRing value={ecoW?.training_completion ?? 0} label="complete" />
+            <p className="text-sm" style={{color:'var(--muted)'}}>Mandatory modules, enrolments and certificates are tracked in the Training suite.</p></div>
+            <button className="btn-ghost mt-4" onClick={()=>go('TrainingEnrollments')}>Open Training Enrolments <ArrowRight size={16}/></button></InfoCard>
+          <InfoCard title="Next due"><DetailRow label="Manual Handling refresher" value="Due this quarter (demo)" /><DetailRow label="Medication Administration" value="Booked — see Training Attendance" /></InfoCard>
+        </div>}
+        {tab==='shifts' && <div className="space-y-5">
+          <div className="card p-5"><h2 className="font-extrabold text-lg mb-1">Shifts</h2>
+            {wShifts.length?wShifts.slice(0,15).map((x:Shift)=><ShiftRow key={x.id} s={x}/>):<p className="text-sm" style={{color:'var(--muted)'}}>No shifts assigned.</p>}</div>
+          <InfoCard title="Clock records">
+            {wClocks.length?wClocks.slice(0,10).map((c)=><DetailRow key={c.id} label={`In ${fmtDT(c.clock_in)}`} value={c.clock_out?`Out ${fmtDT(c.clock_out)} · ${fmtElapsed(c.clock_in,new Date(c.clock_out).getTime())}`:`Still clocked in · ${fmtElapsed(c.clock_in,nowMs)}`} />)
+            :<p className="text-sm" style={{color:'var(--muted)'}}>No clock records yet.</p>}
+          </InfoCard>
+        </div>}
+        {tab==='appraisals' && <div className="grid lg:grid-cols-2 gap-5">
+          <InfoCard title="Latest appraisal (demo)"><DetailRow label="Overall" value="Meets expectations — strong participant rapport" />
+            <DetailRow label="Strengths" value="Reliability, de-escalation, note quality" />
+            <DetailRow label="Development" value="Medication administration competency sign-off" />
+            <DetailRow label="Next review" value="Next quarter" /></InfoCard>
+          <InfoCard title="Feedback"><p className="text-sm" style={{color:'var(--muted)'}}>Family kudos and coordinator feedback collect here; formal appraisals are in People → Staff Appraisals.</p>
+            <button className="btn-ghost mt-4" onClick={()=>go('StaffAppraisals')}>Open Staff Appraisals <ArrowRight size={16}/></button></InfoCard>
+        </div>}
+      </div>
+    )
+  }
+
+  function IncidentDetailPage() {
+    const i: any = incidents.find((x) => x.id === selIncident) ?? incidents[0]
+    if (!i) return <Empty title="No incident selected" sub="Pick an incident from Safety & Compliance → Incidents." />
+    const ecoI: any = demo ? ecoIncidents.find((x) => x.id === i.id) : null
+    const followUps: any[] = ecoI?.follow_ups ?? (liveEco.incident_follow_ups ?? []).filter((f:any)=>f.incident_id===i.id)
+      .map((f:any)=>({id:f.id,label:f.label,done:f.done,due_at:f.due_at,owner:memberName(f.owner_id)}))
+    const timeline = ecoI?.timeline ?? [
+      { at: i.created_at, actor: i.reported_by ? memberName(i.reported_by) : 'Reporter', event: 'Incident reported in ForgeSync.' },
+      { at: i.created_at, actor: 'System', event: `Status: ${cap(i.status)} · Severity: ${cap(i.severity)}` },
+    ]
+    const sevScore = i.severity==='critical'?5:i.severity==='high'?4:i.severity==='medium'?3:2
+    async function setStatus(status: string) {
+      if (demo) { setDemoIncidents((list)=>list.map((x)=>x.id===i.id?{...x,status}:x)); toast('success',`Incident marked ${status} (demo).`); return }
+      if (!sb) return
+      const { error } = await sb.from('incidents').update({ status }).eq('id', i.id)
+      if (error) toast('error', error.message); else { toast('success',`Incident marked ${status}.`); loadOrgData() }
+    }
+    return (
+      <div className="space-y-5">
+        <Breadcrumbs items={[{label:'Safety & Compliance',onClick:()=>go('incidents')},{label:'Incidents',onClick:()=>go('incidents')},{label:i.title}]} />
+        <Hero gradient={HEROES.incidents} eyebrow={`${ecoI?.category ?? 'Incident'} · ${fmtDT(i.created_at)}${demo?' · DEMO':''}`}
+          title={i.title} subtitle={i.description ?? 'No description recorded.'}
+          stats={[{label:'Severity',value:cap(i.severity)},{label:'Status',value:cap(i.status)},{label:'Follow-ups',value:`${followUps.filter((f:any)=>f.done).length}/${followUps.length}`}]} />
+        <div className="flex flex-wrap gap-2 items-center">
+          <Badge text={`${cap(i.severity)} severity`} tone={riskTone(i.severity)} />
+          <Badge text={cap(i.status)} tone={statusTone(i.status)} />
+          <span className="text-sm" style={{color:'var(--muted)'}}>Participant: <button className="font-bold text-blue-600" onClick={()=>i.participant_id&&openParticipant(i.participant_id)}>{participantName(i.participant_id)}</button>
+            {' · '}Reported by {ecoI?.reported_by ?? (i.reported_by?memberName(i.reported_by):'—')}</span>
+          <span className="flex-1" />
+          <button className="btn-ghost" onClick={()=>go('incidents')}>Back to incidents</button>
+          {canWrite && i.status!=='in review' && <button className="btn-ghost" onClick={()=>setStatus('in review')}>Start review</button>}
+          {canWrite && i.status!=='closed' && <button className="btn-primary" onClick={()=>setStatus('closed')}>Close incident</button>}
+          {canWrite && i.status==='closed' && <button className="btn-ghost" onClick={()=>setStatus('open')}>Reopen</button>}
+        </div>
+        {!canWrite && <p className="text-sm" style={{color:'var(--muted)'}}>Your role can view this incident; coordinators and admins update status and follow-ups.</p>}
+        <div className="grid lg:grid-cols-2 gap-5">
+          <InfoCard title="Timeline"><Timeline items={timeline} /></InfoCard>
+          <div className="space-y-5">
+            <InfoCard title="Follow-up actions">
+              {followUps.length ? <Checklist items={followUps.map((f:any)=>({id:f.id,label:f.label,done:followDone[f.id] ?? f.done,meta:`${f.owner} · due ${fmtDT(f.due_at)}`}))}
+                onToggle={canWrite ? (id,done)=>{ setFollowDone((s)=>({...s,[id]:done})); toast('success', done?'Follow-up marked done.':'Follow-up reopened.') } : undefined} />
+              : <p className="text-sm" style={{color:'var(--muted)'}}>No follow-ups recorded. Live follow-ups arrive with migration 0004 (incident_follow_ups).</p>}
+            </InfoCard>
+            <InfoCard title="Severity matrix"><SeverityMatrix likelihood={sevScore>=4?'likely':'possible'} consequence={sevScore} /></InfoCard>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  function renderPage() {
+    if (inviteToken && (demo || live) && myOrgs.length === 0) {
+      return <div className="space-y-5 py-6"><AcceptInviteCard /></div>
+    }
+    if (live && myOrgs.length === 0) {
+      return (
+        <div className="space-y-5">
+          <Hero gradient={HEROES.dashboard} eyebrow="Welcome to ForgeSync" title={`G’day, ${firstName}`}
+            subtitle="Create your first organisation and you’ll be its Org Admin. Invite your team next." />
+          <div className="card card-top p-6 max-w-xl">
+            <h2 className="font-extrabold text-lg">Create your first organisation</h2>
+            <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
+              If this fails with a row-level security error, run <code>supabase/migrations/0002_bootstrap_policies.sql</code> in the Supabase SQL Editor first.
+            </p>
+            <div className="space-y-4 mt-5">
+              <Field label="Organisation name" error={orgError}>
+                <input className="input" placeholder="e.g. BroCare" value={orgName} aria-invalid={!!orgError}
+                  onChange={(e) => setOrgName(e.target.value)} />
+              </Field>
+              <Field label="Sector">
+                <select className="input" value={orgSector} onChange={(e) => setOrgSector(e.target.value)}>
+                  {SECTORS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select>
+              </Field>
+              <button className="btn-primary w-full" disabled={busy} onClick={createOrganisation}>
+                {busy ? 'Creating…' : 'Create organisation'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )
+    }
+    switch (page) {
+      case 'dashboard': return <DashboardPage />
+      case 'my-shifts': return <MyShiftsPage />
+      case 'notifications': return <NotificationsPage />
+      case 'participants': return <ParticipantsPage />
+      case 'workers': return <WorkersPage />
+      case 'roster': return <RosterPage />
+      case 'incidents': return <IncidentsPage />
+      case 'audit': return <AuditPage />
+      case 'organisations': return <OrganisationsPage />
+      case 'hubs': return <HubsPage />
+      case 'ai': return <AiPage />
+      case 'design': return <DesignPage />
+      case 'api': return <ApiPage />
+      case 'ParticipantDetail': return <ParticipantDetailPage />
+      case 'WorkerDetail': return <WorkerDetailPage />
+      case 'IncidentDetail': return <IncidentDetailPage />
+      default: {
+        const def = pageById(page)
+        if (def?.bespoke && def.bespoke !== page) {
+          // Registry alias for a hand-built screen (e.g. AdminDashboard → dashboard).
+          const alias = def.bespoke
+          if (alias === 'dashboard') return <DashboardPage />
+          if (alias === 'participants') return <ParticipantsPage />
+          if (alias === 'workers') return <WorkersPage />
+          if (alias === 'roster') return <RosterPage />
+          if (alias === 'incidents') return <IncidentsPage />
+          if (alias === 'notifications') return <NotificationsPage />
+          if (alias === 'audit') return <AuditPage />
+          if (alias === 'organisations') return <OrganisationsPage />
+          if (alias === 'ai') return <AiPage />
+          if (alias === 'design') return <DesignPage />
+          if (alias === 'api') return <ApiPage />
+          if (alias === 'my-shifts') return <MyShiftsPage />
+        }
+        if (def) return (
+          <GenericPage def={def} orgId={currentOrg?.id} orgName={currentOrg?.name} demo={demo}
+            liveCounts={{ participants: participants.length, workers: members.length, shifts: shifts.length,
+              incidents: incidents.length, notifications: notifications.length, audit: audit.length,
+              organisations: myOrgs.length, invites: pendingInvitations.length, clocks: openClocks.length }}
+            onNavigate={(id) => { const d = pageById(id); go(d?.bespoke ?? id) }} toast={toast} />
+        )
+        return <DashboardPage />
+      }
+    }
+  }
+
+  // ---- signed-out auth screen ----
+  if (!isMockMode && authReady && !session && !demoMode) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="w-full max-w-4xl grid md:grid-cols-2 rounded-[28px] overflow-hidden" style={{ boxShadow: '0 30px 80px rgba(15,42,90,.25)' }}>
+          <div className="p-8 sm:p-10 text-white flex flex-col justify-between min-h-[280px]" style={{ background: 'linear-gradient(150deg,#172554,#2563eb 55%,#06b6d4)' }}>
+            <div className="flex items-center gap-3">
+              <LogoMark />
+              <div><div className="text-xl font-black leading-none">ForgeSync</div>
+                <div className="text-[12px] text-white/75 font-semibold mt-1">REBUILD · FREE STACK</div></div>
+            </div>
+            <div className="mt-10">
+              <h1 className="text-3xl font-black leading-tight">Care operations,<br />forged properly.</h1>
+              <p className="text-white/85 mt-3 text-[15px]">The AI-powered care operations platform for Australian providers — NDIS, aged care, mental health and beyond.</p>
+              <div className="flex flex-wrap gap-2 mt-5">
+                {['NDIS', 'Aged Care', 'Mental Health', 'Youth', 'Family'].map((t) => (
+                  <span key={t} className="badge" style={{ background: 'rgba(255,255,255,.18)', color: '#fff' }}>{t}</span>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="p-8 sm:p-10" style={{ background: 'var(--surface)' }}>
+            <h2 className="text-2xl font-black">{authMode === 'signup' ? 'Create your account' : 'Welcome back'}</h2>
+            <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
+              {authMode === 'signup' ? 'Free forever to start. No card required.' : 'Sign in to your organisation.'}
+            </p>
+            {!!inviteToken && (
+              <div className="mt-4 rounded-2xl border border-violet-300 bg-violet-50 text-violet-800 p-4 text-sm font-medium">
+                You’ve been invited to join an organisation on ForgeSync. Create an account (or sign in) with the invited email, and we’ll show the invitation straight after.
+              </div>
+            )}
+            {authError && <div className="mt-4 rounded-2xl border border-red-300 bg-red-50 text-red-700 p-4 text-sm font-medium">{authError}</div>}
+            {authNotice && <div className="mt-4 rounded-2xl border border-emerald-300 bg-emerald-50 text-emerald-700 p-4 text-sm font-medium">{authNotice}</div>}
+            <div className="flex gap-2 mt-6 p-1 rounded-2xl" style={{ background: 'var(--surface-2)' }}>
+              {(['signup', 'signin'] as const).map((m) => (
+                <button key={m} type="button" onClick={() => setAuthMode(m)}
+                  className="flex-1 rounded-xl px-4 py-2.5 font-bold text-sm"
+                  style={authMode === m ? { background: '#2563eb', color: '#fff' } : { color: 'var(--muted)' }}>
+                  {m === 'signup' ? 'Create account' : 'Sign in'}
+                </button>
+              ))}
+            </div>
+            <form onSubmit={handleAuth} className="space-y-4 mt-5">
+              {authMode === 'signup' && (
+                <Field label="Full name">
+                  <input className="input" placeholder="Your name" value={fullName} onChange={(e) => setFullName(e.target.value)} autoComplete="name" />
+                </Field>
+              )}
+              <Field label="Email">
+                <input className="input" placeholder="you@example.com" type="email" required value={email}
+                  onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+              </Field>
+              <Field label="Password">
+                <input className="input" placeholder="Minimum 6 characters" type="password" required minLength={6} value={password}
+                  onChange={(e) => setPassword(e.target.value)} autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} />
+              </Field>
+              <button className="btn-primary w-full !py-3.5" disabled={busy}>
+                {busy ? 'Working…' : authMode === 'signup' ? 'Create account' : 'Sign in'}
+              </button>
+              {authMode === 'signup' && <p className="text-xs" style={{ color: 'var(--muted)' }}>You may get a confirmation email from Supabase — click the link, then sign in here.</p>}
+            </form>
+            <button className="btn-ghost w-full mt-4" onClick={() => setDemoMode(true)}>
+              Explore the demo instead (no account)
+            </button>
+          </div>
+        </div>
+        <Toasts toasts={toasts} />
+      </div>
+    )
+  }
+
+  const roleAllowed = (roles?: string[]) => !roles || roles.includes(myRole) || demo
+  const visiblePages = PAGES.filter((d) => roleAllowed(d.roles))
+  const visibleNav = PAGE_GROUPS.map((group) => ({
+    group,
+    items: visiblePages.filter((d) => d.group === group),
+  })).filter((g) => g.items.length > 0)
+  const pageTarget = (d: (typeof PAGES)[number]) => d.bespoke ?? d.id
+  const isActivePage = (d: (typeof PAGES)[number]) => page === d.id || page === d.bespoke
+  const paletteQueryLc = paletteQuery.toLowerCase()
+  // Accept US/AU spelling variants (enrollment/enrolment, organization/organisation…)
+  const normSearch = (s: string) => s.toLowerCase()
+    .replace(/enrollment/g, 'enrolment').replace(/organization/g, 'organisation')
+    .replace(/center/g, 'centre').replace(/program(?!me)/g, 'programme')
+  const palettePages = visiblePages.filter((d) =>
+    normSearch(`${d.label} ${d.group} ${d.id} ${d.blurb ?? ''}`).includes(normSearch(paletteQueryLc))).slice(0, 12)
+  const paletteEntities = paletteQuery.trim().length < 2 ? [] : [
+    ...participants.filter((x) => x.display_name.toLowerCase().includes(paletteQueryLc)).slice(0, 4)
+      .map((x) => ({ key: `p-${x.id}`, label: x.display_name, sub: 'Participant', act: () => openParticipant(x.id) })),
+    ...members.filter((x) => x.name.toLowerCase().includes(paletteQueryLc)).slice(0, 4)
+      .map((x) => ({ key: `w-${x.user_id}`, label: x.name, sub: `Worker · ${roleLabel(x.role)}`, act: () => openWorker(x.user_id) })),
+    ...incidents.filter((x) => x.title.toLowerCase().includes(paletteQueryLc)).slice(0, 4)
+      .map((x) => ({ key: `i-${x.id}`, label: x.title, sub: `Incident · ${cap(x.severity)}`, act: () => openIncident(x.id) })),
+    ...shifts.filter((x) => `${participantName(x.participant_id)} ${x.location ?? ''}`.toLowerCase().includes(paletteQueryLc)).slice(0, 4)
+      .map((x) => ({ key: `s-${x.id}`, label: `${participantName(x.participant_id)} — ${fmtDT(x.starts_at)}`, sub: `Shift · ${cap(x.status)}`, act: () => { setDrawerShift(x); setPaletteOpen(false) } })),
+  ]
+
+  return (
+    <div className="min-h-screen">
+      {/* mobile scrim */}
+      {sidebarOpen && <button aria-label="Close menu" className="fixed inset-0 bg-slate-950/50 z-30 lg:hidden" onClick={() => setSidebarOpen(false)} />}
+
+      {/* floating sidebar */}
+      <aside className={`fixed z-40 top-3 bottom-3 left-3 w-[264px] rounded-[26px] text-white flex flex-col overflow-hidden transition-transform duration-300 lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-[calc(100%+16px)]'}`}
+        style={{ background: 'linear-gradient(175deg,#1e3a8a,#2563eb 45%,#0891b2)', boxShadow: '0 24px 50px rgba(15,42,90,.35)' }}>
+        <div className="p-5 pb-4">
+          <div className="flex items-center gap-3">
+            <LogoMark />
+            <div className="min-w-0">
+              <div className="text-lg font-black leading-none">ForgeSync</div>
+              <div className="text-[11px] text-white/70 font-bold tracking-wider mt-1">REBUILD</div>
+            </div>
+            <button className="ml-auto lg:hidden p-1.5" onClick={() => setSidebarOpen(false)} aria-label="Close menu"><X size={20} /></button>
+          </div>
+          <div className="mt-4 flex items-center gap-2">
+            {live
+              ? <span className="badge" style={{ background: '#dcfce7', color: '#15803d' }}>● LIVE</span>
+              : <span className="badge" style={{ background: '#fef3c7', color: '#b45309' }}>● DEMO DATA</span>}
+            <span className="text-[12px] text-white/75 font-medium truncate">{live ? session!.user.email : 'Sample data only'}</span>
+          </div>
+          {myOrgs.length > 0 && (
+            <div className="mt-3.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-white/65">Organisation</label>
+              <select value={currentOrg?.id ?? ''} onChange={(e) => setOrgId(e.target.value)}
+                className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm font-semibold text-white border border-white/25 bg-white/15">
+                {myOrgs.map((o) => <option key={o.id} value={o.id} className="text-slate-900">{o.name}</option>)}
+              </select>
+              <div className="text-[12px] text-white/70 mt-1.5">Your role: {roleLabel(myRole || 'member')}</div>
+            </div>
+          )}
+        </div>
+        <nav className="sidebar-scroll flex-1 overflow-y-auto px-3.5 pb-4" aria-label="ForgeSync sections">
+          <button onClick={() => setPaletteOpen(true)} className="nav-item mb-1" style={{ background: 'rgba(255,255,255,.12)' }}>
+            <Search size={18} className="shrink-0" /><span className="flex-1">Search everything…</span>
+            <kbd className="text-[10px] font-bold bg-white/20 rounded px-1.5 py-0.5">Ctrl K</kbd>
+          </button>
+          {visibleNav.map((g) => {
+            const hasActive = g.items.some(isActivePage)
+            const open = openGroups[g.group] ?? hasActive
+            return (
+              <div key={g.group} className="mt-3.5 first:mt-1">
+                <button className="w-full flex items-center gap-1.5 px-2.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-white/55 hover:text-white"
+                  onClick={() => setOpenGroups((o) => ({ ...o, [g.group]: !open }))} aria-expanded={open}>
+                  <span className="flex-1 text-left">{g.group}</span>
+                  <span className="text-white/40 normal-case tracking-normal font-bold">{g.items.length}</span>
+                  <ChevronDown size={14} style={{ transform: open ? 'none' : 'rotate(-90deg)', transition: 'transform .2s' }} />
+                </button>
+                {open && (
+                  <div className="mt-1.5 space-y-0.5">
+                    {g.items.map((item) => (
+                      <button key={item.id} onClick={() => go(pageTarget(item))}
+                        className={`nav-item ${isActivePage(item) ? 'nav-item-active' : ''}`}>
+                        <item.icon size={18} className="shrink-0" />
+                        <span className="flex-1">{item.label}</span>
+                        {item.id === 'NotificationsCenter' && unread > 0 && (
+                          <span className="badge" style={{ background: '#f59e0b', color: '#451a03' }}>{unread}</span>
+                        )}
+                        {item.id === 'CoverNeededBoard' && shifts.some((x) => /cover/i.test(x.status)) && (
+                          <span className="badge" style={{ background: '#ef4444', color: '#fff' }}>{shifts.filter((x) => /cover/i.test(x.status)).length}</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          <div className="px-2.5 pt-4 text-[11px] text-white/45 font-semibold">{PAGES.length} pages · Wave 1 ecosystem</div>
+        </nav>
+        <div className="p-4 border-t border-white/15">
+          {live ? (
+            <button className="nav-item" onClick={() => supabase?.auth.signOut()}><LogOut size={18} />Sign out</button>
+          ) : !isMockMode ? (
+            <button className="nav-item" onClick={() => setDemoMode(false)}><LogOut size={18} />Exit demo · Sign in</button>
+          ) : (
+            <div className="text-[12px] text-white/65 px-2">Mock mode — set Supabase env vars for live data.</div>
+          )}
+        </div>
+      </aside>
+
+      <div className="lg:pl-[288px]">
+        {/* gradient header */}
+        <header className="sticky top-3 z-20 mx-3 mt-3 rounded-[22px] text-white px-4 sm:px-5 py-3 flex items-center gap-3"
+          style={{ background: 'linear-gradient(90deg,#1d4ed8,#2563eb 45%,#06b6d4)', boxShadow: '0 16px 36px rgba(37,99,235,.32)' }}>
+          <button className="lg:hidden p-2 -ml-1 shrink-0" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={22} /></button>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="hidden sm:flex w-10 h-10 rounded-2xl bg-white/18 items-center justify-center font-extrabold shrink-0" style={{ background: 'rgba(255,255,255,.18)' }}>
+              {currentOrg ? initials(currentOrg.name) : 'FS'}
+            </div>
+            <div className="min-w-0">
+              <div className="font-extrabold leading-tight truncate">{currentOrg?.name ?? 'ForgeSync Rebuild'}</div>
+              <div className="text-[12px] text-white/75 leading-tight truncate">
+                {currentOrg ? sectorLabel(currentOrg.sector) : 'Care operations'}{demo ? ' · Demo' : ''}
+              </div>
+            </div>
+          </div>
+          <button onClick={() => setPaletteOpen(true)}
+            className="hidden md:flex flex-1 max-w-md mx-auto items-center gap-2.5 rounded-full px-4 py-2.5 text-sm text-white/85 border border-white/25"
+            style={{ background: 'rgba(255,255,255,.14)' }}>
+            <Search size={16} /><span className="flex-1 text-left">Search or jump to…</span>
+            <kbd className="text-[11px] font-bold bg-white/20 rounded-md px-1.5 py-0.5">Ctrl K</kbd>
+          </button>
+          <span className="flex-1 md:hidden" />
+          <button className="md:hidden p-2 shrink-0" onClick={() => setPaletteOpen(true)} aria-label="Search"><Search size={20} /></button>
+          <button className="relative p-2 shrink-0" onClick={() => go('notifications')} aria-label={`Notifications, ${unread} unread`}>
+            <Bell size={21} />
+            {unread > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-[19px] h-[19px] px-1 rounded-full bg-amber-400 text-amber-950 text-[11px] font-black flex items-center justify-center">{unread}</span>
+            )}
+          </button>
+          <button className="p-2 shrink-0" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>
+            {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
+          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div className="w-10 h-10 rounded-full flex items-center justify-center font-extrabold text-sm"
+              style={{ background: 'linear-gradient(135deg,#f59e0b,#f97316)' }}>{initials(userName)}</div>
+            <div className="hidden xl:block leading-tight">
+              <div className="font-bold text-sm max-w-[150px] truncate">{userName}</div>
+              <div className="text-[12px] text-white/75">{roleLabel(myRole || 'member')}{demo ? ' · Demo' : ''}</div>
+            </div>
+          </div>
+        </header>
+
+        <main className="p-4 sm:p-6 max-w-[1420px] mx-auto w-full">
+          {!!inviteToken && myOrgs.length > 0 && <div className="mb-5"><AcceptInviteCard /></div>}
+          {live && ecoWarning && <div className="card p-4 mb-5 text-sm font-medium" style={{ borderColor: '#f59e0b' }}>{ecoWarning}</div>}
+          {renderPage()}
+          <footer className="text-center text-[13px] py-8" style={{ color: 'var(--muted)' }}>
+            ForgeSync Rebuild — free-stack edition · React + Supabase (Sydney) + Cloudflare Pages · Original Base44 app untouched
+          </footer>
+        </main>
+      </div>
+
+      {/* command palette */}
+      {paletteOpen && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-[10vh]" role="dialog" aria-modal="true" aria-label="Command palette">
+          <button aria-label="Close search" className="absolute inset-0 bg-slate-950/55" onClick={() => setPaletteOpen(false)} />
+          <div className="modal-panel relative w-full max-w-lg rounded-3xl overflow-hidden" style={{ background: 'var(--surface)', color: 'var(--text)', boxShadow: '0 30px 70px rgba(0,0,0,.4)' }}>
+            <div className="flex items-center gap-3 px-5 py-4 border-b" style={{ borderColor: 'var(--border)' }}>
+              <Search size={19} color="#2563eb" />
+              <input ref={paletteRef} value={paletteQuery} onChange={(e) => setPaletteQuery(e.target.value)}
+                placeholder="Search pages, participants, workers, shifts, incidents…" className="flex-1 bg-transparent outline-none font-medium"
+                onKeyDown={(e) => { if (e.key === 'Enter') { if (paletteEntities[0]) { paletteEntities[0].act(); setPaletteOpen(false) } else if (palettePages[0]) go(pageTarget(palettePages[0])) } }} />
+              <kbd className="text-[11px] font-bold rounded-md px-1.5 py-0.5" style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}>ESC</kbd>
+            </div>
+            <div className="max-h-[55vh] overflow-y-auto p-2.5">
+              {!!paletteEntities.length && <div className="px-3.5 pt-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>Records</div>}
+              {paletteEntities.map((e) => (
+                <button key={e.key} onClick={() => { e.act(); setPaletteOpen(false) }}
+                  className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-2xl text-left hover:bg-blue-500/10">
+                  <span className="rounded-xl p-2" style={{ background: '#fef3c7' }}><Search size={18} color="#b45309" /></span>
+                  <span className="flex-1 min-w-0"><span className="block font-semibold truncate">{e.label}</span>
+                    <span className="block text-xs" style={{ color: 'var(--muted)' }}>{e.sub}</span></span>
+                </button>
+              ))}
+              {!!palettePages.length && <div className="px-3.5 pt-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>Pages ({PAGES.length})</div>}
+              {palettePages.map((n) => (
+                <button key={n.id} onClick={() => go(pageTarget(n))}
+                  className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-2xl text-left hover:bg-blue-500/10">
+                  <span className="rounded-xl p-2" style={{ background: '#dbeafe' }}><n.icon size={18} color="#2563eb" /></span>
+                  <span className="flex-1 font-semibold">{n.label}</span>
+                  <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>{n.group}</span>
+                </button>
+              ))}
+              {!palettePages.length && !paletteEntities.length && <p className="p-4 text-sm" style={{ color: 'var(--muted)' }}>No pages or records match “{paletteQuery}”.</p>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* modals */}
+      {modal === 'participant' && (
+        <Modal title="Add participant" onClose={() => setModal(null)} footer={<>
+          <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+          <button className="btn-primary" disabled={busy} onClick={addParticipant}>{busy ? 'Saving…' : 'Add participant'}</button>
+        </>}>
+          <div className="space-y-4">
+            <Field label="Display name" error={pError}>
+              <input className="input" placeholder="e.g. Jamie Carter" value={pName} aria-invalid={!!pError} onChange={(e) => setPName(e.target.value)} />
+            </Field>
+            <Field label="Risk level">
+              <select className="input" value={pRisk} onChange={(e) => setPRisk(e.target.value)}>
+                {['low', 'medium', 'high'].map((r) => <option key={r} value={r}>{cap(r)} risk</option>)}
+              </select>
+            </Field>
+            <Field label="Notes (optional)">
+              <textarea className="input" rows={3} placeholder="Preferences, goals, anything the team should know…" value={pNotes} onChange={(e) => setPNotes(e.target.value)} />
+            </Field>
+            <p className="text-xs" style={{ color: 'var(--muted)' }}>Keep phone, address and NDIS numbers out of notes — they belong in the secure record, not on cards.</p>
+          </div>
+        </Modal>
+      )}
+      {modal === 'shift' && (
+        <Modal title="Add shift" onClose={() => setModal(null)} footer={<>
+          <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+          <button className="btn-primary" disabled={busy} onClick={addShift}>{busy ? 'Saving…' : 'Add shift'}</button>
+        </>}>
+          <div className="space-y-4">
+            <Field label="Participant">
+              <select className="input" value={sParticipant} onChange={(e) => setSParticipant(e.target.value)}>
+                <option value="">No participant</option>
+                {participants.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+              </select>
+            </Field>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field label="Starts"><input type="datetime-local" className="input" value={sStart} onChange={(e) => setSStart(e.target.value)} /></Field>
+              <Field label="Ends" error={sError}><input type="datetime-local" className="input" aria-invalid={!!sError} value={sEnd} onChange={(e) => setSEnd(e.target.value)} /></Field>
+            </div>
+            <Field label="Worker">
+              <select className="input" value={sWorker} onChange={(e) => setSWorker(e.target.value)}>
+                <option value="">Unassigned — needs cover</option>
+                {members.map((m) => (
+                  <option key={m.user_id} value={m.user_id}>
+                    {m.name} · {roleLabel(m.role)}{m.user_id === myUserId ? ' (you)' : ''}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Location (optional)">
+              <input className="input" placeholder="e.g. Devonport Hub" value={sLocation} onChange={(e) => setSLocation(e.target.value)} />
+            </Field>
+            <p className="text-xs" style={{ color: 'var(--muted)' }}>
+              {members.length <= 1
+                ? 'Only you are in this organisation so far — invite workers under People → Workers to assign shifts to them.'
+                : demo ? 'Demo shift — saved locally in this session only.' : 'The assigned worker clocks in/out from My Shifts.'}
+            </p>
+          </div>
+        </Modal>
+      )}
+      {modal === 'incident' && (
+        <Modal title="Report incident" onClose={() => setModal(null)} footer={<>
+          <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+          <button className="btn-primary" disabled={busy} onClick={reportIncident}>{busy ? 'Saving…' : 'Report incident'}</button>
+        </>}>
+          <div className="space-y-4">
+            <Field label="Title" error={iError}>
+              <input className="input" placeholder="What happened, in one line" value={iTitle} aria-invalid={!!iError} onChange={(e) => setITitle(e.target.value)} />
+            </Field>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field label="Participant">
+                <select className="input" value={iParticipant} onChange={(e) => setIParticipant(e.target.value)}>
+                  <option value="">No participant</option>
+                  {participants.map((p) => <option key={p.id} value={p.id}>{p.display_name}</option>)}
+                </select>
+              </Field>
+              <Field label="Severity">
+                <select className="input" value={iSeverity} onChange={(e) => setISeverity(e.target.value)}>
+                  {['low', 'medium', 'high', 'critical'].map((r) => <option key={r} value={r}>{cap(r)}</option>)}
+                </select>
+              </Field>
+            </div>
+            <Field label="Description (optional)">
+              <textarea className="input" rows={4} placeholder="Facts, actions taken, who was notified…" value={iDesc} onChange={(e) => setIDesc(e.target.value)} />
+            </Field>
+          </div>
+        </Modal>
+      )}
+      {modal === 'org' && (
+        <Modal title="Create organisation" onClose={() => setModal(null)} footer={<>
+          <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+          <button className="btn-primary" disabled={busy} onClick={createOrganisation}>{busy ? 'Creating…' : 'Create organisation'}</button>
+        </>}>
+          <div className="space-y-4">
+            <Field label="Organisation name" error={orgError}>
+              <input className="input" placeholder="e.g. BroCare" value={orgName} aria-invalid={!!orgError} onChange={(e) => setOrgName(e.target.value)} />
+            </Field>
+            <Field label="Sector">
+              <select className="input" value={orgSector} onChange={(e) => setOrgSector(e.target.value)}>
+                {SECTORS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </Field>
+            <p className="text-xs" style={{ color: 'var(--muted)' }}>Slug auto-generated: {slugify(orgName || 'organisation')}-xxxxxx · You become Org Admin.</p>
+          </div>
+        </Modal>
+      )}
+
+
+      {modal === 'invite' && (
+        <Modal title="Invite worker" onClose={() => setModal(null)} footer={createdInvite ? (
+          <button className="btn-primary" onClick={() => setModal(null)}>Done</button>
+        ) : (<>
+          <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+          <button className="btn-primary" disabled={busy} onClick={createInvite}>
+            <Link2 size={16} />{busy ? 'Creating…' : 'Create invite link'}
+          </button>
+        </>)}>
+          {createdInvite ? (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-emerald-300 bg-emerald-50 text-emerald-800 p-4 text-sm font-medium">
+                Invite ready for {createdInvite.email} as {roleLabel(createdInvite.role)}.
+                Send them this link — it expires {fmtDT(createdInvite.expires_at)}.
+                They’ll create an account (or sign in), then accept.
+              </div>
+              <Field label="Invite link">
+                <input className="input" readOnly value={inviteLink(createdInvite.token)}
+                  onFocus={(e) => e.target.select()} />
+              </Field>
+              <button className="btn-primary w-full" onClick={() => copyText(inviteLink(createdInvite.token), 'Invite link')}>
+                <Copy size={16} />Copy invite link
+              </button>
+              <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                No email is sent automatically. Anyone holding the link can accept it once signed in,
+                so send it privately and revoke it under People → Workers if it leaks.
+                {demo ? ' Demo invite — works in demo mode in this browser session.' : ''}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <Field label="Worker email" error={invError}>
+                <input className="input" type="email" placeholder="worker@example.com" value={invEmail}
+                  aria-invalid={!!invError} onChange={(e) => setInvEmail(e.target.value)} />
+              </Field>
+              <Field label="Role">
+                <select className="input" value={invRole} onChange={(e) => setInvRole(e.target.value)}>
+                  {APP_ROLES.filter((r) => r !== 'developer' || myRole === 'developer')
+                    .map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
+                </select>
+              </Field>
+              <ul className="text-sm space-y-1.5" style={{ color: 'var(--muted)' }}>
+                <li><b style={{ color: 'var(--text)' }}>Coordinator</b> — rosters shifts, manages participants, invites workers.</li>
+                <li><b style={{ color: 'var(--text)' }}>Support Worker</b> — My Shifts, clock in/out, participants, report incidents.</li>
+                <li><b style={{ color: 'var(--text)' }}>Org Admin</b> — everything, including roles and audit log.</li>
+              </ul>
+              <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                You’ll get a copyable link to send yourself — ForgeSync doesn’t email it yet.
+              </p>
+            </div>
+          )}
+        </Modal>
+      )}
+      {modal === 'remove-member' && memberToRemove && (
+        <Modal title={`Remove ${memberToRemove.name}?`} onClose={() => setModal(null)} footer={<>
+          <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+          <button className="btn-primary" disabled={busy} onClick={() => removeMember(memberToRemove)}
+            style={{ background: 'linear-gradient(90deg,#b91c1c,#dc2626)' }}>
+            {busy ? 'Removing…' : 'Remove member'}
+          </button>
+        </>}>
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>
+            {memberToRemove.name} ({memberToRemove.email}) will lose access to {currentOrg?.name} immediately.
+            Their account and history in other organisations are untouched, and you can re-invite them later.
+            Shifts already assigned to them stay on the roster — reassign them in Rostering.
+          </p>
+        </Modal>
+      )}
+
+      <Drawer open={!!drawerShift} title="Shift details" onClose={() => setDrawerShift(null)}
+        footer={drawerShift && (
+          <div className="flex flex-wrap gap-2 justify-end">
+            {drawerShift.participant_id && <button className="btn-ghost" onClick={() => { const id = drawerShift.participant_id!; setDrawerShift(null); openParticipant(id) }}>Participant profile</button>}
+            {drawerShift.worker_id && <button className="btn-ghost" onClick={() => { const id = drawerShift.worker_id!; setDrawerShift(null); openWorker(id) }}>Worker profile</button>}
+            <button className="btn-primary" onClick={() => setDrawerShift(null)}>Done</button>
+          </div>
+        )}>
+        {drawerShift && (() => {
+          const ecoS: any = demo ? ecoShifts.find((x) => x.id === drawerShift.id) : null
+          const clock = clocks.find((c) => c.shift_id === drawerShift.id && !c.clock_out)
+          const doneClock = clocks.find((c) => c.shift_id === drawerShift.id && c.clock_out)
+          return (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <Badge text={cap(drawerShift.status)} tone={statusTone(drawerShift.status)} />
+                {shiftConflicts.has(drawerShift.id) && <Badge text="⚠ Worker overlap conflict" tone="red" />}
+                {ecoS?.support_type && <Badge text={ecoS.support_type} tone="blue" />}
+              </div>
+              <DetailRow label="Participant" value={participantName(drawerShift.participant_id)} />
+              <DetailRow label="Worker" value={drawerShift.worker_name ?? memberName(drawerShift.worker_id)} />
+              <DetailRow label="When" value={`${fmtDT(drawerShift.starts_at)} – ${fmtTime(drawerShift.ends_at)} (${((new Date(drawerShift.ends_at).getTime()-new Date(drawerShift.starts_at).getTime())/3600000).toFixed(1)} hrs)`} />
+              <DetailRow label="Location" value={drawerShift.location ?? '—'} />
+              <DetailRow label="Clock state" value={clock ? `Clocked in ${fmtTime(clock.clock_in)} · ${fmtElapsed(clock.clock_in, nowMs)}` : doneClock ? `Completed · in ${fmtTime(doneClock.clock_in)}, out ${fmtTime(doneClock.clock_out!)}` : 'Not clocked in'} />
+              {ecoS?.notes && <DetailRow label="Notes" value={ecoS.notes} />}
+              {shiftConflicts.has(drawerShift.id) && (
+                <div className="rounded-2xl border border-red-300 bg-red-50 text-red-700 p-4 text-sm font-medium">
+                  This worker has another shift overlapping this time. Reassign one shift or adjust times before publishing.
+                </div>
+              )}
+              {drawerShift.worker_id === myUserId && drawerShift.status !== 'completed' && (
+                openClockFor(drawerShift.id)
+                  ? <button className="btn-primary w-full" disabled={busy} onClick={() => clockOut(drawerShift)}><Square size={16}/>Clock out · {fmtElapsed(openClockFor(drawerShift.id)!.clock_in, nowMs)}</button>
+                  : <button className="btn-primary w-full" disabled={busy || !!myOpenClock} onClick={() => clockIn(drawerShift)}><Play size={16}/>Clock in</button>
+              )}
+              <button className="btn-ghost w-full" onClick={() => { setDrawerShift(null); go('ShiftDetails') }}>Full shift details page <ArrowRight size={15}/></button>
+            </div>
+          )
+        })()}
+      </Drawer>
+
+      <Toasts toasts={toasts} />
+    </div>
+  )
+}
+
+function Toasts({ toasts }: { toasts: Toast[] }) {
+  return (
+    <div className="fixed bottom-4 right-4 z-[60] space-y-2.5 w-[calc(100%-2rem)] max-w-sm" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className="toast rounded-2xl py-3.5 px-4 text-sm font-semibold text-white flex gap-2.5 items-start"
+          style={{ background: t.kind === 'success' ? 'linear-gradient(90deg,#15803d,#16a34a)' : 'linear-gradient(90deg,#b91c1c,#dc2626)', boxShadow: '0 16px 36px rgba(0,0,0,.3)' }}>
+          {t.kind === 'success' ? <CheckCircle2 size={18} className="shrink-0 mt-0.5" /> : <TriangleAlert size={18} className="shrink-0 mt-0.5" />}
+          <span>{t.text}</span>
+        </div>
+      ))}
+    </div>
+  )
+}

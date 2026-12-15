@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+:root{
+  --primary:#2563eb; --cyan:#06b6d4; --amber:#f59e0b;
+  --bg:#f0f4f8; --surface:#ffffff; --surface-2:#f8fafc; --border:#e2e8f0;
+  --text:#0f172a; --muted:#64748b; --grid:rgba(37,99,235,.055);
+  --shadow:0 10px 30px rgba(15,42,90,.08);
+}
+[data-theme="dark"]{
+  --bg:#0b1220; --surface:#111c30; --surface-2:#16233c; --border:#24344f;
+  --text:#e8eef7; --muted:#9db0c8; --grid:rgba(96,165,250,.07);
+  --shadow:0 10px 30px rgba(0,0,0,.35);
+}
+body{
+  margin:0; color:var(--text);
+  font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  background:
+    linear-gradient(var(--grid) 1px,transparent 1px),
+    linear-gradient(90deg,var(--grid) 1px,transparent 1px),
+    var(--bg);
+  background-size:28px 28px,28px 28px,auto;
+}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:20px;box-shadow:var(--shadow);position:relative;overflow:hidden}
+.card-top::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:linear-gradient(90deg,var(--primary),var(--cyan))}
+.input{width:100%;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);padding:.7rem .9rem;font-size:.925rem}
+.input:focus{outline:2px solid #93c5fd;outline-offset:1px;border-color:var(--primary)}
+.input[aria-invalid="true"]{border-color:#ef4444}
+.btn-primary{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;border-radius:12px;padding:.7rem 1.1rem;font-weight:700;color:#fff;border:0;cursor:pointer;background:linear-gradient(90deg,var(--primary),#0891b2);box-shadow:0 8px 20px rgba(37,99,235,.28)}
+.btn-primary:hover{filter:brightness(1.07)} .btn-primary:disabled{opacity:.5;cursor:not-allowed}
+.btn-ghost{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;border-radius:12px;padding:.65rem 1rem;font-weight:600;cursor:pointer;background:var(--surface);color:var(--text);border:1px solid var(--border)}
+.btn-ghost:hover{border-color:#93c5fd}
+.btn-white{display:inline-flex;align-items:center;gap:.5rem;border-radius:12px;padding:.7rem 1.1rem;font-weight:700;background:#fff;color:#1e3a8a;border:0;cursor:pointer;white-space:nowrap;box-shadow:0 8px 20px rgba(0,0,0,.18)}
+.btn-white:hover{background:#eff6ff}
+.badge{display:inline-flex;align-items:center;gap:.3rem;border-radius:999px;padding:.18rem .6rem;font-size:.72rem;font-weight:700;white-space:nowrap}
+.pill{border-radius:999px;padding:.45rem .95rem;font-size:.85rem;font-weight:600;cursor:pointer;border:1px solid var(--border);background:var(--surface);color:var(--muted);white-space:nowrap}
+.pill-active{background:var(--primary);border-color:var(--primary);color:#fff}
+.hero{border-radius:24px;color:#fff;box-shadow:0 18px 40px rgba(15,42,90,.22);position:relative;overflow:hidden}
+.hero::after{content:"";position:absolute;right:-70px;top:-90px;width:280px;height:280px;border-radius:50%;background:rgba(255,255,255,.10);pointer-events:none}
+.hero-stat{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.22);border-radius:16px;padding:.8rem 1rem}
+.nav-item{display:flex;align-items:center;gap:.65rem;width:100%;text-align:left;border-radius:12px;padding:.55rem .75rem;font-size:.9rem;font-weight:550;color:#dbeafe;background:transparent;border:0;cursor:pointer;line-height:1.25}
+.nav-item:hover{background:rgba(255,255,255,.13);color:#fff}
+.nav-item-active{background:linear-gradient(90deg,#22d3ee,#38bdf8);color:#082f49;font-weight:750;box-shadow:0 6px 16px rgba(34,211,238,.35)}
+.nav-item-active:hover{background:linear-gradient(90deg,#22d3ee,#38bdf8);color:#082f49}
+.sidebar-scroll::-webkit-scrollbar{width:6px}
+.sidebar-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.35);border-radius:99px}
+@keyframes toast-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.toast{animation:toast-in .25s ease both}
+@keyframes modal-in{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:none}}
+.modal-panel{animation:modal-in .22s ease both}
+.skeleton{background:linear-gradient(90deg,var(--surface-2),var(--border),var(--surface-2));background-size:200% 100%;animation:sk 1.2s infinite;border-radius:12px}
+@keyframes sk{to{background-position:-200% 0}}
+
+/* widgets.tsx (appended) */
+.no-scrollbar{scrollbar-width:none;-ms-overflow-style:none}
+.no-scrollbar::-webkit-scrollbar{display:none}
+@keyframes widget-fade-in{from{opacity:0}to{opacity:1}}
+.widget-backdrop{animation:widget-fade-in .2s ease both}
+@keyframes widget-drawer-in{from{transform:translateX(100%)}to{transform:none}}
+.widget-drawer{animation:widget-drawer-in .26s cubic-bezier(.32,.72,.24,1) both}
+@media (prefers-reduced-motion:reduce){.widget-backdrop,.widget-drawer{animation:none}}
