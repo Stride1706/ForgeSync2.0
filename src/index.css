@@ -65,3 +65,17 @@ body{
 .skip-link{position:absolute;left:-9999px;top:0;background:#172554;color:#fff;padding:.7rem 1rem;z-index:100;border-radius:0 0 12px 0;font-weight:700}
 .skip-link:focus{left:0}
 @media (max-width:640px){.btn-primary,.btn-ghost{min-height:44px}}
+
+/* High contrast preference (Accessibility Centre) */
+[data-high-contrast="on"]{--muted:#334155;--border:#94a3b8}
+[data-theme="dark"][data-high-contrast="on"]{--muted:#e2e8f0;--border:#64748b}
+[data-high-contrast="on"] .card,[data-high-contrast="on"] .input,[data-high-contrast="on"] .btn-ghost{border-width:2px}
+[data-high-contrast="on"] a{text-decoration:underline}
+/* Comfortable touch targets + no horizontal page scroll on phones */
+html,body{overflow-x:hidden}
+@media (max-width:640px){
+  .pill{min-height:44px}
+  .nav-item{min-height:44px}
+  input,select,textarea{font-size:16px} /* prevents iOS focus zoom */
+  .hero{border-radius:20px}
+}

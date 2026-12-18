@@ -12,6 +12,7 @@ import {
   Search, Send, Settings, ShieldCheck, Sparkles, Trash2, TrendingUp, Users, Zap,
 } from 'lucide-react'
 import * as eco from '../data/ecosystem'
+import { downloadCSV } from '../lib/careEngine'
 import * as mock from '../data/mock'
 import {
   Avatar, BarChart, Checklist, DetailRow, Donut, Drawer, EmptyState, HBars,
@@ -471,6 +472,11 @@ function ListView({ ctx, rows, table = false, heading }: {
   const [filter, setFilter] = useState('All')
   const [sort, setSort] = useState('attention')
   const [selected, setSelected] = useState<Row | null>(null)
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const rowKey = (r: Row, i: number) => str(r.id ?? `${rowTitle(r)}-${i}`)
+  const toggleChecked = (key: string) => setChecked((c) => {
+    const next = new Set(c); if (next.has(key)) next.delete(key); else next.add(key); return next
+  })
   const statusOf = (r: Row) => str(r.status ?? r.severity ?? r.category ?? r.type ?? '')
   const filters = useMemo(() => {
     const vals = [...new Set(rows.map(statusOf).filter(Boolean))]
@@ -524,6 +530,22 @@ function ListView({ ctx, rows, table = false, heading }: {
             </button>))}
         </div>
       )}
+      {visible.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Bulk actions">
+          <button className="btn-ghost !py-2" onClick={() =>
+            setChecked(new Set(visible.map((r, i) => rowKey(r, i))))}>Select visible ({visible.length})</button>
+          <button className="btn-ghost !py-2" disabled={!checked.size} onClick={() => setChecked(new Set())}>Clear</button>
+          <button className="btn-ghost !py-2" disabled={!checked.size} onClick={() => {
+            const rowsOut = visible.filter((r, i) => checked.has(rowKey(r, i))).map((r) => ({
+              Record: rowTitle(r), Status: statusOf(r) || '—',
+              Detail: rowSubtitles(r, 1)[0] ?? '', Demo: ctx.demo ? 'DEMO DATA' : 'live preview',
+            }))
+            downloadCSV(`forgesync-${ctx.def.id}-selected.csv`, rowsOut)
+            ctx.toast('success', `Exported ${rowsOut.length} selected records to CSV${ctx.demo ? ' (demo data labelled)' : ''}.`)
+          }}>Export selected CSV{checked.size ? ` (${checked.size})` : ''}</button>
+          {checked.size > 0 && <span className="text-sm font-semibold" style={{ color: 'var(--muted)' }}>{checked.size} selected</span>}
+        </div>
+      )}
       {visible.length === 0 ? (
         <EmptyState title="No records match" sub="Try a different search or clear the status filter to see everything again."
           cta={{ label: 'Clear search & filters', onClick: () => { setQuery(''); setFilter('All') } }} />
@@ -532,7 +554,7 @@ function ListView({ ctx, rows, table = false, heading }: {
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead>
               <tr style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}>
-                {['Record', 'Status', 'Detail', 'Key date', 'Value / progress', ''].map((h) => (
+                {['Select', 'Record', 'Status', 'Detail', 'Key date', 'Value / progress', ''].map((h) => (
                   <th key={h} className="px-4 py-3 text-[11px] font-extrabold uppercase tracking-wide">{h}</th>))}
               </tr>
             </thead>
@@ -542,6 +564,11 @@ function ListView({ ctx, rows, table = false, heading }: {
                 return (
                   <tr key={str(r.id ?? i)} className="cursor-pointer border-t transition hover:bg-[var(--surface-2)]"
                     style={{ borderColor: 'var(--border)' }} onClick={() => setSelected(r)}>
+                    <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                      <input type="checkbox" className="h-5 w-5" checked={checked.has(rowKey(r, i))}
+                        onChange={() => toggleChecked(rowKey(r, i))}
+                        aria-label={`Select ${rowTitle(r)}`} />
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <Avatar name={rowTitle(r)} size={34} />

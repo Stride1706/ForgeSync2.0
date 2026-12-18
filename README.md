@@ -278,3 +278,22 @@ Apply `supabase/migrations/0005_ecosystem_expansion.sql` in the Supabase SQL
 Editor to add the expansion tables and tightened participant/shift RLS.
 Full audit: `docs/COMPLETE-AUDIT-2026-12-19.md`. Demo data is always badged;
 SCHADS/NDIS figures are indicative flags for human review, not advice.
+
+## Improvement pass + owner-approved access (19 Dec 2026)
+Care Command is now wired to Supabase (`src/lib/careStore.ts`): live shifts
+drive the Roster Optimiser, Claims and Payroll centres; validated claim
+drafts, medication outcomes, behaviour triage notes, pipeline stage moves and
+payroll approvals save to the 0005 tables when present, with a clear
+"migration pending — demo detail" badge otherwise. Generic pages gained bulk
+select + CSV export; the app is code-split (GenericPage/CareCommand lazy,
+vendor chunks), has a mobile bottom nav, mark-all-read notifications,
+actionable onboarding checklist, and high-contrast accessibility that
+re-applies on load. Apply migrations **0005 → 0006 → 0007 → 0008** in order.
+
+**Access model:** an account is not access. Owners invite people (role
+pre-assigned, email-bound links) or approve access requests and assign the
+role; new organisations are platform-owner approved; suspended members see
+nothing. Each role (developer, org_admin, coordinator, support_worker,
+participant, family) gets a different dashboard, menu and data scope —
+participant/family are default-deny. Demo mode includes a sidebar role
+preview. Full detail: `docs/ACCESS-ROLES-TENANCY.md`.

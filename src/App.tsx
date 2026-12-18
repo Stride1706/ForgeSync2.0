@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
   LayoutDashboard, CalendarClock, Bell, MessageSquare, Users, UserRound, BadgeCheck,
@@ -21,12 +21,18 @@ import {
   demoTasks, demoGoals, demoRisks, demoDocuments, demoMedications,
 } from './data/ecosystem'
 import { PAGES, PAGE_GROUPS, pageById } from './pages/registry'
-import { GenericPage } from './pages/GenericPage'
-import {
-  RosterOptimiserPage, ClaimsCentrePage, PayrollCentrePage, BehaviourCentrePage,
-  MedicationCentrePage, PipelinePage, OfflineCentrePage, AccessibilityCentrePage,
-  IntegrationsCentrePage,
-} from './pages/CareCommand'
+// Code-split: the 138 generic pages and Care Command centres load on demand,
+// keeping the first paint (dashboard/roster) fast on phones.
+const GenericPage = lazy(() => import('./pages/GenericPage').then((m) => ({ default: m.GenericPage })))
+const RosterOptimiserPage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.RosterOptimiserPage })))
+const ClaimsCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.ClaimsCentrePage })))
+const PayrollCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.PayrollCentrePage })))
+const BehaviourCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.BehaviourCentrePage })))
+const MedicationCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.MedicationCentrePage })))
+const PipelinePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.PipelinePage })))
+const OfflineCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.OfflineCentrePage })))
+const AccessibilityCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.AccessibilityCentrePage })))
+const IntegrationsCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.IntegrationsCentrePage })))
 import {
   Tabs, ProgressBar, ProgressRing, Donut, BarChart, HBars, Timeline, Checklist,
   InfoCard, DetailRow, Drawer, Breadcrumbs, Avatar, SeverityMatrix, money,
@@ -41,7 +47,14 @@ const sectorLabel = (s?: string | null) => SECTORS.find(([v]) => v === s)?.[1] ?
 const roleLabel = (r: string) => r.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
 type Org = { id: string; name: string; slug: string; sector: string; status: string; users?: number; participants?: number }
-type Membership = { organisation_id: string; role: string; organisations: Org | null }
+type Membership = { organisation_id: string; role: string; status?: string; organisations: Org | null }
+type AccessRequest = {
+  id: string; kind: 'join_org' | 'create_org'; organisation_id: string | null
+  org_name?: string | null; org_sector?: string | null; user_id: string
+  email: string; full_name?: string | null; requested_role: string
+  assigned_role?: string | null; message?: string | null; status: string
+  created_at: string
+}
 type Participant = { id: string; organisation_id?: string; display_name: string; sector: string | null; risk_level: string | null; notes: string | null; created_at: string; status?: string; goal?: string }
 type Shift = { id: string; organisation_id?: string; participant_id: string | null; worker_id?: string | null; worker_name?: string; starts_at: string; ends_at: string; status: string; location: string | null }
 type Incident = { id: string; organisation_id?: string; title: string; description: string | null; severity: string; status: string; participant_id: string | null; created_at: string }
@@ -188,6 +201,15 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [authReady, setAuthReady] = useState(isMockMode)
   const [demoMode, setDemoMode] = useState(false)
+  // Demo-only role preview: Michael can see exactly what each assigned role sees.
+  const [demoRole, setDemoRole] = useState<string>(() => localStorage.getItem('fs-demo-role') ?? 'org_admin')
+  const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([])
+  const [demoAccessRequests, setDemoAccessRequests] = useState<AccessRequest[]>([
+    { id: 'demo-req-1', kind: 'join_org', organisation_id: 'org-livedream', user_id: 'demo-applicant-1',
+      email: 'applicant@example.com', full_name: 'Demo Applicant', requested_role: 'support_worker',
+      message: 'Demo request — approve and assign a role to see the flow.', status: 'pending',
+      created_at: new Date().toISOString() },
+  ])
   const [busy, setBusy] = useState(false)
   const [loadingData, setLoadingData] = useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
@@ -219,6 +241,10 @@ export default function App() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5200)
   }, [])
 
+  useEffect(() => {
+    // Re-apply saved accessibility preferences (text size/motion/contrast).
+    import('./pages/CareCommand').then((m) => m.applyAccessibilityPrefs()).catch(() => {})
+  }, [])
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('fs-theme', theme)
@@ -269,11 +295,12 @@ export default function App() {
   const live = !!supabase && !!session && !demoMode
   const demo = !live
   const myOrgs: Org[] = useMemo(
-    () => (live ? memberships.map((m) => m.organisations).filter((o): o is Org => !!o) : demoOrgs),
+    () => (live ? memberships.filter((m) => (m.status ?? 'active') === 'active')
+      .map((m) => m.organisations).filter((o): o is Org => !!o) : demoOrgs),
     [live, memberships, demoOrgs],
   )
   const currentOrg = myOrgs.find((o) => o.id === orgId) ?? myOrgs[0]
-  const myRole = live ? memberships.find((m) => m.organisation_id === currentOrg?.id)?.role ?? '' : 'org_admin'
+  const myRole = live ? memberships.find((m) => m.organisation_id === currentOrg?.id && (m.status ?? 'active') === 'active')?.role ?? '' : demoRole
   const canWrite = ['developer', 'org_admin', 'coordinator'].includes(myRole)
   const isAdmin = ['developer', 'org_admin'].includes(myRole)
   const userName = live
@@ -320,7 +347,7 @@ export default function App() {
   )
   const openClocks = clocks.filter((c) => !c.clock_out)
   const myUserId = live ? session!.user.id : DEMO_ME
-  const canInvite = ['developer', 'org_admin', 'coordinator'].includes(myRole)
+  const canInvite = ['developer', 'org_admin'].includes(myRole) // owner assigns roles
   const memberName = useCallback(
     (userId: string | null | undefined) => members.find((m) => m.user_id === userId)?.name ?? 'Unassigned',
     [members],
@@ -360,11 +387,23 @@ export default function App() {
   const loadMemberships = useCallback(async (s: Session) => {
     if (!sb) return
     await ensureProfile(s)
-    const { data, error } = await sb.from('memberships')
-      .select('organisation_id, role, organisations(id, name, slug, sector, status)')
+    let { data, error } = await sb.from('memberships')
+      .select('organisation_id, role, status, organisations(id, name, slug, sector, status)')
       .eq('user_id', s.user.id)
+    if (error && /status|column/i.test(error.message)) {
+      // Migration 0008 not applied yet — fall back, all memberships treated active.
+      ;({ data, error } = await sb.from('memberships')
+        .select('organisation_id, role, organisations(id, name, slug, sector, status)')
+        .eq('user_id', s.user.id) as any)
+    }
     if (error) throw new Error(error.message)
     setMemberships((data ?? []) as unknown as Membership[])
+    // Own access requests + (for owners) the approval queue. RLS scopes rows:
+    // requester sees own, org owner sees their org queue, developer sees
+    // organisation-creation requests. Missing table = migration 0008 pending.
+    const { data: reqs } = await sb.from('access_requests')
+      .select('*').order('created_at', { ascending: false }).limit(100)
+    setAccessRequests((reqs ?? []) as AccessRequest[])
   }, [sb, ensureProfile])
 
   useEffect(() => {
@@ -383,7 +422,7 @@ export default function App() {
         sb.from('incidents').select('*').eq('organisation_id', currentOrg.id).order('created_at', { ascending: false }),
         sb.from('notifications').select('*').eq('user_id', session.user.id).order('created_at', { ascending: false }).limit(30),
         sb.from('audit_log').select('*').eq('organisation_id', currentOrg.id).order('created_at', { ascending: false }).limit(50),
-        sb.from('memberships').select('id, user_id, organisation_id, role').eq('organisation_id', currentOrg.id),
+        sb.from('memberships').select('id, user_id, organisation_id, role, status').eq('organisation_id', currentOrg.id),
         sb.from('invitations').select('*').eq('organisation_id', currentOrg.id).order('created_at', { ascending: false }),
         sb.from('shift_clocks').select('*').eq('organisation_id', currentOrg.id).order('clock_in', { ascending: false }).limit(100),
       ])
@@ -402,7 +441,7 @@ export default function App() {
       setLiveAudit((aud.data ?? []) as AuditRow[])
       setLiveInvitations((inv.data ?? []) as Invitation[])
       setLiveClocks((clk.data ?? []) as ShiftClock[])
-      const memberRows = (mem.data ?? []) as { id: string; user_id: string; organisation_id: string; role: string }[]
+      const memberRows = (mem.data ?? []) as { id: string; user_id: string; organisation_id: string; role: string; status?: string }[]
       if (memberRows.length) {
         const { data: profiles } = await sb.from('profiles')
           .select('id, email, full_name')
@@ -414,7 +453,7 @@ export default function App() {
             ...m,
             name: (pr?.full_name as string) || (pr?.email as string)?.split('@')[0] || 'Team member',
             email: (pr?.email as string) || '',
-            status: 'active', credentials: 'Credentials on roadmap', hours: 0,
+            status: m.status ?? 'active', credentials: 'Credentials on roadmap', hours: 0,
           }
         }))
       } else {
@@ -481,19 +520,106 @@ export default function App() {
           setDemoOrgs((o) => [...o, org]); setOrgId(org.id)
         } else if (sb && session) {
           await ensureProfile(session)
-          const id = crypto.randomUUID()
-          const { error: orgErr } = await sb.from('organisations').insert({
-            id, name: orgName.trim(), slug: `${slugify(orgName)}-${id.slice(0, 6)}`, sector: orgSector, created_by: session.user.id,
-          })
-          if (orgErr) throw new Error(`${orgErr.message} — if this mentions row-level security or created_by, run supabase/migrations/0002_bootstrap_policies.sql in the Supabase SQL Editor first.`)
-          const { error: memErr } = await sb.from('memberships').insert({ organisation_id: id, user_id: session.user.id, role: 'org_admin' })
-          if (memErr) throw new Error(memErr.message)
+          // Owner-approved tenancy (migration 0008): direct creation only for
+          // the first organisation or a platform developer; otherwise the RPC
+          // refuses and the user submits an organisation request instead.
+          const { data, error } = await sb.rpc('create_organisation',
+            { p_name: orgName.trim(), p_sector: orgSector })
+          if (error) throw new Error(/create_organisation|function/i.test(error.message)
+            ? 'Organisation approval needs migration 0008 applied in the Supabase SQL Editor.'
+            : error.message)
           await loadMemberships(session)
-          setOrgId(id)
+          if (typeof data === 'string') setOrgId(data)
         }
         setOrgName(''); setModal(null); setPage('dashboard')
       }, 'Organisation created — you are its Org Admin.')
     } catch { /* toast already shown; keep modal open */ }
+  }
+
+  // ---- owner-approved access: request, approve/reject with role assignment ----
+  const [reqOrgCode, setReqOrgCode] = useState('')
+  const [reqRole, setReqRole] = useState('support_worker')
+  const [reqMessage, setReqMessage] = useState('')
+  const [reqError, setReqError] = useState('')
+  const [assignRoles, setAssignRoles] = useState<Record<string, string>>({})
+  const myAccessRequests = live ? accessRequests.filter((r) => r.user_id === session?.user.id) : []
+  const pendingQueue = (live ? accessRequests : demoAccessRequests)
+    .filter((r) => r.status === 'pending' &&
+      (demo ? true : r.kind === 'create_org'
+        ? myRole === 'developer'
+        : r.organisation_id === currentOrg?.id))
+  async function submitAccessRequest(kind: 'join_org' | 'create_org') {
+    setReqError('')
+    if (kind === 'join_org' && reqOrgCode.trim().length < 2) {
+      setReqError('Enter the organisation code the owner gave you.'); return
+    }
+    if (kind === 'create_org' && orgName.trim().length < 2) {
+      setReqError('Enter the organisation name you are requesting.'); return
+    }
+    try {
+      await run(async () => {
+        if (!sb || !session) throw new Error('Sign in first.')
+        await ensureProfile(session)
+        const { error } = kind === 'join_org'
+          ? await sb.rpc('request_access', {
+              p_org_slug: reqOrgCode.trim(), p_requested_role: reqRole,
+              p_message: reqMessage.trim() || null })
+          : await sb.rpc('request_organisation', {
+              p_name: orgName.trim(), p_sector: orgSector,
+              p_message: reqMessage.trim() || null })
+        if (error) throw new Error(/request_access|request_organisation|function/i.test(error.message)
+          ? 'Access requests need migration 0008 applied in the Supabase SQL Editor.'
+          : error.message)
+        await loadMemberships(session)
+        setReqMessage('')
+      }, kind === 'join_org'
+        ? 'Access requested. You get in only when the owner approves and assigns your role.'
+        : 'Organisation requested. The platform owner must approve it before it exists.')
+    } catch (e) { setReqError(e instanceof Error ? e.message : String(e)) }
+  }
+  async function decideRequest(req: AccessRequest, approve: boolean) {
+    const assigned = assignRoles[req.id] ?? req.requested_role
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoAccessRequests((list) => list.map((r) => r.id === req.id
+            ? { ...r, status: approve ? 'approved' : 'rejected', assigned_role: approve ? assigned : null } : r))
+          if (approve && req.kind === 'join_org') {
+            setDemoMembers((list) => [...list, {
+              id: `mem-${req.id}`, user_id: req.user_id, organisation_id: currentOrg!.id,
+              role: assigned, name: req.full_name ?? req.email, email: req.email,
+              status: 'active', credentials: 'Credentials pending', hours: 0,
+            }])
+          }
+          return
+        }
+        if (!sb || !session) throw new Error('Sign in first.')
+        const { error } = await sb.rpc('decide_access_request', {
+          p_request_id: req.id, p_approve: approve,
+          p_assigned_role: approve ? assigned : null })
+        if (error) throw new Error(error.message)
+        await loadMemberships(session)
+        await loadOrgData()
+      }, approve
+        ? `Approved — ${req.full_name ?? req.email} now has ${roleLabel(assigned)} access.`
+        : `Request from ${req.full_name ?? req.email} rejected. They see no organisation data.`)
+    } catch { /* toast shown */ }
+  }
+  async function setMemberStatus(member: Member, status: 'active' | 'suspended') {
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoMembers((list) => list.map((m) => m.id === member.id ? { ...m, status } : m))
+          return
+        }
+        if (!sb) throw new Error('Not connected.')
+        const { error } = await sb.from('memberships').update({ status }).eq('id', member.id)
+        if (error) throw new Error(error.message)
+        await loadOrgData()
+      }, status === 'suspended'
+        ? `${member.name} suspended — they immediately lose access to this organisation.`
+        : `${member.name} reactivated with ${roleLabel(member.role)} access.`)
+    } catch { /* toast shown */ }
   }
 
   // ---- add participant / shift / incident ----
@@ -1058,6 +1184,193 @@ export default function App() {
     )
   }
 
+  // ── Distinct home per assigned role ──────────────────────────────────────
+  // Every role lands on a different dashboard with only its own work:
+  // owner/admin = organisation + approvals, coordinator = cover & follow-ups,
+  // support worker = my shifts/clock, participant = my supports in plain
+  // language, family = upcoming supports & updates. Nav is filtered the same.
+  function RoleHome() {
+    const cover = shifts.filter((x) => /cover/i.test(x.status) && new Date(x.ends_at) >= new Date())
+    const mine = shifts.filter((x) => x.worker_id === myUserId && new Date(x.ends_at) >= new Date())
+      .sort((a, b) => a.starts_at.localeCompare(b.starts_at))
+    const todayMine = mine.filter((x) => new Date(x.starts_at).toDateString() === new Date().toDateString() || x.status === 'in_progress')
+    const nextShift = mine[0]
+    const roleName = roleLabel(myRole || 'member')
+    const cfg: Record<string, {
+      eyebrow: string; title: string; subtitle: string; gradient: string
+      stats: { label: string; value: string | number }[]
+      actions: { label: string; icon: LucideIcon; chip: string; act: () => void }[]
+      focusTitle: string; focus: string[]
+    }> = {
+      developer: {
+        eyebrow: 'Platform owner', gradient: HEROES.ai,
+        title: `${greeting}, ${firstName} — platform control`,
+        subtitle: 'You approve organisations, assign roles and keep every tenant isolated. Each organisation only ever sees its own data.',
+        stats: [{ label: 'Organisations', value: myOrgs.length },
+          { label: 'Approval queue', value: pendingQueue.length },
+          { label: 'Open incidents', value: openIncidents }],
+        actions: [
+          { label: 'Approval queue', icon: UserPlus, chip: '#fef3c7', act: () => go('workers') },
+          { label: 'Organisations', icon: Building2, chip: '#dbeafe', act: () => go('organisations') },
+          { label: 'Audit log', icon: ScrollText, chip: '#ede9fe', act: () => go('audit') },
+          { label: 'Ask Forge AI', icon: Sparkles, chip: '#cffafe', act: () => go('ai') },
+        ],
+        focusTitle: 'Owner controls',
+        focus: ['Approve or reject access requests and assign the exact role.',
+          'Invite people directly with a pre-assigned role — links are email-bound.',
+          'Suspend a member to cut their access instantly; RLS does the rest.',
+          'New organisations need your approval before they exist.'],
+      },
+      org_admin: {
+        eyebrow: 'Organisation owner / admin', gradient: HEROES.dashboard,
+        title: `${greeting}, ${firstName} — ${currentOrg?.name ?? 'your organisation'}`,
+        subtitle: 'Staffing, compliance, funding and risk for your organisation only. You approve every person and assign every role.',
+        stats: [{ label: 'Participants', value: participants.length },
+          { label: 'Team', value: members.length },
+          { label: 'Approval queue', value: pendingQueue.length },
+          { label: 'Open incidents', value: openIncidents }],
+        actions: [
+          { label: 'Approve people', icon: UserPlus, chip: '#fef3c7', act: () => go('workers') },
+          { label: 'Add participant', icon: Users, chip: '#dbeafe', act: () => setModal('participant') },
+          { label: 'Roster', icon: CalendarRange, chip: '#dcfce7', act: () => go('roster') },
+          { label: 'Claims centre', icon: Receipt, chip: '#ede9fe', act: () => go('claims-centre') },
+        ],
+        focusTitle: 'Needs your decision',
+        focus: [`${pendingQueue.length} access request${pendingQueue.length === 1 ? '' : 's'} waiting for approval.`,
+          `${cover.length} upcoming shift${cover.length === 1 ? '' : 's'} need cover.`,
+          `${openIncidents} open incident${openIncidents === 1 ? '' : 's'} to review.`,
+          `${pendingInvitations.length} invite${pendingInvitations.length === 1 ? '' : 's'} not yet accepted.`],
+      },
+      coordinator: {
+        eyebrow: 'Coordinator control room', gradient: HEROES.default,
+        title: `${greeting}, ${firstName} — today’s operations`,
+        subtitle: 'Cover, follow-ups and reviews first. You run the roster; the owner controls who has access and their roles.',
+        stats: [{ label: 'Need cover', value: cover.length },
+          { label: 'Upcoming shifts', value: upcomingShifts.length },
+          { label: 'Open incidents', value: openIncidents },
+          { label: 'Clocked in', value: openClocks.length }],
+        actions: [
+          { label: 'Fill cover', icon: CalendarClock, chip: '#fee2e2', act: () => go('roster-optimiser') },
+          { label: 'Roster board', icon: CalendarRange, chip: '#dcfce7', act: () => go('roster') },
+          { label: 'Incidents', icon: TriangleAlert, chip: '#fef3c7', act: () => go('incidents') },
+          { label: 'Participants', icon: Users, chip: '#dbeafe', act: () => go('participants') },
+        ],
+        focusTitle: 'Coordinator focus',
+        focus: [`${cover.length} shift${cover.length === 1 ? '' : 's'} need cover — optimiser ranks eligible workers.`,
+          `${openClocks.length} worker${openClocks.length === 1 ? '' : 's'} clocked in right now.`,
+          `${openIncidents} open incident${openIncidents === 1 ? '' : 's'} needing follow-up.`,
+          'Credential expiries block rostering — check the compliance centre.'],
+      },
+      support_worker: {
+        eyebrow: 'Support worker', gradient: HEROES.training,
+        title: `${greeting}, ${firstName} — your shifts`,
+        subtitle: 'Your roster, clock in/out, notes and training. No admin, no other workers’ pay, no organisation settings.',
+        stats: [{ label: 'Shifts today', value: todayMine.length },
+          { label: 'Upcoming', value: mine.length },
+          { label: 'Clocked in', value: myOpenClock ? fmtElapsed(myOpenClock.clock_in, nowMs) : 'No' },
+          { label: 'Unread', value: unread }],
+        actions: [
+          { label: 'My shifts & clock', icon: Timer, chip: '#cffafe', act: () => go('my-shifts') },
+          { label: 'Report incident', icon: TriangleAlert, chip: '#fee2e2', act: () => setModal('incident') },
+          { label: 'Notifications', icon: Bell, chip: '#fef3c7', act: () => go('notifications') },
+          { label: 'Ask Forge AI', icon: Sparkles, chip: '#ede9fe', act: () => go('ai') },
+        ],
+        focusTitle: 'Your day',
+        focus: [nextShift
+            ? `Next: ${participantName(nextShift.participant_id)} · ${fmtDT(nextShift.starts_at)}${nextShift.location ? ` · ${nextShift.location}` : ''}`
+            : 'No upcoming shifts rostered to you yet.',
+          myOpenClock ? `Clocked in for ${fmtElapsed(myOpenClock.clock_in, nowMs)} — clock out when you finish.` : 'Clock in from My Shifts when you arrive.',
+          'Write shift notes before they lock; report incidents straight away.',
+          'Offline? Notes and clocks queue on your phone and sync later.'],
+      },
+      participant: {
+        eyebrow: 'My supports', gradient: HEROES.funding,
+        title: `${greeting}, ${firstName}`,
+        subtitle: 'Your supports, your goals and your messages — in plain language. You only see information about you.',
+        stats: [{ label: 'Upcoming supports', value: upcomingShifts.length },
+          { label: 'Unread messages', value: unread }],
+        actions: [
+          { label: 'My upcoming supports', icon: CalendarClock, chip: '#dcfce7', act: () => go('FamilyDashboard') },
+          { label: 'Messages', icon: Bell, chip: '#fef3c7', act: () => go('notifications') },
+          { label: 'Accessibility', icon: HeartHandshake, chip: '#dbeafe', act: () => go('accessibility') },
+        ],
+        focusTitle: 'Good to know',
+        focus: ['Your support team shares updates here after each visit.',
+          'Tell your coordinator if a time does not suit you.',
+          'You choose what family members can see — ask us to change it any time.',
+          'Easy Read versions of your rights and complaints process are available.'],
+      },
+      family: {
+        eyebrow: 'Family view', gradient: HEROES.funding,
+        title: `${greeting}, ${firstName}`,
+        subtitle: 'Upcoming supports and updates for your loved one — only what they have consented to share with you.',
+        stats: [{ label: 'Upcoming supports', value: upcomingShifts.length },
+          { label: 'Unread updates', value: unread }],
+        actions: [
+          { label: 'Upcoming supports', icon: CalendarClock, chip: '#dcfce7', act: () => go('FamilyDashboard') },
+          { label: 'Updates', icon: Bell, chip: '#fef3c7', act: () => go('notifications') },
+          { label: 'Accessibility', icon: HeartHandshake, chip: '#dbeafe', act: () => go('accessibility') },
+        ],
+        focusTitle: 'Family focus',
+        focus: ['See who is rostered and when, before each support.',
+          'Progress updates appear here in plain language.',
+          'Plan review dates and funding remaining, when shared with you.',
+          'Message the coordinator if something changes at home.'],
+      },
+    }
+    const c = cfg[myRole] ?? cfg.support_worker
+    return (
+      <div className="space-y-5">
+        <Hero gradient={c.gradient} eyebrow={`${c.eyebrow} · ${currentOrg?.name ?? ''}${demo ? ' · DEMO' : ''}`}
+          title={c.title} subtitle={c.subtitle} stats={c.stats} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge text={`Your role: ${roleName}`} tone="purple" />
+          <Badge text={demo ? 'Demo preview — switch roles in the sidebar' : 'Assigned by the organisation owner'} tone="blue" />
+          {pendingQueue.length > 0 && isAdmin &&
+            <button className="pill" onClick={() => go('workers')}>{pendingQueue.length} waiting for approval →</button>}
+        </div>
+        <div className="card card-top p-5">
+          <h2 className="font-extrabold text-lg">Quick actions for {roleName}</h2>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
+            {c.actions.map((q) => (
+              <button key={q.label} onClick={q.act}
+                className="rounded-2xl border p-4 text-left hover:-translate-y-0.5 transition-transform min-h-[96px]"
+                style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
+                <span className="inline-flex rounded-xl p-2.5" style={{ background: q.chip }}>
+                  <q.icon size={20} color="#1e3a8a" /></span>
+                <span className="block font-bold text-sm mt-2.5">{q.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid lg:grid-cols-2 gap-5">
+          <div className="card p-5">
+            <h2 className="font-extrabold text-lg">{c.focusTitle}</h2>
+            <ul className="mt-3 space-y-2.5 text-sm">
+              {c.focus.map((f, i) => <li key={i} className="flex gap-2.5">
+                <CheckCircle2 size={17} color="#16a34a" className="shrink-0 mt-0.5" /><span>{f}</span></li>)}
+            </ul>
+          </div>
+          <div className="card p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="font-extrabold text-lg">
+                {['support_worker'].includes(myRole) ? 'Your upcoming shifts'
+                  : ['participant', 'family'].includes(myRole) ? 'Upcoming supports'
+                  : 'Upcoming shifts'}</h2>
+              <button className="text-sm font-bold text-blue-600"
+                onClick={() => go(myRole === 'support_worker' ? 'my-shifts' : 'roster')}>View all</button>
+            </div>
+            {(myRole === 'support_worker' ? mine : upcomingShifts).length
+              ? (myRole === 'support_worker' ? mine : upcomingShifts).slice(0, 4)
+                  .map((s) => <ShiftRow key={s.id} s={s} />)
+              : <p className="text-sm py-4" style={{ color: 'var(--muted)' }}>
+                  Nothing upcoming yet — new supports appear here as soon as they are rostered.</p>}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   function DashboardPage() {
     const byStatus = ['confirmed', 'scheduled', 'in_progress', 'cover needed', 'completed'].map((st) => ({
       st, n: shifts.filter((s) => s.status.toLowerCase() === st).length,
@@ -1215,6 +1528,22 @@ export default function App() {
                   <div className="flex items-center gap-4 mb-3"><ProgressRing value={setupPct} label="set up" />
                     <p className="text-sm" style={{color:'var(--muted)'}}>{setup.filter((x)=>x.done).length} of {setup.length} steps complete for {currentOrg?.name}.</p></div>
                   <Checklist items={setup} />
+                  {setup.some((x) => !x.done) && (
+                    <div className="flex flex-wrap gap-2 mt-4">
+                      {!setup.find((x) => x.id === 'team')?.done &&
+                        <button className="btn-ghost !py-2" onClick={() => go('workers')}>Invite team →</button>}
+                      {!setup.find((x) => x.id === 'participants')?.done &&
+                        <button className="btn-ghost !py-2" onClick={() => go('participants')}>Add participants →</button>}
+                      {!setup.find((x) => x.id === 'roster')?.done &&
+                        <button className="btn-ghost !py-2" onClick={() => go('roster')}>Publish roster →</button>}
+                      {!setup.find((x) => x.id === 'clock')?.done &&
+                        <button className="btn-ghost !py-2" onClick={() => go('my-shifts')}>Clock in →</button>}
+                      {!setup.find((x) => x.id === 'ai')?.done &&
+                        <button className="btn-ghost !py-2" onClick={() => go('ai')}>Ask Forge AI →</button>}
+                    </div>
+                  )}
+                  {setup.every((x) => x.done) &&
+                    <p className="text-sm font-semibold mt-3" style={{ color: '#15803d' }}>Setup complete — your organisation is live in ForgeSync.</p>}
                 </InfoCard>
                 <InfoCard title="Incidents — last 14 days"><BarChart bars={trend} height={150} /></InfoCard>
                 <InfoCard title="Workforce by role"><HBars rows={roleRows} /></InfoCard>
@@ -1319,7 +1648,7 @@ export default function App() {
     return (
       <div className="space-y-5">
         <Hero gradient={HEROES.training} eyebrow="People" title="Workers"
-          subtitle="Invite your team with a secure link, set their role, and see who is clocked in. Private contact details stay off the cards."
+          subtitle="No open access: you invite people or approve their request, and you assign every role. Suspended members see nothing."
           stats={[
             { label: 'Team members', value: members.length },
             { label: 'Pending invites', value: pendingInvitations.length },
@@ -1328,6 +1657,43 @@ export default function App() {
           cta={canInvite ? { label: 'Invite worker', onClick: () => { setCreatedInvite(null); setInvError(''); setModal('invite') } } : undefined} />
         {teamWarning && live && (
           <div className="card p-4 text-sm font-medium" style={{ borderColor: '#f59e0b' }}>{teamWarning}</div>
+        )}
+        {isAdmin && (
+          <div className="card card-top p-5" style={{ borderColor: pendingQueue.length ? '#f59e0b' : undefined }}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-extrabold text-lg">Approval queue ({pendingQueue.length})</h2>
+                <p className="text-sm" style={{ color: 'var(--muted)' }}>
+                  Nobody gets access by signing up. Approve here and assign the role, or reject — either way they see no data until you approve.{demo ? ' Demo queue.' : ''}
+                </p>
+              </div>
+              <Badge text={pendingQueue.length ? 'Action needed' : 'All decided'} tone={pendingQueue.length ? 'amber' : 'green'} />
+            </div>
+            {pendingQueue.length ? pendingQueue.map((req) => (
+              <div key={req.id} className="flex flex-wrap items-center gap-3 py-3.5 border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+                <span className="rounded-2xl p-2.5 shrink-0" style={{ background: '#fef3c7' }}><UserPlus size={19} color="#b45309" /></span>
+                <div className="flex-1 min-w-[200px]">
+                  <div className="font-bold">{req.full_name ?? req.email}
+                    {req.kind === 'create_org' && <span style={{ color: 'var(--muted)' }}> — new organisation “{req.org_name}”</span>}</div>
+                  <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                    {req.email} · requested {roleLabel(req.requested_role)} · {fmtDT(req.created_at)}
+                    {req.message ? ` · “${req.message}”` : ''}
+                  </div>
+                </div>
+                {req.kind === 'join_org' && (
+                  <label className="text-[13px] font-bold">Assign role
+                    <select className="input !w-auto ml-2" aria-label={`Role to assign to ${req.email}`}
+                      value={assignRoles[req.id] ?? req.requested_role}
+                      onChange={(e) => setAssignRoles((a) => ({ ...a, [req.id]: e.target.value }))}>
+                      {APP_ROLES.filter((r) => r !== 'developer' || myRole === 'developer')
+                        .map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
+                    </select></label>
+                )}
+                <button className="btn-primary" disabled={busy} onClick={() => decideRequest(req, true)}>Approve</button>
+                <button className="btn-ghost" disabled={busy} onClick={() => decideRequest(req, false)}>Reject</button>
+              </div>
+            )) : <p className="text-sm py-3" style={{ color: 'var(--muted)' }}>No pending requests. Share an invite link, or give people your organisation code ({currentOrg?.slug}) to request access.</p>}
+          </div>
         )}
         {!canInvite && (
           <p className="text-sm" style={{ color: 'var(--muted)' }}>
@@ -1367,6 +1733,10 @@ export default function App() {
                         onChange={(e) => changeMemberRole(m, e.target.value)}>
                         {roleOptions.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
                       </select>
+                      <button className="btn-ghost" aria-label={`${m.status === 'suspended' ? 'Reactivate' : 'Suspend'} ${m.name}`}
+                        onClick={() => setMemberStatus(m, m.status === 'suspended' ? 'active' : 'suspended')}>
+                        {m.status === 'suspended' ? 'Reactivate' : 'Suspend'}
+                      </button>
                       <button className="btn-ghost" aria-label={`Remove ${m.name}`}
                         onClick={() => { setMemberToRemove(m); setModal('remove-member') }}>
                         <Trash2 size={16} />Remove
@@ -1581,6 +1951,23 @@ export default function App() {
         <Hero gradient={HEROES.default} eyebrow="Today" title="Notifications"
           subtitle="One source of truth — the bell badge and this list always agree."
           stats={[{ label: 'Unread', value: unread }, { label: 'Total', value: notifications.length }]} />
+        {unread > 0 && (
+          <div className="flex justify-end">
+            <button className="btn-ghost" disabled={busy} onClick={async () => {
+              const unreadList = notifications.filter((n) => !n.read_at)
+              if (demo) {
+                setDemoNotifications((list) => list.map((x) => ({ ...x, read_at: x.read_at ?? new Date().toISOString() })))
+                toast('success', `Marked ${unreadList.length} notifications read (demo).`)
+              } else if (sb) {
+                const { error } = await sb.from('notifications')
+                  .update({ read_at: new Date().toISOString() })
+                  .in('id', unreadList.map((n) => n.id))
+                if (error) toast('error', error.message)
+                else { toast('success', `Marked ${unreadList.length} notifications read.`); loadOrgData() }
+              }
+            }}>Mark all {unread} as read</button>
+          </div>
+        )}
         {notifications.length ? (
           <div className="card p-2 sm:p-3">
             {notifications.map((n) => (
@@ -2234,35 +2621,139 @@ export default function App() {
       return <div className="space-y-5 py-6"><AcceptInviteCard /></div>
     }
     if (live && myOrgs.length === 0) {
+      // No open access: account exists, but no owner has approved this user
+      // for any organisation yet, so there is deliberately no data to show.
       return (
         <div className="space-y-5">
-          <Hero gradient={HEROES.dashboard} eyebrow="Welcome to ForgeSync" title={`G’day, ${firstName}`}
-            subtitle="Create your first organisation and you’ll be its Org Admin. Invite your team next." />
-          <div className="card card-top p-6 max-w-xl">
-            <h2 className="font-extrabold text-lg">Create your first organisation</h2>
-            <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
-              If this fails with a row-level security error, run <code>supabase/migrations/0002_bootstrap_policies.sql</code> in the Supabase SQL Editor first.
-            </p>
-            <div className="space-y-4 mt-5">
-              <Field label="Organisation name" error={orgError}>
-                <input className="input" placeholder="e.g. BroCare" value={orgName} aria-invalid={!!orgError}
-                  onChange={(e) => setOrgName(e.target.value)} />
-              </Field>
-              <Field label="Sector">
-                <select className="input" value={orgSector} onChange={(e) => setOrgSector(e.target.value)}>
-                  {SECTORS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                </select>
-              </Field>
-              <button className="btn-primary w-full" disabled={busy} onClick={createOrganisation}>
-                {busy ? 'Creating…' : 'Create organisation'}
-              </button>
+          <Hero gradient={HEROES.dashboard} eyebrow="Owner-approved access" title={`G’day, ${firstName}`}
+            subtitle="Your account is ready, but ForgeSync has no open sign-up: an organisation owner must invite you, or approve your request and assign your role, before you can see any data." />
+          {myAccessRequests.length > 0 && (
+            <div className="card card-top p-6 max-w-xl">
+              <h2 className="font-extrabold text-lg">Your access requests</h2>
+              {myAccessRequests.map((r) => (
+                <div key={r.id} className="flex flex-wrap items-center gap-3 py-3 border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+                  <div className="flex-1 min-w-[200px]">
+                    <div className="font-bold">{r.kind === 'create_org' ? `New organisation: ${r.org_name}` : 'Join organisation'}</div>
+                    <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
+                      Requested {roleLabel(r.requested_role)} · {fmtDT(r.created_at)}
+                      {r.assigned_role ? ` · assigned ${roleLabel(r.assigned_role)}` : ''}
+                    </div>
+                  </div>
+                  <Badge text={cap(r.status)} tone={statusTone(r.status)} />
+                </div>
+              ))}
+              <p className="text-sm mt-3" style={{ color: 'var(--muted)' }}>
+                Pending means the owner has not decided yet — nothing is visible to you until they approve.
+              </p>
+            </div>
+          )}
+          <div className="grid lg:grid-cols-2 gap-5 max-w-4xl">
+            <div className="card card-top p-6">
+              <h2 className="font-extrabold text-lg">Request access to an organisation</h2>
+              <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
+                Ask the owner for their organisation code (or an invite link). They approve you and assign your role — requesting a role does not grant it.
+              </p>
+              <div className="space-y-4 mt-5">
+                <Field label="Organisation code" error={reqError}>
+                  <input className="input" placeholder="e.g. brocare-a1b2c3" value={reqOrgCode}
+                    onChange={(e) => setReqOrgCode(e.target.value)} autoComplete="off" />
+                </Field>
+                <Field label="Role you are requesting">
+                  <select className="input" value={reqRole} onChange={(e) => setReqRole(e.target.value)}>
+                    {APP_ROLES.filter((r) => r !== 'developer').map((r) =>
+                      <option key={r} value={r}>{roleLabel(r)}</option>)}
+                  </select>
+                </Field>
+                <Field label="Message for the owner (optional)">
+                  <input className="input" placeholder="Who you are / why you need access"
+                    value={reqMessage} onChange={(e) => setReqMessage(e.target.value)} />
+                </Field>
+                <button className="btn-primary w-full" disabled={busy}
+                  onClick={() => submitAccessRequest('join_org')}>
+                  {busy ? 'Sending…' : 'Request access'}
+                </button>
+              </div>
+            </div>
+            <div className="card card-top p-6">
+              <h2 className="font-extrabold text-lg">Start a new organisation</h2>
+              <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
+                New organisations are approved by the platform owner. If approved, you become its Org Admin and assign every other role yourself.
+              </p>
+              <div className="space-y-4 mt-5">
+                <Field label="Organisation name">
+                  <input className="input" placeholder="e.g. BroCare" value={orgName}
+                    onChange={(e) => setOrgName(e.target.value)} />
+                </Field>
+                <Field label="Sector">
+                  <select className="input" value={orgSector} onChange={(e) => setOrgSector(e.target.value)}>
+                    {SECTORS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select>
+                </Field>
+                <button className="btn-primary w-full" disabled={busy}
+                  onClick={() => submitAccessRequest('create_org')}>
+                  {busy ? 'Sending…' : 'Request organisation'}
+                </button>
+                <button className="btn-ghost w-full" disabled={busy} onClick={createOrganisation}>
+                  I’m the platform owner — create directly
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )
     }
+    // Direct navigation guard: a role cannot open a page outside its menu,
+    // even via search, a saved link or the bottom nav.
+    const coreAllowed: Record<string, string[]> = {
+      dashboard: [...APP_ROLES], notifications: [...APP_ROLES],
+      'my-shifts': ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      roster: ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      participants: ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      workers: ['developer', 'org_admin', 'coordinator'],
+      incidents: ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      audit: ['developer', 'org_admin'],
+      organisations: ['developer', 'org_admin'],
+      hubs: ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      ai: ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      design: ['developer', 'org_admin'], api: ['developer', 'org_admin'],
+    }
+    const pageDef = pageById(page)
+    const pageAllowed = coreAllowed[page]
+      ? coreAllowed[page].includes(myRole)
+      : pageDef ? roleAllowed(pageDef.roles, pageDef.id)
+      : ['ParticipantDetail', 'WorkerDetail', 'IncidentDetail'].includes(page)
+        ? ['developer', 'org_admin', 'coordinator', 'support_worker'].includes(myRole)
+        : true
+    if (!pageAllowed) {
+      return (
+        <div className="space-y-5">
+          <div className="card p-5" role="alert" style={{ borderColor: '#f59e0b' }}>
+            <h2 className="font-extrabold">That area is not part of the {roleLabel(myRole)} role</h2>
+            <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
+              Roles are assigned by the organisation owner. If you need this access, ask the owner to change your role.
+            </p>
+            <button className="btn-primary mt-4" onClick={() => setPage('dashboard')}>Go to my dashboard</button>
+          </div>
+          <RoleHome />
+        </div>
+      )
+    }
+    const careCtx = {
+      demo, toast, orgId: currentOrg?.id, userId: myUserId, canWrite,
+      shifts: shifts.map((x) => ({
+        id: x.id, worker: x.worker_name ?? (x.worker_id ? memberName(x.worker_id) : undefined),
+        worker_id: x.worker_id ?? null, participant: participantName(x.participant_id),
+        participant_id: x.participant_id, starts_at: x.starts_at, ends_at: x.ends_at,
+        status: x.status, location: x.location,
+      })),
+      workers: members.map((m) => ({
+        id: m.user_id, name: m.name, role: roleLabel(m.role),
+        credentials: m.credentials, hours: m.hours,
+      })),
+      participants: participants.map((x) => ({ id: x.id, name: x.display_name })),
+    }
     switch (page) {
-      case 'dashboard': return <DashboardPage />
+      case 'dashboard': return <><RoleHome />{['developer','org_admin','coordinator'].includes(myRole) && <div className="mt-5"><DashboardPage /></div>}</>
       case 'my-shifts': return <MyShiftsPage />
       case 'notifications': return <NotificationsPage />
       case 'participants': return <ParticipantsPage />
@@ -2276,17 +2767,17 @@ export default function App() {
       case 'design': return <DesignPage />
       case 'api': return <ApiPage />
       case 'ParticipantDetail': return <ParticipantDetailPage />
-      case 'roster-optimiser': return <RosterOptimiserPage demo={demo} toast={toast} />
-      case 'claims-centre': return <ClaimsCentrePage demo={demo} toast={toast} />
-      case 'payroll-centre': return <PayrollCentrePage demo={demo} toast={toast} />
-      case 'behaviour-centre': return <BehaviourCentrePage demo={demo} toast={toast} />
-      case 'emar': return <MedicationCentrePage demo={demo} toast={toast} />
-      case 'crm': return <PipelinePage kind="crm" demo={demo} toast={toast} />
-      case 'recruitment': return <PipelinePage kind="recruitment" demo={demo} toast={toast} />
-      case 'quality': return <PipelinePage kind="quality" demo={demo} toast={toast} />
-      case 'offline': return <OfflineCentrePage demo={demo} toast={toast} />
-      case 'accessibility': return <AccessibilityCentrePage demo={demo} toast={toast} />
-      case 'integrations': return <IntegrationsCentrePage demo={demo} toast={toast} />
+      case 'roster-optimiser': return <RosterOptimiserPage {...careCtx} />
+      case 'claims-centre': return <ClaimsCentrePage {...careCtx} />
+      case 'payroll-centre': return <PayrollCentrePage {...careCtx} />
+      case 'behaviour-centre': return <BehaviourCentrePage {...careCtx} />
+      case 'emar': return <MedicationCentrePage {...careCtx} />
+      case 'crm': return <PipelinePage kind="crm" {...careCtx} />
+      case 'recruitment': return <PipelinePage kind="recruitment" {...careCtx} />
+      case 'quality': return <PipelinePage kind="quality" {...careCtx} />
+      case 'offline': return <OfflineCentrePage {...careCtx} />
+      case 'accessibility': return <AccessibilityCentrePage {...careCtx} />
+      case 'integrations': return <IntegrationsCentrePage {...careCtx} />
       case 'WorkerDetail': return <WorkerDetailPage />
       case 'IncidentDetail': return <IncidentDetailPage />
       default: {
@@ -2343,7 +2834,7 @@ export default function App() {
           <div className="p-8 sm:p-10" style={{ background: 'var(--surface)' }}>
             <h2 className="text-2xl font-black">{authMode === 'signup' ? 'Create your account' : 'Welcome back'}</h2>
             <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
-              {authMode === 'signup' ? 'Free forever to start. No card required.' : 'Sign in to your organisation.'}
+              {authMode === 'signup' ? 'An account alone gives no access — the organisation owner must invite or approve you and assign your role.' : 'Sign in. You only see organisations the owner has approved you for.'}
             </p>
             {!!inviteToken && (
               <div className="mt-4 rounded-2xl border border-violet-300 bg-violet-50 text-violet-800 p-4 text-sm font-medium">
@@ -2390,8 +2881,16 @@ export default function App() {
     )
   }
 
-  const roleAllowed = (roles?: string[]) => !roles || roles.includes(myRole) || demo
-  const visiblePages = PAGES.filter((d) => roleAllowed(d.roles))
+  // Default-deny for participant/family: only pages explicitly shared with
+  // them (plus their home/notifications/accessibility) are visible or openable.
+  const roleAllowed = (roles?: string[], id?: string) => {
+    if (['participant', 'family'].includes(myRole)) {
+      return !!roles?.includes(myRole) ||
+        ['Home', 'FamilyDashboard', 'NotificationsCenter', 'AccessibilityCentre'].includes(id ?? '')
+    }
+    return !roles || roles.includes(myRole)
+  }
+  const visiblePages = PAGES.filter((d) => roleAllowed(d.roles, d.id))
   const visibleNav = PAGE_GROUPS.map((group) => ({
     group,
     items: visiblePages.filter((d) => d.group === group),
@@ -2450,6 +2949,19 @@ export default function App() {
             </div>
           )}
         </div>
+        {demo && (
+          <div className="px-5 pb-4">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-white/65">
+              Preview as role (demo)
+            </label>
+            <select value={demoRole} aria-label="Preview dashboard as role"
+              onChange={(e) => { setDemoRole(e.target.value); localStorage.setItem('fs-demo-role', e.target.value); setPage('dashboard') }}
+              className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm font-semibold text-white border border-white/25 bg-white/15">
+              {APP_ROLES.map((r) => <option key={r} value={r} className="text-slate-900">{roleLabel(r)}</option>)}
+            </select>
+            <div className="text-[12px] text-white/70 mt-1.5">Each role gets a different dashboard and menu.</div>
+          </div>
+        )}
         <nav className="sidebar-scroll flex-1 overflow-y-auto px-3.5 pb-4" aria-label="ForgeSync sections">
           <button onClick={() => setPaletteOpen(true)} className="nav-item mb-1" style={{ background: 'rgba(255,255,255,.12)' }}>
             <Search size={18} className="shrink-0" /><span className="flex-1">Search everything…</span>
@@ -2543,15 +3055,45 @@ export default function App() {
           </div>
         </header>
 
-        <main className="p-4 sm:p-6 max-w-[1420px] mx-auto w-full">
+        <a href="#main-content" className="skip-link">Skip to main content</a>
+        <main id="main-content" className="p-4 sm:p-6 pb-28 lg:pb-6 max-w-[1420px] mx-auto w-full">
           {!!inviteToken && myOrgs.length > 0 && <div className="mb-5"><AcceptInviteCard /></div>}
           {live && ecoWarning && <div className="card p-4 mb-5 text-sm font-medium" style={{ borderColor: '#f59e0b' }}>{ecoWarning}</div>}
-          {renderPage()}
+          <Suspense fallback={(
+            <div className="space-y-4" role="status" aria-label="Loading page">
+              <div className="skeleton h-36" /><div className="skeleton h-24" /><div className="skeleton h-64" />
+            </div>
+          )}>{renderPage()}</Suspense>
           <footer className="text-center text-[13px] py-8" style={{ color: 'var(--muted)' }}>
             ForgeSync Rebuild — free-stack edition · React + Supabase (Sydney) + Cloudflare Pages · Original Base44 app untouched
           </footer>
         </main>
       </div>
+
+            {/* mobile bottom navigation: one-thumb access to daily work */}
+      <nav aria-label="Quick navigation" className={`lg:hidden fixed bottom-3 left-3 right-3 z-30 rounded-[22px] text-white px-2 py-2 grid ${['participant','family'].includes(myRole) ? 'grid-cols-4' : 'grid-cols-5'}`}
+        style={{ background: 'linear-gradient(90deg,#1d4ed8,#2563eb 45%,#0891b2)', boxShadow: '0 16px 36px rgba(37,99,235,.4)' }}>
+        {(myRole === 'support_worker'
+          ? [['dashboard', LayoutDashboard, 'Home'], ['my-shifts', Clock3, 'My shifts'],
+             ['roster', CalendarRange, 'Roster'],
+             ['notifications', Bell, unread ? `Alerts ${unread}` : 'Alerts'],
+             ['ai', Sparkles, 'Forge AI']]
+          : ['participant', 'family'].includes(myRole)
+          ? [['dashboard', LayoutDashboard, 'Home'], ['FamilyDashboard', CalendarClock, 'Supports'],
+             ['notifications', Bell, unread ? `Updates ${unread}` : 'Updates'],
+             ['accessibility', HeartHandshake, 'Access']]
+          : [['dashboard', LayoutDashboard, 'Home'], ['workers', UserPlus, pendingQueue.length ? `Approve ${pendingQueue.length}` : 'Team'],
+             ['roster', CalendarRange, 'Roster'],
+             ['notifications', Bell, unread ? `Alerts ${unread}` : 'Alerts'],
+             ['ai', Sparkles, 'Forge AI']]
+        ).map(([id, Icon, label]: any) => (
+          <button key={id} onClick={() => go(id)} aria-current={page === id ? 'page' : undefined}
+            className="flex flex-col items-center gap-1 rounded-2xl py-2 text-[11px] font-bold min-h-[52px]"
+            style={page === id ? { background: 'rgba(255,255,255,.22)' } : undefined}>
+            <Icon size={20} />{label}
+          </button>
+        ))}
+      </nav>
 
       {/* command palette */}
       {paletteOpen && (
