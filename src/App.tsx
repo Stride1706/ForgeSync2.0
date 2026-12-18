@@ -23,6 +23,11 @@ import {
 import { PAGES, PAGE_GROUPS, pageById } from './pages/registry'
 import { GenericPage } from './pages/GenericPage'
 import {
+  RosterOptimiserPage, ClaimsCentrePage, PayrollCentrePage, BehaviourCentrePage,
+  MedicationCentrePage, PipelinePage, OfflineCentrePage, AccessibilityCentrePage,
+  IntegrationsCentrePage,
+} from './pages/CareCommand'
+import {
   Tabs, ProgressBar, ProgressRing, Donut, BarChart, HBars, Timeline, Checklist,
   InfoCard, DetailRow, Drawer, Breadcrumbs, Avatar, SeverityMatrix, money,
 } from './components/widgets'
@@ -2271,6 +2276,17 @@ export default function App() {
       case 'design': return <DesignPage />
       case 'api': return <ApiPage />
       case 'ParticipantDetail': return <ParticipantDetailPage />
+      case 'roster-optimiser': return <RosterOptimiserPage demo={demo} toast={toast} />
+      case 'claims-centre': return <ClaimsCentrePage demo={demo} toast={toast} />
+      case 'payroll-centre': return <PayrollCentrePage demo={demo} toast={toast} />
+      case 'behaviour-centre': return <BehaviourCentrePage demo={demo} toast={toast} />
+      case 'emar': return <MedicationCentrePage demo={demo} toast={toast} />
+      case 'crm': return <PipelinePage kind="crm" demo={demo} toast={toast} />
+      case 'recruitment': return <PipelinePage kind="recruitment" demo={demo} toast={toast} />
+      case 'quality': return <PipelinePage kind="quality" demo={demo} toast={toast} />
+      case 'offline': return <OfflineCentrePage demo={demo} toast={toast} />
+      case 'accessibility': return <AccessibilityCentrePage demo={demo} toast={toast} />
+      case 'integrations': return <IntegrationsCentrePage demo={demo} toast={toast} />
       case 'WorkerDetail': return <WorkerDetailPage />
       case 'IncidentDetail': return <IncidentDetailPage />
       default: {

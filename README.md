@@ -265,3 +265,16 @@ system-stack fallback.
 - `supabase/migrations/0004_ecosystem_core.sql` — participant_goals, credentials, tasks, leave_requests, announcements, activity_events, incident_follow_ups + RLS + log_audit()/log_activity() + audit triggers (**run in SQL Editor after 0003, then expose the 7 new tables in Supabase Integrations → Data API settings**)
 - `supabase/functions/ai-assistant/index.ts` — shared AI API layer
 - `docs/` — inventory, architecture, roadmap
+
+## Care Command expansion (19 Dec 2026)
+168 pages. New working modules: Roster Optimiser (explainable matching + SCHADS/
+fatigue flags), NDIS Claims Centre (validation + bulk-claim CSV + funding
+forecast), Payroll Export Centre (Employment Hero/KeyPay/Xero/MYOB CSVs),
+Behaviour Support Centre (reportable-incident triage), Medication eMAR,
+CRM/Referrals, Recruitment and Quality pipelines, Offline Worker Mode
+(installable PWA + offline queue), Accessibility Centre, Integrations Centre.
+Logic lives in `src/lib/careEngine.ts`; UI in `src/pages/CareCommand.tsx`.
+Apply `supabase/migrations/0005_ecosystem_expansion.sql` in the Supabase SQL
+Editor to add the expansion tables and tightened participant/shift RLS.
+Full audit: `docs/COMPLETE-AUDIT-2026-12-19.md`. Demo data is always badged;
+SCHADS/NDIS figures are indicative flags for human review, not advice.

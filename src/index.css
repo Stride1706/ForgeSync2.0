@@ -58,3 +58,10 @@ body{
 @keyframes widget-drawer-in{from{transform:translateX(100%)}to{transform:none}}
 .widget-drawer{animation:widget-drawer-in .26s cubic-bezier(.32,.72,.24,1) both}
 @media (prefers-reduced-motion:reduce){.widget-backdrop,.widget-drawer{animation:none}}
+
+/* Accessibility: visible focus, reduced motion, skip link */
+:focus-visible{outline:3px solid #f59e0b;outline-offset:2px;border-radius:6px}
+[data-reduced-motion="on"] *,[data-reduced-motion="on"] *::before,[data-reduced-motion="on"] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+.skip-link{position:absolute;left:-9999px;top:0;background:#172554;color:#fff;padding:.7rem 1rem;z-index:100;border-radius:0 0 12px 0;font-weight:700}
+.skip-link:focus{left:0}
+@media (max-width:640px){.btn-primary,.btn-ghost{min-height:44px}}
