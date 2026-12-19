@@ -173,7 +173,7 @@ create policy medication_administrations_read on public.medication_administratio
 -- Tasks: assignee, assigned participant, or manager.
 drop policy if exists tasks_read_members on public.tasks;
 create policy tasks_read_scoped on public.tasks for select to authenticated using (
-  assignee_id = auth.uid()
+  assigned_to = auth.uid()
   or public.has_role(organisation_id,
     array['developer','org_admin','coordinator']::public.app_role[])
   or (participant_id is not null and public.is_assigned_participant(participant_id))
