@@ -15,7 +15,7 @@ const inDays = (days: number) => new Date(Date.now() + days * 86400_000).toISOSt
 
 export const organisations = [
   { id: 'org-brocare', name: 'BroCare', slug: 'brocare', sector: 'disability', status: 'active', users: 12, participants: 34 },
-  { id: 'org-livedream', name: 'Live Dream', slug: 'live-dream', sector: 'mental_health', status: 'active', users: 8, participants: 21 },
+  { id: 'org-livedream', name: 'Live Dream', slug: 'live-dream', sector: 'mental_health', status: 'active', users: 13, participants: 17 },
   { id: 'org-sunshine', name: 'Sunshine Support Services', slug: 'sunshine', sector: 'aged_home_care', status: 'active', users: 19, participants: 57 },
   { id: 'org-lovecare', name: 'LoveCare', slug: 'lovecare', sector: 'youth', status: 'setup', users: 6, participants: 15 },
 ]

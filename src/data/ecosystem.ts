@@ -23,6 +23,8 @@ const dateIn = (days: number): string => {
   return d.toISOString().slice(0, 10)
 }
 
+import * as ld from './liveDream'
+
 export type Sector = 'disability' | 'mental_health' | 'aged_home_care' | 'youth'
 export type RiskLevel = 'low' | 'medium' | 'high'
 export type AppRole = 'developer' | 'org_admin' | 'coordinator' | 'support_worker' | 'participant' | 'family'
@@ -889,3 +891,35 @@ export const demoRisks: DemoRisk[] = [
   { id: 'risk-13', organisation_id: 'org-lovecare', participant_id: 'p24', participant_name: 'Zac Williams', category: 'Behaviour', hazard: 'Conflict with peers in group settings', likelihood: 'possible', consequence: 'moderate', rating: 'medium', controls: ['Small group sizes', 'Individual check-ins', 'Case worker loop'], review_at: dateIn(18), owner: 'Kai Bennett' },
   { id: 'risk-14', organisation_id: 'org-lovecare', participant_id: 'p22', participant_name: 'Jayden Brooks', category: 'Transport', hazard: 'Unsupervised wait at school pickup', likelihood: 'unlikely', consequence: 'moderate', rating: 'low', controls: ['Pickup buffer time', 'School office arrangement'], review_at: dateIn(45), owner: 'Kai Bennett' },
 ]
+
+// ---- Live Dream one-tap demo seed merged in (fictional, badged DEMO) ----
+demoParticipants.push(...(ld.ldParticipants as unknown as DemoParticipant[]))
+demoWorkers.push(...(ld.ldWorkers as unknown as DemoWorker[]))
+demoCredentials.push(...(ld.ldCredentials as unknown as DemoCredential[]))
+demoShifts.push(...(ld.ldShifts as unknown as DemoShift[]))
+demoIncidents.push(...(ld.ldIncidents as unknown as DemoIncident[]))
+demoTasks.push(...(ld.ldTasks as unknown as DemoTask[]))
+demoLeaveRequests.push(...(ld.ldLeave as unknown as DemoLeaveRequest[]))
+demoAnnouncements.push(...(ld.ldAnnouncements as unknown as DemoAnnouncement[]))
+demoActivity.push(...(ld.ldActivity as unknown as DemoActivity[]))
+demoTraining.push(...(ld.ldTraining as unknown as DemoTrainingCourse[]))
+demoAgreements.push(...(ld.ldAgreements as unknown as DemoAgreement[]))
+demoInvoices.push(...(ld.ldInvoices as unknown as DemoInvoice[]))
+demoDocuments.push(...(ld.ldDocuments as unknown as DemoDocument[]))
+demoMessages.push(...(ld.ldMessages as unknown as DemoMessageThread[]))
+demoPolicies.push(...(ld.ldPolicies as unknown as DemoPolicy[]))
+demoProperties.push(...(ld.ldProperties as unknown as DemoProperty[]))
+demoFleet.push(...(ld.ldFleet as unknown as DemoVehicle[]))
+demoMedications.push(...(ld.ldMedications as unknown as DemoMedication[]))
+demoGoals.push(...(ld.ldGoals as unknown as DemoGoal[]))
+demoRisks.push(...(ld.ldRisks as unknown as DemoRisk[]))
+demoFundingPlans.push(...ld.ldParticipants.map((p, i) => ({
+  id: `ld-fund-${i + 1}`, organisation_id: 'org-livedream', participant_id: String(p.id),
+  participant_name: String(p.display_name), funding_type: String(p.funding_type),
+  budget: Number(p.funding_budget), used: Number(p.funding_used),
+  committed: Math.round((Number(p.funding_budget) - Number(p.funding_used)) * 0.35),
+  plan_start: String(p.plan_start), plan_end: String(p.plan_end),
+  status: (i % 5 === 3 ? 'review due' : 'active') as DemoFundingPlan['status'],
+  manager: String(p.coordinator),
+})))
+export { liveDreamCounts, liveDreamTotal, liveDreamExtras } from './liveDream'

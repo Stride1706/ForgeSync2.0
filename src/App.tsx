@@ -215,7 +215,7 @@ export default function App() {
   const [page, setPage] = useState('dashboard')
   const [session, setSession] = useState<Session | null>(null)
   const [authReady, setAuthReady] = useState(isMockMode)
-  const [demoMode, setDemoMode] = useState(false)
+  const [demoMode, setDemoMode] = useState(() => localStorage.getItem('fs-demo-mode') === '1')
   // Demo-only role preview: Michael can see exactly what each assigned role sees.
   const [demoRole, setDemoRole] = useState<string>(() => localStorage.getItem('fs-demo-role') ?? 'org_admin')
   const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([])
@@ -255,6 +255,14 @@ export default function App() {
     setToasts((t) => [...t, { id, kind, text }])
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5200)
   }, [])
+
+  const openLiveDream = useCallback(() => {
+    localStorage.setItem('fs-demo-mode', '1')
+    localStorage.setItem('fs-live-dream-seeded', new Date().toISOString())
+    localStorage.setItem('fs-org', 'org-livedream')
+    setDemoMode(true); setOrgId('org-livedream'); setPage('dashboard')
+    toast('success', 'Live Dream demo organisation created — fictional mock data loaded across every module (DEMO DATA).')
+  }, [toast])
 
   useEffect(() => {
     // Re-apply saved accessibility preferences (text size/motion/contrast).
@@ -2958,7 +2966,10 @@ export default function App() {
                 role before you can see any data. New organisations are approved by the platform owner.
               </p>
             </div>
-            <button className="btn-ghost w-full mt-4" onClick={() => setDemoMode(true)}>
+            <button className="btn-primary w-full mt-4 !py-3.5" onClick={openLiveDream}>
+              🌙 Create Live Dream demo organisation (all mock data)
+            </button>
+            <button className="btn-ghost w-full mt-3" onClick={() => { localStorage.setItem('fs-demo-mode', '1'); setDemoMode(true) }}>
               Explore the demo instead (no account)
             </button>
           </div>
@@ -3047,6 +3058,10 @@ export default function App() {
               {APP_ROLES.map((r) => <option key={r} value={r} className="text-slate-900">{roleLabel(r)}</option>)}
             </select>
             <div className="text-[12px] text-white/70 mt-1.5">Each role gets a different dashboard and menu.</div>
+            <button onClick={openLiveDream} className="mt-3 w-full rounded-xl px-3 py-2.5 text-sm font-bold bg-white/20 border border-white/30">
+              🌙 Live Dream demo {currentOrg?.id === 'org-livedream' ? '· loaded ✓' : '· create / open'}
+            </button>
+            <div className="text-[11px] text-white/65 mt-1.5">Fictional mock data across every module. DEMO DATA.</div>
           </div>
         )}
         <nav className="sidebar-scroll flex-1 overflow-y-auto px-3.5 pb-4" aria-label="ForgeSync sections">
@@ -3097,7 +3112,7 @@ export default function App() {
           {live ? (
             <button className="nav-item" onClick={signOut}><LogOut size={18} />Sign out</button>
           ) : !isMockMode ? (
-            <button className="nav-item" onClick={() => setDemoMode(false)}><LogOut size={18} />Exit demo · Sign in</button>
+            <button className="nav-item" onClick={() => { localStorage.removeItem('fs-demo-mode'); setDemoMode(false) }}><LogOut size={18} />Exit demo · Sign in</button>
           ) : (
             <div className="text-[12px] text-white/65 px-2">Mock mode — set Supabase env vars for live data.</div>
           )}
