@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
   LayoutDashboard, CalendarClock, Bell, MessageSquare, Users, UserRound, BadgeCheck,
@@ -7,7 +7,7 @@ import {
   Settings, KeyRound, Palette, Activity, Search, Sun, Moon, Menu, X, Plus, ChevronLeft,
   ChevronRight, LogOut, Flame, HeartHandshake, GraduationCap, Landmark, Brain, Baby,
   ShieldCheck, CheckCircle2, Send, UserPlus, Copy, Link2, Timer, Play, Square,
-  Trash2, Mail, ChevronDown, Megaphone, ArrowRight, Eye, type LucideIcon,
+  Trash2, Mail, ChevronDown, Megaphone, ArrowRight, Eye, EyeOff, type LucideIcon,
 } from 'lucide-react'
 import { supabase, isMockMode } from './lib/supabase'
 import {
@@ -641,6 +641,7 @@ export default function App() {
   const [fullName, setFullName] = useState('')
   const [authError, setAuthError] = useState('')
   const [authNotice, setAuthNotice] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
 
   async function handleAuth(e: React.FormEvent) {
     e.preventDefault()
@@ -3147,97 +3148,231 @@ export default function App() {
     }
   }
 
-  // ---- signed-out auth screen ----
+  // ---- signed-out landing + auth screen ----
   if (!isMockMode && authReady && !session && !demoMode) {
+    const authTitle = authMode === 'signup' ? 'Create your account'
+      : authMode === 'forgot' ? 'Reset your password' : 'Welcome back'
+    const authSub = authMode === 'signup'
+      ? 'Create your login first. An account alone gives no access — the organisation owner must invite or approve you and assign your role.'
+      : authMode === 'forgot'
+        ? 'Enter your account email and we will send you a secure reset link.'
+        : 'Sign in to your organisation. You only ever see the organisations the owner approved you for, with the role they assigned.'
+    // Gentle pointer parallax for the hero's floating badges only.
+    // Transform-only, and fully off for reduced-motion users; the login
+    // card and form never move.
+    const heroParallax = (e: ReactPointerEvent<HTMLElement>) => {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+      const r = e.currentTarget.getBoundingClientRect()
+      const x = ((e.clientX - r.left) / r.width - 0.5).toFixed(3)
+      const y = ((e.clientY - r.top) / r.height - 0.5).toFixed(3)
+      e.currentTarget.style.setProperty('--px', x)
+      e.currentTarget.style.setProperty('--py', y)
+    }
+    const floatChips = [
+      { icon: CalendarClock, label: 'Shift covered', sub: 'Roster optimiser', cls: 'auth-chip-1', depth: 14 },
+      { icon: BadgeCheck, label: 'Credentials current', sub: 'Expiry alerts on', cls: 'auth-chip-2', depth: 22 },
+      { icon: HeartHandshake, label: 'Care plan shared', sub: 'Family portal', cls: 'auth-chip-3', depth: 10 },
+      { icon: ShieldCheck, label: 'Incident triaged', sub: 'Reportable check', cls: 'auth-chip-4', depth: 18 },
+    ]
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center p-4">
-        <div className="w-full max-w-4xl grid md:grid-cols-2 rounded-[28px] overflow-hidden" style={{ boxShadow: '0 30px 80px rgba(15,42,90,.25)' }}>
-          <div className="p-8 sm:p-10 text-white flex flex-col justify-between min-h-[280px]" style={{ background: 'linear-gradient(150deg,#172554,#2563eb 55%,#06b6d4)' }}>
-            <div className="flex items-center gap-3">
-              <LogoMark />
-              <div><div className="text-xl font-black leading-none">ForgeSync</div>
-                <div className="text-[12px] text-white/75 font-semibold mt-1">REBUILD · FREE STACK</div></div>
+      <div className="auth-page">
+        <a className="skip-link" href="#auth-card">Skip to sign in</a>
+        <header className="auth-topbar">
+          <div className="flex items-center gap-3 min-w-0">
+            <LogoMark size={42} />
+            <div className="min-w-0">
+              <div className="text-lg font-black leading-none">ForgeSync</div>
+              <div className="text-[11px] font-bold tracking-widest mt-1" style={{ color: 'var(--muted)' }}>CARE OPERATIONS PLATFORM</div>
             </div>
-            <div className="mt-10">
-              <h1 className="text-3xl font-black leading-tight">Care operations,<br />forged properly.</h1>
-              <p className="text-white/85 mt-3 text-[15px]">The AI-powered care operations platform for Australian providers — NDIS, aged care, mental health and beyond.</p>
-              <div className="flex flex-wrap gap-2 mt-5">
-                {['NDIS', 'Aged Care', 'Mental Health', 'Youth', 'Family'].map((t) => (
-                  <span key={t} className="badge" style={{ background: 'rgba(255,255,255,.18)', color: '#fff' }}>{t}</span>
+          </div>
+          <nav className="auth-top-actions" aria-label="ForgeSync">
+            <button type="button" className="btn-ghost auth-touch" aria-expanded={showPricing}
+              onClick={() => setShowPricing((v) => !v)}>
+              {showPricing ? 'Hide pricing' : 'Pricing'}
+            </button>
+            <button type="button" className="btn-ghost auth-touch" onClick={openLiveDream}>
+              🌙 Live Dream demo
+            </button>
+            <button type="button" className="btn-primary auth-touch"
+              onClick={() => document.getElementById('auth-email')?.focus()}>
+              Sign in <ArrowRight size={16} aria-hidden />
+            </button>
+          </nav>
+        </header>
+
+        <main className="auth-main">
+          <section className="auth-hero auth-rise" aria-labelledby="auth-hero-title"
+            onPointerMove={heroParallax}
+            onPointerLeave={(e) => { e.currentTarget.style.setProperty('--px', '0'); e.currentTarget.style.setProperty('--py', '0') }}>
+            <div className="auth-aurora" aria-hidden><span /><span /><span /></div>
+            {floatChips.map(({ icon: Icon, label, sub, cls, depth }) => (
+              <div key={label} className={`auth-chip ${cls}`} aria-hidden
+                style={{ transform: `translate3d(calc(var(--px, 0) * ${depth}px), calc(var(--py, 0) * ${depth}px), 0)` }}>
+                <span className="auth-chip-inner">
+                  <span className="auth-chip-icon"><Icon size={16} aria-hidden /></span>
+                  <span><strong>{label}</strong><span>{sub}</span></span>
+                </span>
+              </div>
+            ))}
+            <span className="badge auth-eyebrow"><Sparkles size={14} aria-hidden /> Built for Australian care providers</span>
+            <h1 id="auth-hero-title">Care operations,<br />forged properly.</h1>
+            <p className="auth-hero-sub">
+              Rostering, participants, support workers, care plans, incidents, medication,
+              compliance, training, claiming and reporting — one secure, role-based system
+              for NDIS, aged care, home care, mental health, youth and family services.
+            </p>
+            <ul className="auth-points">
+              {[
+                ['Owner-approved access', 'Nobody joins by signing up. Owners invite or approve every person and assign their role.'],
+                ['Strict multi-tenancy', 'Each organisation sees only its own data. Support workers see only their assigned shifts and people.'],
+                ['Safety built in', 'First Aid Hub, medication reference, incident triage and credential-expiry alerts on every shift.'],
+              ].map(([title, body]) => (
+                <li key={title}>
+                  <span className="auth-point-icon"><ShieldCheck size={18} aria-hidden /></span>
+                  <span><strong>{title}</strong><span>{body}</span></span>
+                </li>
+              ))}
+            </ul>
+            <div className="auth-sectors" aria-label="Sectors: NDIS, Aged Care, Home Care, Mental Health, Youth, Family Services">
+              <div className="auth-marquee" aria-hidden>
+                {[0, 1].map((copy) => (
+                  <span key={copy} className="auth-marquee-set">
+                    {['NDIS', 'Aged Care', 'Home Care', 'Mental Health', 'Youth', 'Family Services'].map((t) => (
+                      <span key={t} className="badge auth-sector">{t}</span>
+                    ))}
+                  </span>
                 ))}
               </div>
             </div>
-          </div>
-          <div className="p-8 sm:p-10" style={{ background: 'var(--surface)' }}>
-            <h2 className="text-2xl font-black">{authMode === 'signup' ? 'Create your account' : authMode === 'forgot' ? 'Reset your password' : 'Welcome back'}</h2>
-            <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
-              {authMode === 'signup' ? 'An account alone gives no access — the organisation owner must invite or approve you and assign your role.'
-                : authMode === 'forgot' ? 'Enter your account email and we will send a reset link.'
-                : 'Sign in. You only see organisations the owner has approved you for, with the role they assigned.'}
-            </p>
+            <ol className="auth-steps" aria-label="How access works">
+              {[
+                ['1', 'Create your account', 'Your login only — no data access yet.'],
+                ['2', 'Owner approves you', 'Invite link or organisation code; they assign your role.'],
+                ['3', 'Work in your role', 'A dashboard and menu built for exactly your job.'],
+              ].map(([n, title, body]) => (
+                <li key={n}><span className="auth-step-num" aria-hidden>{n}</span>
+                  <span><strong>{title}</strong><span>{body}</span></span></li>
+              ))}
+            </ol>
+          </section>
+
+          <section id="auth-card" className="auth-card auth-rise auth-rise-late" aria-labelledby="auth-title">
+            <h2 id="auth-title" className="text-2xl font-black">{authTitle}</h2>
+            <p className="text-sm mt-2 leading-relaxed" style={{ color: 'var(--muted)' }}>{authSub}</p>
+
             {!!inviteToken && (
-              <div className="mt-4 rounded-2xl border border-violet-300 bg-violet-50 text-violet-800 p-4 text-sm font-medium">
-                You’ve been invited to join an organisation on ForgeSync. Create an account (or sign in) with the invited email, and we’ll show the invitation straight after.
+              <div className="auth-alert auth-alert-invite" role="status">
+                <strong>You’ve been invited.</strong> Create an account (or sign in) with the
+                invited email address and we’ll show the invitation straight after.
               </div>
             )}
-            {authError && <div className="mt-4 rounded-2xl border border-red-300 bg-red-50 text-red-700 p-4 text-sm font-medium">{authError}</div>}
-            {authNotice && <div className="mt-4 rounded-2xl border border-emerald-300 bg-emerald-50 text-emerald-700 p-4 text-sm font-medium">{authNotice}</div>}
-            <div className="flex gap-2 mt-6 p-1 rounded-2xl" style={{ background: 'var(--surface-2)' }}>
+            {authError && <div className="auth-alert auth-alert-error" role="alert">{authError}</div>}
+            {authNotice && <div className="auth-alert auth-alert-ok" role="status">{authNotice}</div>}
+
+            <div className="auth-tabs" role="tablist" aria-label="Account options">
               {(['signin', 'signup', 'forgot'] as const).map((m) => (
-                <button key={m} type="button" onClick={() => setAuthMode(m)}
-                  className="flex-1 rounded-xl px-4 py-2.5 font-bold text-sm"
-                  style={authMode === m ? { background: '#2563eb', color: '#fff' } : { color: 'var(--muted)' }}>
+                <button key={m} type="button" role="tab" aria-selected={authMode === m}
+                  className={`auth-tab ${authMode === m ? 'auth-tab-active' : ''}`}
+                  onClick={() => { setAuthMode(m); setAuthError('') }}>
                   {m === 'signup' ? 'Create account' : m === 'forgot' ? 'Forgot password' : 'Sign in'}
                 </button>
               ))}
             </div>
-            <form onSubmit={handleAuth} className="space-y-4 mt-5">
+
+            <form onSubmit={handleAuth} className="space-y-4 mt-5" noValidate={false}>
               {authMode === 'signup' && (
                 <Field label="Full name">
-                  <input className="input" placeholder="Your name" value={fullName} onChange={(e) => setFullName(e.target.value)} autoComplete="name" />
+                  <input id="auth-name" className="input auth-input" placeholder="Your name" value={fullName}
+                    onChange={(e) => setFullName(e.target.value)} autoComplete="name" />
                 </Field>
               )}
               <Field label="Email">
-                <input className="input" placeholder="you@example.com" type="email" required value={email}
-                  onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+                <input id="auth-email" className="input auth-input" placeholder="you@example.com" type="email"
+                  required value={email} onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email" inputMode="email" />
               </Field>
               {authMode !== 'forgot' && (
                 <Field label="Password">
-                  <input className="input" placeholder="Minimum 6 characters" type="password" required minLength={6} value={password}
-                    onChange={(e) => setPassword(e.target.value)} autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} />
+                  <div className="auth-password">
+                    <input id="auth-password" className="input auth-input" placeholder="Minimum 6 characters"
+                      type={showPassword ? 'text' : 'password'} required minLength={6} value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} />
+                    <button type="button" className="auth-eye" aria-pressed={showPassword}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword((v) => !v)}>
+                      {showPassword ? <EyeOff size={19} aria-hidden /> : <Eye size={19} aria-hidden />}
+                    </button>
+                  </div>
                 </Field>
               )}
-              <button className="btn-primary w-full !py-3.5" disabled={busy}>
-                {busy ? 'Working…' : authMode === 'signup' ? 'Create account' : authMode === 'forgot' ? 'Send reset link' : 'Sign in'}
+              {authMode === 'signin' && (
+                <div className="flex justify-end">
+                  <button type="button" className="auth-link"
+                    onClick={() => { setAuthMode('forgot'); setAuthError('') }}>
+                    Forgot your password?
+                  </button>
+                </div>
+              )}
+              <button className="btn-primary w-full auth-submit" disabled={busy} aria-busy={busy}>
+                {busy ? 'Working…' : authMode === 'signup' ? 'Create account'
+                  : authMode === 'forgot' ? 'Send reset link' : 'Sign in'}
+                {!busy && <ArrowRight size={17} aria-hidden />}
               </button>
-              {authMode === 'signup' && <p className="text-xs" style={{ color: 'var(--muted)' }}>You may get a confirmation email from Supabase — click the link, then sign in here.</p>}
+              {authMode === 'signup' && (
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+                  You may get a confirmation email — click the link, then sign in here.
+                  After that, accept your invite or request access with the organisation code
+                  the owner gave you. New organisations are approved by the platform owner.
+                </p>
+              )}
+              {authMode === 'forgot' && (
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+                  For security we never confirm whether an email has an account.
+                  If yours does, a reset link is on its way — check spam too.
+                </p>
+              )}
             </form>
-            <div className="mt-5 rounded-2xl border p-4 text-sm" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
-              <div className="font-extrabold">No open access — request access</div>
-              <p className="mt-1" style={{ color: 'var(--muted)' }}>
-                ForgeSync organisations are owner-approved. Create an account, then either accept an invite link
-                from the owner or request access with their organisation code. They approve you and assign your
-                role before you can see any data. New organisations are approved by the platform owner.
-              </p>
+
+            <div className="auth-divider" aria-hidden><span>or look around first</span></div>
+            <button type="button" className="btn-primary w-full auth-submit auth-demo" onClick={openLiveDream}>
+              🌙 Open Live Dream demo organisation
+            </button>
+            <p className="text-xs text-center mt-2" style={{ color: 'var(--muted)' }}>
+              Fictional mock data across every module — no account, nothing real.
+            </p>
+            <button type="button" className="btn-ghost w-full mt-3 auth-touch"
+              onClick={() => { localStorage.setItem('fs-demo-mode', '1'); setDemoMode(true) }}>
+              Explore the general demo instead
+            </button>
+
+            <div className="auth-pricing-teaser">
+              <div>
+                <strong>Plans from $49 AUD/month</strong>
+                <span>Starter $49 · Growth $149 · Scale $349 per organisation, 14-day trial.</span>
+              </div>
+              <button type="button" className="btn-ghost auth-touch" aria-expanded={showPricing}
+                onClick={() => setShowPricing((v) => !v)}>
+                {showPricing ? 'Hide pricing' : 'View pricing'}
+              </button>
             </div>
-            <button className="btn-primary w-full mt-4 !py-3.5" onClick={openLiveDream}>
-              🌙 Create Live Dream demo organisation (all mock data)
-            </button>
-            <button className="btn-ghost w-full mt-3" onClick={() => { localStorage.setItem('fs-demo-mode', '1'); setDemoMode(true) }}>
-              Explore the demo instead (no account)
-            </button>
-            <button className="btn-ghost w-full mt-3" onClick={() => setShowPricing((v) => !v)} aria-expanded={showPricing}>
-              {showPricing ? 'Hide pricing' : 'View pricing'}
-            </button>
-          </div>
-        </div>
+            <p className="auth-secure">
+              <ShieldCheck size={15} aria-hidden /> Secure sign-in · owner-approved access ·
+              your organisation’s data stays separate from every other organisation.
+            </p>
+          </section>
+        </main>
+
         {showPricing && (
-          <div className="w-full max-w-6xl mt-6">
+          <section className="auth-pricing" aria-label="ForgeSync pricing">
             <Suspense fallback={<div className="skeleton h-64" />}>
               <PricingPage demo={false} toast={toast} go={() => {}} publicView onSignIn={() => setShowPricing(false)} />
             </Suspense>
-          </div>
+          </section>
         )}
+        <footer className="auth-footer">
+          ForgeSync — care operations for Australian providers. Demo data is fictional and clearly badged.
+        </footer>
         <Toasts toasts={toasts} />
       </div>
     )

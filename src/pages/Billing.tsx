@@ -67,7 +67,7 @@ function PlanCards({
             <p className="text-sm mt-1" style={muted}>{plan.blurb}</p>
             <div className="mt-4">
               <span className="text-4xl font-black">{aud(price)}</span>
-              <span className="font-bold" style={muted}> AUD / {interval === 'monthly' ? 'month' : 'year'} + GST</span>
+              <span className="font-bold" style={muted}> AUD / {interval === 'monthly' ? 'month' : 'year'}</span>
             </div>
             <p className="text-[13px] font-semibold mt-1" style={muted}>
               Per organisation · {TRIAL_DAYS}-day trial · {plan.limits}
@@ -105,7 +105,7 @@ export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
           <h1 className="text-2xl font-black">ForgeSync pricing</h1>
           <p className="text-sm mt-1 max-w-2xl" style={muted}>
             One subscription per organisation. Support workers never see billing or organisation finance.
-            Prices are AUD plus GST. Annual plans are two months free.
+            Prices are in AUD. Annual plans are two months free.
           </p>
         </div>
         <span className="badge" style={{ background: '#fef3c7', color: '#b45309' }}>
@@ -422,7 +422,7 @@ export function BillingPage(ctx: BillingCtx) {
             <p>
               <b>{ctx.orgName ?? 'This organisation'}</b> will start a {TRIAL_DAYS}-day trial of
               {' '}<b>{confirmPlan.name}</b> ({interval}), then{' '}
-              <b>{aud(interval === 'monthly' ? confirmPlan.monthlyAud : confirmPlan.annualAud)} AUD + GST</b>
+              <b>{aud(interval === 'monthly' ? confirmPlan.monthlyAud : confirmPlan.annualAud)} AUD</b>
               {' '}per {interval === 'monthly' ? 'month' : 'year'} unless cancelled.
             </p>
             <p style={muted}>
