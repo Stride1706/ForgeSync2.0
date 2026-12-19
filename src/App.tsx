@@ -47,7 +47,7 @@ const OnboardingWizardPage = lazy(() => import('./pages/AddAll').then((m) => ({ 
 const CustomisationStudioPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.CustomisationStudioPage })))
 const AccessMatrixPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.AccessMatrixPage })))
 const FirstAidHubPage = lazy(() => import('./pages/FirstAid').then((m) => ({ default: m.FirstAidHubPage })))
-const MedicationReferencePage = lazy(() => import('./pages/FirstAid').then((m) => ({ default: m.MedicationReferencePage })))
+const MedicationReferencePage = lazy(() => import('./pages/MedicationReference').then((m) => ({ default: m.MedicationReferencePage })))
 import {
   Tabs, ProgressBar, ProgressRing, Donut, BarChart, HBars, Timeline, Checklist,
   InfoCard, DetailRow, Drawer, Breadcrumbs, Avatar, SeverityMatrix, money,

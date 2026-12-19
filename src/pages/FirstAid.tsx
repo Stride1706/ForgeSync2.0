@@ -1,4 +1,4 @@
-// ForgeSync First Aid Hub + Medication Reference.
+// ForgeSync First Aid Hub. (Medication Reference lives in MedicationReference.tsx.)
 // General information only — NOT medical advice and not a substitute for
 // first aid training or the participant's own action plan. In an emergency
 // call Triple Zero (000) first and follow the operator's instructions.
@@ -713,74 +713,3 @@ export function FirstAidHubPage(ctx: AddCtx) {
   )
 }
 
-// ── Medication Reference (Drugs.com + Australian sources, links only) ───────
-export function MedicationReferencePage(ctx: AddCtx) {
-  const [term, setTerm] = useState('')
-  const q = encodeURIComponent(term.trim())
-  const links = useMemo(() => [
-    { label: 'Drugs.com — search this medicine', url: `https://www.drugs.com/search.php?searchterm=${q}`, show: !!term.trim() },
-    { label: 'Drugs.com — Interactions Checker', url: 'https://www.drugs.com/drug_interactions.html', show: true },
-    { label: 'Drugs.com — Pill Identifier', url: 'https://www.drugs.com/pill_identification.html', show: true },
-    { label: 'NPS MedicineWise — Medicine Finder (AU)', url: 'https://www.nps.org.au/medicine-finder', show: true },
-    { label: 'TGA — Consumer Medicine Information (AU)', url: 'https://www.tga.gov.au/products/medicines/find-information-about-medicine/consumer-medicines-information-cmi', show: true },
-    { label: 'healthdirect — Medicines (AU Government)', url: 'https://www.healthdirect.gov.au/medicines', show: true },
-  ].filter((l) => l.show), [q, term])
-  return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-black">Medication Reference</h1>
-        <p className="text-sm mt-1 max-w-2xl" style={muted}>
-          Legitimate deep links only — no scraping, no fake API, and <strong>no participant data is ever sent</strong>.
-          Only the medicine name you type leaves ForgeSync, in the link you choose to open.
-        </p>
-      </div>
-      <div className="card p-4 text-sm font-medium" role="note" style={{ borderColor: '#f59e0b' }}>
-        <strong>Disclaimer:</strong> reference information only, not medical advice. Drugs.com is US-focused —
-        Australian product names, doses and CMIs can differ, so prefer NPS/TGA/healthdirect and the participant’s
-        medication chart. Poisoning/overdose: <a className="font-black underline" href="tel:131126">Poisons 13 11 26</a>;
-        emergency <a className="font-black underline" href="tel:000">000</a>.
-      </div>
-      <div className={card}>
-        <label className="text-[13px] font-bold">Medicine name (generic or brand — no participant details)
-          <span className="flex gap-2 mt-1">
-            <span className="relative flex-1">
-              <Search size={16} className="absolute left-3 top-3.5" color="#64748b" />
-              <input className="input !pl-9" placeholder="e.g. paracetamol, sertraline, Ventolin"
-                value={term} onChange={(e) => setTerm(e.target.value)} />
-            </span>
-          </span></label>
-        <div className="grid sm:grid-cols-2 gap-3 mt-4">
-          {links.map((l) => (
-            <a key={l.label} href={l.url} target="_blank" rel="noreferrer"
-              className="rounded-2xl border p-4 font-bold text-sm flex items-center gap-3 hover:-translate-y-0.5 transition-transform"
-              style={{ borderColor: 'var(--border)', background: 'var(--surface)' }}>
-              <PillIcon size={19} color="#2563eb" /><span className="flex-1">{l.label}</span><span aria-hidden>↗</span>
-            </a>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-2 mt-4">
-          <button className="btn-ghost" onClick={() => ctx.go('emar')}>Back to Medication eMAR</button>
-          <button className="btn-ghost" onClick={() => ctx.go('first-aid-hub')}>First Aid Hub</button>
-          <a className="btn-ghost" href="tel:1300633424">Medicines Line 1300 633 424</a>
-        </div>
-      </div>
-      <div className={card}>
-        <h2 className="font-extrabold flex items-center gap-2"><BookOpen size={17} /> Licensed API — placeholder</h2>
-        <p className="text-sm mt-2" style={muted}>
-          In-app interaction checking needs a licensed medicines database (e.g. a commercial AU dataset such as
-          MIMS, or a licensed Drugs.com/Multum feed) with its own agreement, keys in server secrets, and clinical
-          governance. ForgeSync deliberately does not scrape Drugs.com or pretend an API exists. Until a licence
-          is in place, use the links above plus pharmacist/GP advice, and record decisions on the medication chart.
-        </p>
-        <div className="flex flex-wrap gap-2 mt-3">
-          <Pill text="No scraping" tone="green" /><Pill text="No participant data sent" tone="green" />
-          <Pill text="API: licence required" tone="amber" />
-        </div>
-      </div>
-      <p className="text-xs" style={muted}>
-        <AlarmClock size={13} className="inline" /> Suspected adverse reaction? Tell the prescriber/pharmacist and
-        report via the TGA. Suspected poisoning: Poisons Information Centre 13 11 26, 24/7.
-      </p>
-    </div>
-  )
-}
