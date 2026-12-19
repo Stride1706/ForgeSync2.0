@@ -1401,7 +1401,7 @@ begin
   end if;
 
   if to_regclass('storage.objects') is not null then
-    execute 'alter table storage.objects enable row level security';
+    -- storage.objects RLS is enabled/managed by Supabase; altering it requires table ownership (42501), so do not alter here.
 
     execute $sql$ drop policy if exists participant_documents_select
       on storage.objects $sql$;
