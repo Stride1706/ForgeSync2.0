@@ -295,6 +295,7 @@ grant execute on function public.create_organisation(text, public.sector) to aut
 -- No direct tenant creation / self-membership outside the RPCs above.
 drop policy if exists org_insert_authenticated on public.organisations;
 drop policy if exists membership_insert_bootstrap on public.memberships;
+drop policy if exists membership_insert_owner on public.memberships;
 create policy membership_insert_owner on public.memberships
   for insert to authenticated with check (
     public.has_role(organisation_id, array['developer','org_admin']::public.app_role[])
@@ -305,6 +306,7 @@ create policy membership_insert_owner on public.memberships
 
 -- ── Invites: owner/admin only, email-bound acceptance ──────────────────────
 drop policy if exists invitations_insert_managers on public.invitations;
+drop policy if exists invitations_insert_owner on public.invitations;
 create policy invitations_insert_owner on public.invitations
   for insert to authenticated with check (
     public.has_role(organisation_id, array['developer','org_admin']::public.app_role[])
@@ -313,6 +315,7 @@ create policy invitations_insert_owner on public.invitations
          or public.has_role(organisation_id, array['developer']::public.app_role[]))
   );
 drop policy if exists invitations_update_managers on public.invitations;
+drop policy if exists invitations_update_owner on public.invitations;
 create policy invitations_update_owner on public.invitations
   for update to authenticated
   using (public.has_role(organisation_id, array['developer','org_admin']::public.app_role[]))
@@ -381,7 +384,7 @@ do $$
 declare pair text[];
 begin
   -- unique (id, organisation_id) anchors
-  foreach pair in array array[
+  foreach pair slice 1 in array array[
     ['participants'],['incidents'],['behaviour_support_plans'],['medication_charts']
   ] loop
     if to_regclass('public.'||pair[1]) is not null then
@@ -390,7 +393,7 @@ begin
     end if;
   end loop;
   -- (table, fk column, referenced table)
-  foreach pair in array array[
+  foreach pair slice 1 in array array[
     ['shifts','participant_id','participants'],
     ['incidents','participant_id','participants'],
     ['participant_goals','participant_id','participants'],
