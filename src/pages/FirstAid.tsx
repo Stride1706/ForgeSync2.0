@@ -360,9 +360,9 @@ export function FirstAidHubPage(ctx: AddCtx) {
   const [guideId, setGuideId] = useState('drsabcd')
   const guide = GUIDES.find((g) => g.id === guideId) ?? GUIDES[0]
   const [tab, setTab] = useState('Guides')
-  const participants = ctx.participants?.length ? ctx.participants
+  const participants = ctx.participants ?? (ctx.role === 'support_worker' ? []
     : demoParticipants.filter((p) => !ctx.orgId || p.organisation_id === ctx.orgId)
-      .map((p) => ({ id: p.id, name: p.display_name }))
+      .map((p) => ({ id: p.id, name: p.display_name })))
   const [assets, setAssets] = useOrgState<Asset[]>(ctx, 'first-aid-assets', () => ctx.demo ? [
     { id: 'a1', kind: 'AED', location: 'Main hub — foyer wall', expiry: '2027-03-01', lastChecked: '2026-12-01', nextCheck: '2027-01-01', status: 'ready' },
     { id: 'a2', kind: 'Kit', location: 'SIL house 1 — kitchen', expiry: '2026-12-28', lastChecked: '2026-11-15', nextCheck: '2026-12-28', status: 'check_due' },
@@ -373,12 +373,15 @@ export function FirstAidHubPage(ctx: AddCtx) {
   const [sbar, setSbar] = useState({ s: '', b: '', a: '', r: '' })
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({})
   const [quizDone, setQuizDone] = useState(false)
-  const creds = ctx.demo ? demoCredentials.filter((c) => !ctx.orgId || c.organisation_id === ctx.orgId)
+  const creds = ctx.demo ? demoCredentials
+    .filter((c) => (!ctx.orgId || c.organisation_id === ctx.orgId) &&
+      (ctx.role !== 'support_worker' || c.worker_id === ctx.userId))
     .filter((c) => ['CPR', 'First Aid'].includes(c.type)) : []
   const expiring = creds.filter((c) => new Date(c.expires_at).getTime() - Date.now() < 90 * 86400_000)
   const tabs = ['Guides', 'Tools', 'Emergency Plans', 'Kits & AED', 'Training & Drills', 'Handover']
 
   async function addAsset() {
+    if (ctx.role === 'support_worker' || ctx.readOnly) { ctx.toast('error', 'Kit/AED register changes are coordinator/admin actions.'); return }
     if (!assetForm.location.trim()) { ctx.toast('error', 'Add the kit/AED location.'); return }
     const row: Asset = { id: uid(), ...assetForm, lastChecked: new Date().toISOString().slice(0, 10), status: 'ready' }
     setAssets((a) => [row, ...a]); setAssetForm({ kind: 'Kit', location: '', expiry: '', nextCheck: '' })
@@ -391,6 +394,7 @@ export function FirstAidHubPage(ctx: AddCtx) {
     } else ctx.toast('success', 'Asset added (demo).')
   }
   async function addPlan() {
+    if (ctx.role === 'support_worker' || ctx.readOnly) { ctx.toast('error', 'Emergency plans are coordinator-approved. Report changes to your coordinator.'); return }
     if (!planForm.participant || !planForm.plan.trim()) { ctx.toast('error', 'Choose a participant and write the action plan.'); return }
     const row: EPlan = { id: uid(), ...planForm }
     setPlans((p) => [row, ...p])
@@ -519,6 +523,11 @@ export function FirstAidHubPage(ctx: AddCtx) {
         <div className="grid lg:grid-cols-2 gap-5 items-start">
           <div className={card}>
             <h2 className="font-extrabold">Participant emergency plan</h2>
+            {ctx.role === 'support_worker' && (
+              <p className="text-sm mt-2" style={muted}>
+                Assigned participants only. Plans are coordinator-approved — tell your coordinator
+                straight away if allergies, conditions or contacts change.
+              </p>)}
             <p className="text-sm mt-1" style={muted}>Allergies, conditions, action plan and contacts — staff see their organisation’s plans; family see only their granted participant.</p>
             <label className="block text-[13px] font-bold mt-3">Participant
               <select className="input mt-1" value={planForm.participant}
@@ -536,10 +545,10 @@ export function FirstAidHubPage(ctx: AddCtx) {
             <label className="block text-[13px] font-bold mt-3">Review date
               <input type="date" className="input mt-1" value={planForm.review}
                 onChange={(e) => setPlanForm((f) => ({ ...f, review: e.target.value }))} /></label>
-            <button className="btn-primary w-full mt-4" onClick={addPlan}>Save emergency plan</button>
+            {ctx.role !== 'support_worker' && !ctx.readOnly && <button className="btn-primary w-full mt-4" onClick={addPlan}>Save emergency plan</button>}
           </div>
           <div className="space-y-4">
-            {plans.length ? plans.map((p) => (
+            {plans.filter((p) => ctx.role !== 'support_worker' || participants.some((x) => x.name === p.participant)).length ? plans.filter((p) => ctx.role !== 'support_worker' || participants.some((x) => x.name === p.participant)).map((p) => (
               <div key={p.id} className={card} style={{ borderColor: '#fca5a5' }}>
                 <div className="flex flex-wrap gap-2 items-center">
                   <span className="font-extrabold flex-1">{p.participant}</span>
@@ -549,9 +558,10 @@ export function FirstAidHubPage(ctx: AddCtx) {
                 {p.conditions && <p className="text-sm mt-2"><strong>Conditions:</strong> {p.conditions}</p>}
                 <p className="text-sm mt-1 whitespace-pre-wrap"><strong>Plan:</strong> {p.plan}</p>
                 {p.contacts && <p className="text-sm mt-1" style={muted}>{p.contacts}</p>}
-                <button className="btn-ghost !py-1.5 mt-3" onClick={() => setPlans((l) => l.filter((x) => x.id !== p.id))}>
-                  <Trash2 size={14} /> Remove
-                </button>
+                {ctx.role !== 'support_worker' && !ctx.readOnly && (
+                  <button className="btn-ghost !py-1.5 mt-3" onClick={() => setPlans((l) => l.filter((x) => x.id !== p.id))}>
+                    <Trash2 size={14} /> Remove
+                  </button>)}
               </div>
             )) : (
               <div className="card p-8 text-center" style={{ borderStyle: 'dashed' }}>
@@ -579,7 +589,7 @@ export function FirstAidHubPage(ctx: AddCtx) {
             <label className="block text-[13px] font-bold mt-3">Next check due
               <input type="date" className="input mt-1" value={assetForm.nextCheck}
                 onChange={(e) => setAssetForm((f) => ({ ...f, nextCheck: e.target.value }))} /></label>
-            <button className="btn-primary w-full mt-4" onClick={addAsset}>Add to register</button>
+            {ctx.role !== 'support_worker' && !ctx.readOnly && <button className="btn-primary w-full mt-4" onClick={addAsset}>Add to register</button>}
           </div>
           <div className="lg:col-span-2 space-y-4">
             {assets.length ? assets.map((a) => {
@@ -594,6 +604,7 @@ export function FirstAidHubPage(ctx: AddCtx) {
                   <div className="text-sm mt-1" style={muted}>
                     Last checked {a.lastChecked} · next {a.nextCheck || '—'} · expiry {a.expiry || '—'}
                   </div>
+                  {ctx.role !== 'support_worker' && !ctx.readOnly && (
                   <div className="flex flex-wrap gap-2 mt-3">
                     <button className="btn-primary !py-1.5" onClick={() => setAssets((l) => l.map((x) => x.id === a.id
                       ? { ...x, lastChecked: new Date().toISOString().slice(0, 10), status: 'ready',
@@ -603,7 +614,7 @@ export function FirstAidHubPage(ctx: AddCtx) {
                     <button className="btn-ghost !py-1.5" onClick={() => setAssets((l) => l.filter((x) => x.id !== a.id))}>
                       <Trash2 size={14} /> Remove
                     </button>
-                  </div>
+                  </div>)}
                 </div>
               )
             }) : <div className="card p-8 text-center" style={{ borderStyle: 'dashed' }}>
@@ -622,7 +633,7 @@ export function FirstAidHubPage(ctx: AddCtx) {
             <h2 className="font-extrabold flex items-center gap-2"><BadgeCheck size={18} /> CPR / first-aid training matrix</h2>
             {expiring.length > 0 && (
               <div className="rounded-2xl border border-amber-300 bg-amber-50 text-amber-800 p-3.5 text-sm font-semibold mt-3">
-                {expiring.length} credential(s) expired or expiring within 90 days — book refresher training and update Workers.
+                {expiring.length} credential(s) expired or expiring within 90 days — book refresher training{ctx.role === 'support_worker' ? ' and tell your coordinator' : ' and update Workers'}.
               </div>
             )}
             <div className="overflow-x-auto mt-3">
@@ -647,7 +658,7 @@ export function FirstAidHubPage(ctx: AddCtx) {
             </div>
             <div className="flex flex-wrap gap-2 mt-4">
               <button className="btn-ghost" onClick={() => ctx.go('alerts-centre')}>Open expiry alerts</button>
-              <button className="btn-ghost" onClick={() => ctx.go('workers')}>Open Workers</button>
+              <button className="btn-ghost" onClick={() => ctx.go(ctx.role === 'support_worker' ? 'WorkerCredentials' : 'workers')}>{ctx.role === 'support_worker' ? 'My credentials' : 'Open Workers'}</button>
             </div>
           </div>
           <div className={card}>
@@ -692,8 +703,9 @@ export function FirstAidHubPage(ctx: AddCtx) {
                 try { await navigator.clipboard.writeText(sbarText); ctx.toast('success', 'SBAR handover copied.') }
                 catch { ctx.toast('error', 'Copy blocked — select the preview text instead.') }
               }}>Copy handover</button>
-              <button className="btn-ghost" onClick={() => {
-                saveOrg(ctx.orgId, 'incident-auto-draft', { text: sbarText, at: new Date().toISOString() })
+              <button className="btn-ghost" disabled={ctx.readOnly} onClick={() => {
+                if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — incident draft was not saved.'); return }
+                saveOrg(ctx.orgId, ctx.personScope ? `incident-auto-draft:${ctx.personScope}` : 'incident-auto-draft', { text: sbarText, at: new Date().toISOString() })
                 ctx.toast('success', 'Incident auto-draft saved — opening Incidents to complete it.')
                 ctx.go('incidents')
               }}>Save as incident draft</button>

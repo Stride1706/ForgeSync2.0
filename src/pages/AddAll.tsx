@@ -29,6 +29,8 @@ export interface AddCtx {
   demo: boolean; toast: Toast; orgId?: string; orgName?: string
   userId?: string; userName?: string; userEmail?: string; role?: string
   canWrite?: boolean; isAdmin?: boolean; go: (id: string) => void
+  actualUserId?: string; actualUserName?: string; actualUserEmail?: string; actualRole?: string
+  readOnly?: boolean; canWorkerWrite?: boolean; assignedParticipantIds?: string[]; personScope?: string
   shifts?: ShiftLike[]
   workers?: { id: string; name: string; role?: string; credentials?: string; hours?: number }[]
   participants?: { id: string; name: string; goal?: string; risk?: string; notes?: string | null }[]
@@ -36,8 +38,8 @@ export interface AddCtx {
   audit?: { id: string; actor?: string; actor_id?: string | null; action: string; entity: string | null; risk: string; created_at: string }[]
   incidents?: { id: string; title: string; severity: string; status: string; created_at: string }[]
   orgs?: { id: string; name: string }[]
-  members?: { id: string; name: string; email: string; role: string; status: string }[]
-  onPreviewAs?: (role: string, person?: string) => void
+  members?: { id: string; user_id?: string; name: string; email: string; role: string; status: string }[]
+  onPreviewAs?: (role: string, person?: string, personId?: string) => void
   onSwitchOrg?: (id: string) => void
   onSignOut?: () => void
 }
@@ -91,21 +93,28 @@ async function liveInsert(ctx: AddCtx, table: string, row: Record<string, unknow
   }
   return true
 }
+const PERSON_AREAS = new Set(['alerts-dismissed', 'alert-prefs', 'progress-notes', 'documents',
+  'availability', 'shift-swaps', 'expenses', 'family-updates', 'family-messages',
+  'first-aid-assets', 'emergency-plans', 'after-incident-checklist', 'recovery-checklist',
+  'kit-checklist'])
 function useOrgState<T>(ctx: AddCtx, area: string, fallback: () => T) {
-  const [value, setValue] = useState<T>(() => loadOrg(ctx.orgId, area, fallback()))
-  useEffect(() => { setValue(loadOrg(ctx.orgId, area, fallback())) }, [ctx.orgId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const scopedArea = PERSON_AREAS.has(area) && ctx.personScope ? `${area}:${ctx.personScope}` : area
+  const [value, setValue] = useState<T>(() => loadOrg(ctx.orgId, scopedArea, fallback()))
+  useEffect(() => { setValue(loadOrg(ctx.orgId, scopedArea, fallback())) }, [ctx.orgId, scopedArea]) // eslint-disable-line react-hooks/exhaustive-deps
   const set = (v: T | ((p: T) => T)) => setValue((p) => {
     const next = typeof v === 'function' ? (v as (p: T) => T)(p) : v
-    saveOrg(ctx.orgId, area, next)
+    saveOrg(ctx.orgId, scopedArea, next)
     return next
   })
   return [value, set] as const
 }
+export { useOrgState }
 function rosterOf(ctx: AddCtx): ShiftLike[] {
   return ctx.shifts ?? []
 }
 function participantsOf(ctx: AddCtx) {
-  if (ctx.participants?.length) return ctx.participants
+  if (ctx.participants) return ctx.participants
+  if (ctx.role === 'support_worker') return []
   return demoParticipants.filter((p) => !ctx.orgId || p.organisation_id === ctx.orgId)
     .map((p) => ({ id: p.id, name: p.display_name, goal: p.goal, risk: p.risk_level, notes: p.notes }))
 }
@@ -114,7 +123,8 @@ function participantsOf(ctx: AddCtx) {
 export function AlertsCentrePage(ctx: AddCtx) {
   const shifts = rosterOf(ctx)
   const creds = ctx.demo
-    ? demoCredentials.filter((c) => !ctx.orgId || c.organisation_id === ctx.orgId)
+    ? demoCredentials.filter((c) => (!ctx.orgId || c.organisation_id === ctx.orgId) &&
+        (ctx.role !== 'support_worker' || c.worker_id === ctx.userId))
     : []
   const alerts = useMemo(() => deriveAlerts(shifts, creds,
     (id) => demoWorkers.find((w) => w.id === id)?.name ?? ctx.workers?.find((w) => w.id === id)?.name ?? 'Worker'),
@@ -126,7 +136,8 @@ export function AlertsCentrePage(ctx: AddCtx) {
   }))
   const [pushState, setPushState] = useState<string>(() =>
     typeof Notification === 'undefined' ? 'unsupported' : Notification.permission)
-  const visible = alerts.filter((a) => !dismissed.includes(a.id))
+  const visible = alerts.filter((a) => ctx.role !== 'support_worker' || a.kind !== 'uncovered-shift')
+    .filter((a) => !dismissed.includes(a.id))
     .filter((a) => filter === 'all' || a.kind === filter)
     .filter((a) => (a.kind === 'uncovered-shift' ? prefs.uncovered : a.kind === 'credential' ? prefs.credentials : true))
 
@@ -147,7 +158,7 @@ export function AlertsCentrePage(ctx: AddCtx) {
   return (
     <div className="space-y-5">
       <Head ctx={ctx} title="Notifications & Alerts Centre"
-        sub="Uncovered shifts and expiring credentials surface here automatically, before they become incidents. In-app alerts are live now; web push is readiness-labelled until VAPID keys and a sender service are configured. Nothing is sent to anyone from this screen." />
+        sub={ctx.role === 'support_worker' ? 'Your assigned-shift reminders and your own credential expiries. Unassigned shifts and other workers are never shown.' : 'Uncovered shifts and expiring credentials surface here automatically, before they become incidents. In-app alerts are live now; web push is readiness-labelled until VAPID keys and a sender service are configured. Nothing is sent to anyone from this screen.'} />
       <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <Stat icon={AlarmClock} label="Critical / high" value={visible.filter((a) => ['critical', 'high'].includes(a.severity)).length} sub="Act today" />
         <Stat icon={CalendarRange} label="Uncovered shifts" value={visible.filter((a) => a.kind === 'uncovered-shift').length} sub="Next 7 days" />
@@ -160,7 +171,7 @@ export function AlertsCentrePage(ctx: AddCtx) {
             className={`pill ${filter === v ? 'pill-active' : ''}`} onClick={() => setFilter(v)}>{l}</button>
         ))}
         {dismissed.length > 0 && (
-          <button className="pill" onClick={() => setDismissed([])}>Restore {dismissed.length} dismissed</button>
+          <button className="pill" disabled={ctx.readOnly} onClick={() => setDismissed([])}>Restore {dismissed.length} dismissed</button>
         )}
       </div>
       <div className="grid lg:grid-cols-3 gap-5 items-start">
@@ -175,8 +186,8 @@ export function AlertsCentrePage(ctx: AddCtx) {
               <div className="font-extrabold mt-2">{a.title}</div>
               <p className="text-sm mt-1" style={muted}>{a.detail}</p>
               <div className="flex flex-wrap gap-2 mt-3">
-                <button className="btn-primary !py-2" onClick={() => ctx.go(a.targetPage)}>{a.actionLabel}</button>
-                <button className="btn-ghost !py-2" onClick={() => setDismissed((d) => [...d, a.id])}>Dismiss</button>
+                <button className="btn-primary !py-2" onClick={() => ctx.go(ctx.role === 'support_worker' && a.kind === 'credential' ? 'WorkerCredentials' : a.targetPage)}>{a.actionLabel}</button>
+                <button className="btn-ghost !py-2" disabled={ctx.readOnly} onClick={() => setDismissed((d) => [...d, a.id])}>Dismiss</button>
               </div>
             </div>
           )) : (
@@ -229,6 +240,21 @@ export function AlertsCentrePage(ctx: AddCtx) {
 interface FamilyUpdate { id: string; participant: string; title: string; body: string; status: string; at: string; by: string }
 interface FamilyMsg { id: string; participant: string; body: string; at: string; by: string }
 export function FamilyPortalPage(ctx: AddCtx) {
+  if (ctx.role === 'support_worker') {
+    return (
+      <div className="space-y-5">
+        <Head ctx={ctx} title="Family Portal" sub="Family updates and messages are coordinator-managed." />
+        <div className={card}>
+          <div className="font-extrabold">Not part of the support-worker portal</div>
+          <p className="text-sm mt-2" style={muted}>
+            Use progress notes, handover and messages for your assigned participants. Family-private
+            threads, invoices and coordinator approvals stay with coordinators and admins.
+          </p>
+          <button className="btn-primary mt-4" onClick={() => ctx.go('voice-notes')}>Open progress notes</button>
+        </div>
+      </div>
+    )
+  }
   const participants = participantsOf(ctx)
   const [pid, setPid] = useState('')
   const participant = participants.find((p) => p.id === pid) ?? participants[0]
@@ -398,6 +424,7 @@ export function VoiceNotesPage(ctx: AddCtx) {
     ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)
 
   function toggleListen() {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — notes cannot be dictated or saved as this person.'); return }
     if (listening) { recRef.current?.stop(); setListening(false); return }
     const Ctor = (window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec })
     const Rec = Ctor.SpeechRecognition ?? Ctor.webkitSpeechRecognition
@@ -428,6 +455,7 @@ export function VoiceNotesPage(ctx: AddCtx) {
   useEffect(() => () => { try { recRef.current?.stop() } catch { /* already stopped */ } }, [])
 
   async function save() {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — nothing was saved.'); return }
     if (!participant || draft.trim().length < 5) { ctx.toast('error', 'Write or dictate a note first.'); return }
     const row: ProgressNote = {
       id: uid(), participant: participant.name, body: draft.trim(),
@@ -452,7 +480,7 @@ export function VoiceNotesPage(ctx: AddCtx) {
             </select></label>
           <div className="flex flex-wrap items-center gap-3 mt-4">
             <button className={listening ? 'btn-ghost' : 'btn-primary'} onClick={toggleListen}
-              aria-pressed={listening} disabled={!supported}>
+              aria-pressed={listening} disabled={!supported || ctx.readOnly}>
               {listening ? <><MicOff size={17} /> Stop listening</> : <><Mic size={17} /> Dictate note</>}
             </button>
             {listening && <Pill text="● Listening — speak now" tone="red" />}
@@ -466,7 +494,7 @@ export function VoiceNotesPage(ctx: AddCtx) {
               <button key={s} className="pill" onClick={() => setDraft((d) => `${d}${d && !d.endsWith('\n') ? '\n' : ''}${s}`)}>{s.trim()}</button>
             ))}
           </div>
-          <button className="btn-primary w-full mt-4" onClick={save}><Save size={16} /> Save progress note</button>
+          <button className="btn-primary w-full mt-4" disabled={ctx.readOnly} onClick={save}><Save size={16} /> {ctx.readOnly ? 'Read-only preview' : 'Save progress note'}</button>
           <p className="text-xs mt-2" style={muted}>Review before saving — voice transcripts can mishear names and medication words.</p>
         </div>
         <div className={card}>
@@ -496,7 +524,9 @@ export function UploadsPage(ctx: AddCtx) {
   const [visibility, setVisibility] = useState('staff_only')
   const [drag, setDrag] = useState(false)
   const [docs, setDocs] = useOrgState<DocRow[]>(ctx, 'documents', () => ctx.demo
-    ? demoDocuments.filter((d) => !ctx.orgId || d.organisation_id === ctx.orgId).map((d) => ({
+    ? demoDocuments.filter((d) => (!ctx.orgId || d.organisation_id === ctx.orgId) &&
+        (ctx.role !== 'support_worker' || participants.some((p) => p.id === d.participant_id) ||
+          /policy|procedure/i.test(d.category))).map((d) => ({
       id: d.id, title: d.title, category: d.category,
       participant: participants.find((p) => p.id === d.participant_id)?.name ?? 'Organisation',
       size: `${d.size_kb} KB`, at: d.updated_at, by: d.owner, visibility: 'staff_only',
@@ -504,6 +534,7 @@ export function UploadsPage(ctx: AddCtx) {
   const inputRef = useRef<HTMLInputElement>(null)
 
   async function handleFiles(files: FileList | File[]) {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — uploads are blocked.'); return }
     const list = Array.from(files)
     if (!list.length) return
     for (const file of list) {
@@ -514,7 +545,7 @@ export function UploadsPage(ctx: AddCtx) {
       const row: DocRow = {
         id: uid(), title: file.name, category, participant: participant?.name ?? 'Organisation',
         size: file.size > 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(file.size / 1024))} KB`,
-        at: new Date().toISOString(), by: ctx.userName ?? 'You', visibility, preview,
+        at: new Date().toISOString(), by: ctx.userName ?? 'You', visibility: ctx.role === 'support_worker' ? 'staff_only' : visibility, preview,
       }
       let stored = false
       if (!ctx.demo && supabase && ctx.orgId && participant) {
@@ -524,7 +555,7 @@ export function UploadsPage(ctx: AddCtx) {
           stored = await liveInsert(ctx, 'documents', {
             participant_id: participant.id, uploaded_by: ctx.userId, title: file.name,
             category, storage_path: path, file_name: file.name, mime_type: file.type,
-            size_bytes: file.size, visibility,
+            size_bytes: file.size, visibility: ctx.role === 'support_worker' ? 'staff_only' : visibility,
           })
         } else if (/bucket|not found/i.test(up.error.message)) {
           ctx.toast('error', 'Storage bucket needs migration 0009 — file registered on this device only.')
@@ -554,10 +585,11 @@ export function UploadsPage(ctx: AddCtx) {
                 {['Support plan', 'Risk assessment', 'Consent', 'Health', 'Report', 'Photo', 'Policy', 'Other'].map((c) => <option key={c}>{c}</option>)}
               </select></label>
             <label className="text-[13px] font-bold">Who can see it
-              <select className="input mt-1" value={visibility} onChange={(e) => setVisibility(e.target.value)}>
+              <select className="input mt-1" value={ctx.role === 'support_worker' ? 'staff_only' : visibility}
+                disabled={ctx.role === 'support_worker'} onChange={(e) => setVisibility(e.target.value)}>
                 <option value="staff_only">Staff only</option>
-                <option value="family">Family (granted)</option>
-                <option value="shared">Shared (granted)</option>
+                {ctx.role !== 'support_worker' && <option value="family">Family (granted)</option>}
+                {ctx.role !== 'support_worker' && <option value="shared">Shared (granted)</option>}
               </select></label>
           </div>
           <button type="button"
@@ -586,9 +618,10 @@ export function UploadsPage(ctx: AddCtx) {
                 <Pill text={d.category} tone="blue" /><Pill text={d.visibility} tone="slate" /><Pill text={d.size} tone="slate" />
               </div>
               <div className="text-[13px] mt-2" style={muted}>{d.participant} · {d.by} · {fmtDT(d.at)}</div>
-              <button className="btn-ghost !py-1.5 mt-3" onClick={() => setDocs((list) => list.filter((x) => x.id !== d.id))}>
-                <Trash2 size={14} /> Remove from list
-              </button>
+              {(ctx.role !== 'support_worker' || d.by === ctx.userName) && !ctx.readOnly && (
+                <button className="btn-ghost !py-1.5 mt-3" onClick={() => setDocs((list) => list.filter((x) => x.id !== d.id))}>
+                  <Trash2 size={14} /> Remove from list
+                </button>)}
             </div>
           )) : (
             <div className="card p-8 text-center sm:col-span-2" style={{ borderStyle: 'dashed' }}>
@@ -606,9 +639,9 @@ export function UploadsPage(ctx: AddCtx) {
 export function CalendarSyncPage(ctx: AddCtx) {
   const shifts = rosterOf(ctx).filter((s) => new Date(s.ends_at) >= new Date(Date.now() - 86400_000))
     .sort((a, b) => a.starts_at.localeCompare(b.starts_at))
-  const [scope, setScope] = useState<'mine' | 'org'>('org')
+  const [scope, setScope] = useState<'mine' | 'org'>(ctx.role === 'support_worker' ? 'mine' : 'org')
   const mine = shifts.filter((s) => s.worker_id === ctx.userId || s.worker === ctx.userName)
-  const chosen = scope === 'mine' && mine.length ? mine : shifts
+  const chosen = ctx.role === 'support_worker' ? mine : scope === 'mine' && mine.length ? mine : shifts
   const orgName = ctx.orgName ?? 'ForgeSync'
   return (
     <div className="space-y-5">
@@ -617,11 +650,11 @@ export function CalendarSyncPage(ctx: AddCtx) {
       <div className={card}>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex gap-2" role="tablist" aria-label="Calendar scope">
-            <button role="tab" aria-selected={scope === 'org'} className={`pill ${scope === 'org' ? 'pill-active' : ''}`} onClick={() => setScope('org')}>Whole organisation ({shifts.length})</button>
+            {ctx.role !== 'support_worker' && <button role="tab" aria-selected={scope === 'org'} className={`pill ${scope === 'org' ? 'pill-active' : ''}`} onClick={() => setScope('org')}>Whole organisation ({shifts.length})</button>}
             <button role="tab" aria-selected={scope === 'mine'} className={`pill ${scope === 'mine' ? 'pill-active' : ''}`} onClick={() => setScope('mine')}>My shifts ({mine.length})</button>
           </div>
           <button className="btn-primary ml-auto" disabled={!chosen.length}
-            onClick={() => { downloadText(`forgesync-${scope}-roster.ics`, buildIcs(chosen, orgName), 'text/calendar'); ctx.toast('success', `Downloaded ${chosen.length} shifts as .ics — import it into any calendar app.`) }}>
+            onClick={() => { downloadText(`forgesync-${ctx.role === 'support_worker' ? 'mine' : scope}-roster.ics`, buildIcs(chosen, orgName), 'text/calendar'); ctx.toast('success', `Downloaded ${chosen.length} shifts as .ics — import it into any calendar app.`) }}>
             <Download size={16} /> Download .ics ({chosen.length} shifts)
           </button>
         </div>
@@ -668,6 +701,7 @@ export function SecurityCentrePage(ctx: AddCtx) {
   useEffect(() => { refresh() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function startEnrol() {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — MFA cannot be changed as this person.'); return }
     if (!supabase) return
     setBusy(true)
     const { data, error } = await supabase.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'ForgeSync authenticator' })
@@ -687,6 +721,7 @@ export function SecurityCentrePage(ctx: AddCtx) {
     ctx.toast('success', 'Two-factor authentication is on for your account.')
   }
   async function unenrol(id: string) {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — MFA cannot be changed as this person.'); return }
     if (!supabase) return
     const { error } = await supabase.auth.mfa.unenroll({ factorId: id })
     if (error) ctx.toast('error', error.message)
@@ -710,6 +745,12 @@ export function SecurityCentrePage(ctx: AddCtx) {
               <div className="text-sm truncate" style={muted}>{ctx.demo ? 'Demo session — no real account' : ctx.userEmail ?? ''}</div>
             </div>
           </div>
+          {ctx.readOnly && (
+            <p className="text-sm mt-3" style={muted}>
+              Read-only preview as {ctx.userName ?? 'this person'}. You are actually signed in as{' '}
+              {ctx.actualUserName ?? 'admin'}{ctx.actualUserEmail ? ` (${ctx.actualUserEmail})` : ''}.
+              Exit preview from the banner to act as yourself.
+            </p>)}
           <div className="flex flex-wrap gap-2 mt-4">
             <Pill text={`Organisation: ${ctx.orgName ?? 'None yet'}`} tone="blue" />
             <Pill text={`Role: ${roleLabel(ctx.role || 'member')}`} tone="purple" />
@@ -717,7 +758,7 @@ export function SecurityCentrePage(ctx: AddCtx) {
           </div>
           {!!ctx.orgs?.length && (
             <label className="block text-[13px] font-bold mt-4">Switch organisation (approved memberships only)
-              <select className="input mt-1" value={ctx.orgId ?? ''} onChange={(e) => ctx.onSwitchOrg?.(e.target.value)}>
+              <select className="input mt-1" value={ctx.orgId ?? ''} disabled={ctx.readOnly} onChange={(e) => ctx.onSwitchOrg?.(e.target.value)}>
                 {ctx.orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
               </select></label>
           )}
@@ -959,7 +1000,7 @@ export function AvailabilityPage(ctx: AddCtx) {
     id: 'swap-demo', shift: 'Demo shift — Saturday community access', requester: 'Demo Worker',
     target: 'Any eligible worker', reason: 'Family commitment (demo)', status: 'pending', at: new Date().toISOString(),
   }] : [])
-  const myShifts = rosterOf(ctx).filter((s) => s.worker_id === ctx.userId || s.worker === ctx.userName || ctx.demo)
+  const myShifts = rosterOf(ctx).filter((s) => s.worker_id === ctx.userId || s.worker === ctx.userName || (ctx.demo && ctx.role !== 'support_worker'))
     .filter((s) => new Date(s.ends_at) >= new Date()).slice(0, 8)
   const [shiftId, setShiftId] = useState('')
   const [target, setTarget] = useState('Any eligible worker')
@@ -967,6 +1008,7 @@ export function AvailabilityPage(ctx: AddCtx) {
   const canApprove = !!ctx.canWrite
 
   async function saveAvailability() {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — availability was not saved.'); return }
     let live = 0
     if (!ctx.demo && supabase && ctx.orgId && ctx.userId) {
       for (const [i, d] of DAYS.entries()) {
@@ -980,6 +1022,7 @@ export function AvailabilityPage(ctx: AddCtx) {
     ctx.toast('success', live ? 'Availability saved live.' : `Availability saved${ctx.demo ? ' (demo)' : ' on this device'}. Coordinators see it in roster matching.`)
   }
   async function requestSwap() {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — swap was not lodged.'); return }
     const shift = myShifts.find((s) => s.id === shiftId) ?? myShifts[0]
     if (!shift) { ctx.toast('error', 'No upcoming shift to swap.'); return }
     if (reason.trim().length < 3) { ctx.toast('error', 'Add a short reason for the coordinator.'); return }
@@ -1028,14 +1071,14 @@ export function AvailabilityPage(ctx: AddCtx) {
             <label className="block text-[13px] font-bold mt-3">Swap with
               <select className="input mt-1" value={target} onChange={(e) => setTarget(e.target.value)}>
                 <option>Any eligible worker</option>
-                {(ctx.workers ?? []).map((w) => <option key={w.id}>{w.name}</option>)}
+                {ctx.role !== 'support_worker' && (ctx.workers ?? []).map((w) => <option key={w.id}>{w.name}</option>)}
               </select></label>
             <input className="input mt-3" placeholder="Reason" value={reason} onChange={(e) => setReason(e.target.value)} />
             <button className="btn-primary w-full mt-3" onClick={requestSwap}><RefreshCw size={16} /> Lodge swap request</button>
           </div>
           <div className={card}>
             <h2 className="font-extrabold">Swap requests</h2>
-            {swaps.length ? swaps.map((s) => (
+            {(ctx.role === 'support_worker' ? swaps.filter((s) => s.requester === ctx.userName) : swaps).length ? (ctx.role === 'support_worker' ? swaps.filter((s) => s.requester === ctx.userName) : swaps).map((s) => (
               <div key={s.id} className="py-3 border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
                 <div className="flex flex-wrap gap-2 items-center">
                   <span className="font-bold text-sm">{s.shift}</span>
@@ -1070,9 +1113,11 @@ export function ExpensesPage(ctx: AddCtx) {
   const [rate, setRate] = useState('0.99')
   const [amount, setAmount] = useState('')
   const computed = kind === 'Mileage' ? (parseFloat(km) || 0) * (parseFloat(rate) || 0) : parseFloat(amount) || 0
-  const canApprove = !!ctx.canWrite
+  const canApprove = !!ctx.canWrite && !ctx.readOnly
+  const visibleClaims = ctx.role === 'support_worker' ? claims.filter((c) => c.by === ctx.userName) : claims
 
   async function submit() {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — claim was not lodged.'); return }
     if (desc.trim().length < 3) { ctx.toast('error', 'Describe the claim first.'); return }
     if (computed <= 0) { ctx.toast('error', 'Enter kilometres/rate or an amount greater than zero.'); return }
     const row: Expense = {
@@ -1090,7 +1135,7 @@ export function ExpensesPage(ctx: AddCtx) {
   }
   function exportCsv() {
     const csv = ['date,by,kind,description,km,rate,amount,status',
-      ...claims.map((c) => [c.at.slice(0, 10), c.by, c.kind, c.description, c.km, c.rate, c.amount, c.status]
+      ...visibleClaims.map((c) => [c.at.slice(0, 10), c.by, c.kind, c.description, c.km, c.rate, c.amount, c.status]
         .map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n')
     downloadText('forgesync-expense-claims.csv', csv, 'text/csv')
   }
@@ -1100,9 +1145,9 @@ export function ExpensesPage(ctx: AddCtx) {
       <Head ctx={ctx} title="Mileage & Expense Claims"
         sub="Kilometres, parking, consumables and training costs — lodged with the maths shown, approved by a coordinator, exported for payroll. Rates are your organisation’s defaults, not tax advice." />
       <div className="grid sm:grid-cols-3 gap-4">
-        <Stat icon={Receipt} label="Pending" value={money(claims.filter((c) => c.status === 'pending').reduce((a, c) => a + c.amount, 0))} sub={`${claims.filter((c) => c.status === 'pending').length} claims`} />
-        <Stat icon={CheckCircle2} label="Approved" value={money(claims.filter((c) => c.status === 'approved').reduce((a, c) => a + c.amount, 0))} sub="Ready for payroll export" />
-        <Stat icon={Car} label="Kilometres" value={claims.reduce((a, c) => a + c.km, 0).toFixed(0)} sub="Across listed claims" />
+        <Stat icon={Receipt} label="Pending" value={money(visibleClaims.filter((c) => c.status === 'pending').reduce((a, c) => a + c.amount, 0))} sub={`${visibleClaims.filter((c) => c.status === 'pending').length} claims`} />
+        <Stat icon={CheckCircle2} label="Approved" value={money(visibleClaims.filter((c) => c.status === 'approved').reduce((a, c) => a + c.amount, 0))} sub="Ready for payroll export" />
+        <Stat icon={Car} label="Kilometres" value={visibleClaims.reduce((a, c) => a + c.km, 0).toFixed(0)} sub="Across listed claims" />
       </div>
       <div className="grid lg:grid-cols-3 gap-5 items-start">
         <div className={card}>
@@ -1124,15 +1169,15 @@ export function ExpensesPage(ctx: AddCtx) {
               <input className="input mt-1" type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
           )}
           <div className="flex justify-between font-extrabold mt-4"><span>Total</span><span>{money(computed)}</span></div>
-          <button className="btn-primary w-full mt-3" onClick={submit}><Wallet size={16} /> Lodge claim</button>
+          <button className="btn-primary w-full mt-3" disabled={ctx.readOnly} onClick={submit}><Wallet size={16} /> {ctx.readOnly ? 'Read-only preview' : 'Lodge claim'}</button>
           <p className="text-xs mt-2" style={muted}>Attach receipts in Photos & Documents. Approval workflow is set in the Customisation Studio.</p>
         </div>
         <div className="lg:col-span-2 card p-2 sm:p-3">
           <div className="flex items-center gap-3 p-3">
             <h2 className="font-extrabold flex-1">Claims</h2>
-            <button className="btn-ghost !py-2" onClick={exportCsv} disabled={!claims.length}><Download size={15} /> CSV for payroll</button>
+            <button className="btn-ghost !py-2" onClick={exportCsv} disabled={!visibleClaims.length}><Download size={15} /> CSV for payroll</button>
           </div>
-          {claims.length ? claims.map((c) => (
+          {visibleClaims.length ? visibleClaims.map((c) => (
             <div key={c.id} className="flex flex-wrap items-center gap-3 p-3.5 border-t" style={{ borderColor: 'var(--border)' }}>
               <span className="rounded-2xl p-2.5 shrink-0" style={{ background: '#fef3c7' }}>{c.kind === 'Mileage' ? <Car size={18} color="#b45309" /> : <Receipt size={18} color="#b45309" />}</span>
               <div className="flex-1 min-w-[180px]">
@@ -1654,7 +1699,7 @@ export function AccessMatrixPage(ctx: AddCtx) {
                   <td className="py-2.5 pr-3"><Pill text={m.status} tone={m.status === 'active' ? 'green' : 'amber'} /></td>
                   <td className="py-2.5">
                     <button className="btn-ghost !py-1.5" disabled={!ctx.isAdmin && !ctx.demo}
-                      onClick={() => ctx.onPreviewAs?.(m.role, m.name)}>
+                      onClick={() => ctx.onPreviewAs?.(m.role, m.name, m.user_id ?? m.id)}>
                       <Eye size={14} /> View as (read-only)
                     </button>
                   </td>

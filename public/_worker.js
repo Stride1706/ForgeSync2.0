@@ -276,6 +276,532 @@ async function handleAi(request, env) {
   )
 }
 
+
+// --- Stripe billing -------------------------------------------------------
+// Secrets live ONLY as encrypted Cloudflare Pages environment variables:
+// STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_<PLAN>_<INTERVAL>,
+// SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY. Never hardcode keys here.
+// If anything required is absent, billing reports "not connected" and no
+// checkout, portal session or charge is attempted.
+
+const BILLING_PLANS = {
+  starter: { monthly: 'STRIPE_PRICE_STARTER_MONTHLY', annual: 'STRIPE_PRICE_STARTER_ANNUAL', monthlyAud: 49 },
+  growth: { monthly: 'STRIPE_PRICE_GROWTH_MONTHLY', annual: 'STRIPE_PRICE_GROWTH_ANNUAL', monthlyAud: 149 },
+  scale: { monthly: 'STRIPE_PRICE_SCALE_MONTHLY', annual: 'STRIPE_PRICE_SCALE_ANNUAL', monthlyAud: 349 },
+}
+const BILLING_TRIAL_DAYS = 14
+const BILLING_GRACE_DAYS = 7
+
+const envValue = (env, name) => (typeof env[name] === 'string' && env[name].trim() ? env[name].trim() : '')
+function billingConfig(env) {
+  const prices = {}
+  for (const [plan, cfg] of Object.entries(BILLING_PLANS)) {
+    prices[plan] = {
+      monthly: envValue(env, cfg.monthly),
+      annual: envValue(env, cfg.annual),
+    }
+  }
+  const supabaseUrl = envValue(env, 'SUPABASE_URL').replace(/\/$/, '')
+  const serviceKey = envValue(env, 'SUPABASE_SERVICE_ROLE_KEY')
+  const stripeSecret = envValue(env, 'STRIPE_SECRET_KEY')
+  const webhookSecret = envValue(env, 'STRIPE_WEBHOOK_SECRET')
+  const allPrices = Object.values(prices).every((p) => p.monthly && p.annual)
+  return {
+    prices, supabaseUrl, serviceKey, stripeSecret, webhookSecret,
+    configured: {
+      stripeSecret: !!stripeSecret,
+      webhookSecret: !!webhookSecret,
+      supabaseService: !!(supabaseUrl && serviceKey),
+      prices: Object.fromEntries(Object.entries(prices).map(([plan, p]) => [
+        plan, { monthly: !!p.monthly, annual: !!p.annual },
+      ])),
+    },
+    connected: !!(stripeSecret && webhookSecret && supabaseUrl && serviceKey && allPrices),
+  }
+}
+function billingSetupList(cfg) {
+  const setup = []
+  if (!cfg.configured.stripeSecret) setup.push('Add STRIPE_SECRET_KEY as an encrypted Cloudflare Pages secret.')
+  if (!cfg.configured.webhookSecret) setup.push('Add STRIPE_WEBHOOK_SECRET and point the Stripe webhook to /api/billing/webhook.')
+  if (!cfg.configured.supabaseService) setup.push('Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY as encrypted Cloudflare Pages secrets.')
+  for (const [plan, intervals] of Object.entries(cfg.configured.prices)) {
+    for (const [interval, ok] of Object.entries(intervals)) {
+      if (!ok) setup.push(`Add STRIPE_PRICE_${plan.toUpperCase()}_${interval.toUpperCase()} from the Stripe product catalogue.`)
+    }
+  }
+  if (!setup.length) setup.push('Apply migration 0011_stripe_billing.sql in Supabase if billing tables are missing.')
+  return setup
+}
+
+async function supabaseRest(cfg, path, init = {}) {
+  const res = await fetch(`${cfg.supabaseUrl}/rest/v1/${path}`, {
+    ...init,
+    headers: {
+      apikey: cfg.serviceKey,
+      authorization: `Bearer ${cfg.serviceKey}`,
+      'content-type': 'application/json',
+      ...(init.headers || {}),
+    },
+  })
+  const text = await res.text()
+  let data = null
+  try { data = text ? JSON.parse(text) : null } catch { data = null }
+  if (!res.ok) {
+    const err = new Error(data?.message || `Supabase request failed (${res.status}).`)
+    err.status = res.status
+    throw err
+  }
+  return data
+}
+
+async function billingUser(request, cfg) {
+  const auth = request.headers.get('authorization') || ''
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : ''
+  if (!token || !cfg.supabaseUrl || !cfg.serviceKey) return null
+  const res = await fetch(`${cfg.supabaseUrl}/auth/v1/user`, {
+    headers: { apikey: cfg.serviceKey, authorization: `Bearer ${token}` },
+  })
+  if (!res.ok) return null
+  const user = await res.json().catch(() => null)
+  return user?.id ? user : null
+}
+
+async function billingMembership(cfg, userId, organisationId) {
+  const rows = await supabaseRest(cfg,
+    `memberships?select=organisation_id,user_id,role,status&user_id=eq.${encodeURIComponent(userId)}&organisation_id=eq.${encodeURIComponent(organisationId)}&status=eq.active&limit=1`)
+  return Array.isArray(rows) ? rows[0] ?? null : null
+}
+async function isPlatformOwner(cfg, userId) {
+  const rows = await supabaseRest(cfg,
+    `memberships?select=organisation_id&user_id=eq.${encodeURIComponent(userId)}&role=eq.developer&status=eq.active&limit=1`)
+  return Array.isArray(rows) && rows.length > 0
+}
+async function requireBillingAdmin(request, cfg, organisationId) {
+  const user = await billingUser(request, cfg)
+  if (!user) return { error: json({ error: 'Sign in as an organisation admin first.' }, 401) }
+  if (!organisationId) return { error: json({ error: 'organisation_id is required.' }, 400) }
+  const membership = await billingMembership(cfg, user.id, organisationId)
+  if (!membership || !['developer', 'org_admin'].includes(membership.role)) {
+    return { error: json({ error: 'Only the organisation owner/admin can manage billing.' }, 403) }
+  }
+  return { user, membership }
+}
+
+function stripeForm(params, prefix = '', out = new URLSearchParams()) {
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null) continue
+    const name = prefix ? `${prefix}[${key}]` : key
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => {
+        if (item && typeof item === 'object') stripeForm(item, `${name}[${i}]`, out)
+        else out.append(`${name}[${i}]`, String(item))
+      })
+    } else if (typeof value === 'object') {
+      stripeForm(value, name, out)
+    } else {
+      out.append(name, String(value))
+    }
+  }
+  return out
+}
+async function stripeApi(cfg, path, params, idempotencyKey) {
+  const res = await fetch(`https://api.stripe.com/v1/${path}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${cfg.stripeSecret}`,
+      'content-type': 'application/x-www-form-urlencoded',
+      ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}),
+    },
+    body: stripeForm(params).toString(),
+  })
+  const data = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(data?.error?.message || `Stripe request failed (${res.status}).`)
+  return data
+}
+
+async function getSubscriptionRow(cfg, organisationId) {
+  const rows = await supabaseRest(cfg,
+    `organisation_subscriptions?select=*&organisation_id=eq.${encodeURIComponent(organisationId)}&limit=1`)
+  return Array.isArray(rows) ? rows[0] ?? null : null
+}
+async function getBillingCustomer(cfg, organisationId) {
+  const rows = await supabaseRest(cfg,
+    `billing_customers?select=*&organisation_id=eq.${encodeURIComponent(organisationId)}&limit=1`)
+  return Array.isArray(rows) ? rows[0] ?? null : null
+}
+
+async function handleBillingStatus(request, env, url) {
+  const cfg = billingConfig(env)
+  const organisationId = url.searchParams.get('organisation_id') || ''
+  if (!cfg.connected) {
+    return json({
+      connected: false, configured: cfg.configured, subscription: null, invoices: [],
+      setup: billingSetupList(cfg),
+    })
+  }
+  const auth = await requireBillingAdmin(request, cfg, organisationId)
+  if (auth.error) return auth.error
+  try {
+    const [subscription, invoices, owner] = await Promise.all([
+      getSubscriptionRow(cfg, organisationId),
+      supabaseRest(cfg, `billing_invoices?select=*&organisation_id=eq.${encodeURIComponent(organisationId)}&order=issued_at.desc.nullslast&limit=24`),
+      isPlatformOwner(cfg, auth.user.id),
+    ])
+    return json({
+      connected: true, configured: cfg.configured, subscription,
+      invoices: Array.isArray(invoices) ? invoices : [],
+      isPlatformOwner: owner, setup: [],
+    })
+  } catch (e) {
+    return json({
+      connected: false, configured: cfg.configured, subscription: null, invoices: [],
+      setup: [e.message || 'Billing tables are not available yet.', ...billingSetupList(cfg)],
+    })
+  }
+}
+
+async function readJsonBody(request) {
+  const text = await request.text()
+  if (text.length > 32 * 1024) throw new Error('Request too large.')
+  return text ? JSON.parse(text) : {}
+}
+
+async function handleBillingCheckout(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin requests are not allowed.' }, 403)
+  const cfg = billingConfig(env)
+  if (!cfg.connected) return json({ error: 'Stripe is not connected yet. No charge was attempted.', setup: billingSetupList(cfg) }, 503)
+  let body
+  try { body = await readJsonBody(request) } catch { return json({ error: 'Expected a JSON body.' }, 400) }
+  const organisationId = String(body.organisation_id || '')
+  const plan = String(body.plan || '')
+  const interval = String(body.interval || 'monthly')
+  if (!BILLING_PLANS[plan] || !['monthly', 'annual'].includes(interval)) {
+    return json({ error: 'Choose a valid plan and billing interval.' }, 400)
+  }
+  const auth = await requireBillingAdmin(request, cfg, organisationId)
+  if (auth.error) return auth.error
+  try {
+    const orgRows = await supabaseRest(cfg,
+      `organisations?select=id,name&id=eq.${encodeURIComponent(organisationId)}&limit=1`)
+    const org = Array.isArray(orgRows) ? orgRows[0] : null
+    if (!org) return json({ error: 'Organisation not found.' }, 404)
+    let customer = await getBillingCustomer(cfg, organisationId)
+    if (!customer?.stripe_customer_id) {
+      const created = await stripeApi(cfg, 'customers', {
+        email: auth.user.email || undefined,
+        name: org.name,
+        metadata: { organisation_id: organisationId, forgesync: 'true' },
+      }, `forgesync-customer-${organisationId}`)
+      const rows = await supabaseRest(cfg, 'billing_customers?on_conflict=organisation_id', {
+        method: 'POST',
+        headers: { prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify({
+          organisation_id: organisationId,
+          stripe_customer_id: created.id,
+          billing_email: auth.user.email || null,
+          updated_at: new Date().toISOString(),
+        }),
+      })
+      customer = Array.isArray(rows) ? rows[0] : { stripe_customer_id: created.id }
+    }
+    const existing = await getSubscriptionRow(cfg, organisationId)
+    const origin = new URL(request.url).origin
+    const session = await stripeApi(cfg, 'checkout/sessions', {
+      mode: 'subscription',
+      customer: customer.stripe_customer_id,
+      client_reference_id: organisationId,
+      line_items: [{ price: cfg.prices[plan][interval], quantity: 1 }],
+      success_url: `${origin}/?billing=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${origin}/?billing=cancelled`,
+      allow_promotion_codes: true,
+      billing_address_collection: 'auto',
+      metadata: { organisation_id: organisationId, plan, interval },
+      subscription_data: {
+        ...(existing?.stripe_subscription_id ? {} : { trial_period_days: BILLING_TRIAL_DAYS }),
+        metadata: { organisation_id: organisationId, plan, interval },
+      },
+    }, `forgesync-checkout-${organisationId}-${plan}-${interval}-${crypto.randomUUID()}`)
+    return json({ url: session.url })
+  } catch (e) {
+    return json({ error: e.message || 'Could not create Stripe Checkout.' }, 502)
+  }
+}
+
+async function handleBillingPortal(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin requests are not allowed.' }, 403)
+  const cfg = billingConfig(env)
+  if (!cfg.connected) return json({ error: 'Stripe is not connected yet.', setup: billingSetupList(cfg) }, 503)
+  let body
+  try { body = await readJsonBody(request) } catch { return json({ error: 'Expected a JSON body.' }, 400) }
+  const organisationId = String(body.organisation_id || '')
+  const auth = await requireBillingAdmin(request, cfg, organisationId)
+  if (auth.error) return auth.error
+  try {
+    const customer = await getBillingCustomer(cfg, organisationId)
+    if (!customer?.stripe_customer_id) {
+      return json({ error: 'No Stripe customer exists for this organisation yet. Start a subscription first.' }, 404)
+    }
+    const origin = new URL(request.url).origin
+    const session = await stripeApi(cfg, 'billing_portal/sessions', {
+      customer: customer.stripe_customer_id,
+      return_url: `${origin}/?billing=portal-return`,
+    })
+    return json({ url: session.url })
+  } catch (e) {
+    return json({ error: e.message || 'Could not open the Stripe customer portal.' }, 502)
+  }
+}
+
+async function handleBillingRevenue(request, env) {
+  const cfg = billingConfig(env)
+  if (!cfg.connected) {
+    return json({
+      connected: false, mrrAud: 0, active: 0, trialing: 0, pastDue: 0, cancelled: 0,
+      paidRevenueAud: 0, paidLast30DaysAud: 0,
+      planMix: { starter: 0, growth: 0, scale: 0 }, recentInvoices: [], recentEvents: [],
+    })
+  }
+  const user = await billingUser(request, cfg)
+  if (!user) return json({ error: 'Sign in first.' }, 401)
+  if (!(await isPlatformOwner(cfg, user.id))) {
+    return json({ error: 'Only the platform owner can view revenue.' }, 403)
+  }
+  const [subs, invoices, events] = await Promise.all([
+    supabaseRest(cfg, 'organisation_subscriptions?select=*&limit=1000'),
+    supabaseRest(cfg, 'billing_invoices?select=*&order=issued_at.desc.nullslast&limit=500'),
+    supabaseRest(cfg, 'stripe_webhook_events?select=id,type,created_at&order=created_at.desc&limit=12'),
+  ])
+  const subRows = Array.isArray(subs) ? subs : []
+  const invoiceRows = Array.isArray(invoices) ? invoices : []
+  const planMix = { starter: 0, growth: 0, scale: 0 }
+  let mrrAud = 0
+  for (const sub of subRows) {
+    if (planMix[sub.plan] !== undefined && ['active', 'trialing', 'past_due'].includes(sub.status)) {
+      planMix[sub.plan] += 1
+    }
+    if (['active', 'past_due'].includes(sub.status)) {
+      const monthly = BILLING_PLANS[sub.plan]?.monthlyAud ?? 0
+      mrrAud += sub.billing_interval === 'annual' ? monthly * 10 / 12 : monthly
+    }
+  }
+  const paid = invoiceRows.filter((i) => i.status === 'paid')
+  const paidCents = paid.reduce((sum, i) => sum + Number(i.amount_paid_cents || 0), 0)
+  const since = Date.now() - 30 * 86_400_000
+  const paid30Cents = paid
+    .filter((i) => i.paid_at && new Date(i.paid_at).getTime() >= since)
+    .reduce((sum, i) => sum + Number(i.amount_paid_cents || 0), 0)
+  return json({
+    connected: true,
+    mrrAud: Math.round(mrrAud * 100) / 100,
+    active: subRows.filter((s) => s.status === 'active').length,
+    trialing: subRows.filter((s) => s.status === 'trialing').length,
+    pastDue: subRows.filter((s) => s.status === 'past_due').length,
+    cancelled: subRows.filter((s) => s.status === 'canceled').length,
+    paidRevenueAud: paidCents / 100,
+    paidLast30DaysAud: paid30Cents / 100,
+    planMix,
+    recentInvoices: invoiceRows.slice(0, 12),
+    recentEvents: Array.isArray(events) ? events : [],
+  })
+}
+
+const isoFromUnix = (seconds) => seconds ? new Date(seconds * 1000).toISOString() : null
+function planFromPrice(cfg, priceId) {
+  for (const [plan, intervals] of Object.entries(cfg.prices)) {
+    for (const [interval, id] of Object.entries(intervals)) {
+      if (id && id === priceId) return { plan, interval }
+    }
+  }
+  return null
+}
+async function upsertSubscription(cfg, organisationId, patch) {
+  if (!organisationId) return
+  await supabaseRest(cfg, 'organisation_subscriptions?on_conflict=organisation_id', {
+    method: 'POST',
+    headers: { prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({
+      organisation_id: organisationId,
+      ...patch,
+      updated_at: new Date().toISOString(),
+    }),
+  })
+}
+async function organisationForCustomer(cfg, customerId, metadataOrg) {
+  if (metadataOrg) return metadataOrg
+  if (!customerId) return null
+  const rows = await supabaseRest(cfg,
+    `billing_customers?select=organisation_id&stripe_customer_id=eq.${encodeURIComponent(customerId)}&limit=1`)
+  return Array.isArray(rows) ? rows[0]?.organisation_id ?? null : null
+}
+async function applyStripeSubscription(cfg, sub) {
+  const item = sub.items?.data?.[0]
+  const priceId = item?.price?.id
+  const fromPrice = planFromPrice(cfg, priceId)
+  const organisationId = await organisationForCustomer(cfg, sub.customer, sub.metadata?.organisation_id)
+  if (!organisationId) return
+  const plan = sub.metadata?.plan || fromPrice?.plan || 'starter'
+  const interval = sub.metadata?.interval || fromPrice?.interval || 'monthly'
+  const pastDue = sub.status === 'past_due'
+  await upsertSubscription(cfg, organisationId, {
+    plan: BILLING_PLANS[plan] ? plan : 'starter',
+    billing_interval: ['monthly', 'annual'].includes(interval) ? interval : 'monthly',
+    status: sub.status || 'incomplete',
+    stripe_customer_id: sub.customer || null,
+    stripe_subscription_id: sub.id,
+    stripe_price_id: priceId || null,
+    trial_ends_at: isoFromUnix(sub.trial_end),
+    current_period_starts_at: isoFromUnix(sub.current_period_start),
+    current_period_ends_at: isoFromUnix(sub.current_period_end),
+    cancel_at_period_end: !!sub.cancel_at_period_end,
+    grace_ends_at: pastDue
+      ? new Date(Date.now() + BILLING_GRACE_DAYS * 86_400_000).toISOString()
+      : null,
+  })
+  if (sub.customer) {
+    await supabaseRest(cfg, 'billing_customers?on_conflict=organisation_id', {
+      method: 'POST',
+      headers: { prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({
+        organisation_id: organisationId,
+        stripe_customer_id: sub.customer,
+        updated_at: new Date().toISOString(),
+      }),
+    })
+  }
+}
+async function applyStripeInvoice(cfg, invoice) {
+  const organisationId = await organisationForCustomer(
+    cfg, invoice.customer, invoice.metadata?.organisation_id)
+  if (!organisationId) return
+  await supabaseRest(cfg, 'billing_invoices?on_conflict=stripe_invoice_id', {
+    method: 'POST',
+    headers: { prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({
+      organisation_id: organisationId,
+      stripe_invoice_id: invoice.id,
+      stripe_customer_id: invoice.customer || null,
+      stripe_subscription_id: invoice.subscription || null,
+      number: invoice.number || null,
+      status: invoice.status || 'draft',
+      amount_due_cents: Number(invoice.amount_due || 0),
+      amount_paid_cents: Number(invoice.amount_paid || 0),
+      currency: (invoice.currency || 'aud').toUpperCase(),
+      hosted_invoice_url: invoice.hosted_invoice_url || null,
+      invoice_pdf_url: invoice.invoice_pdf || null,
+      issued_at: isoFromUnix(invoice.created),
+      due_at: isoFromUnix(invoice.due_date),
+      paid_at: isoFromUnix(invoice.status_transitions?.paid_at),
+      updated_at: new Date().toISOString(),
+    }),
+  })
+  if (invoice.status === 'paid' && invoice.subscription) {
+    const sub = await getSubscriptionRow(cfg, organisationId)
+    if (sub?.status === 'past_due') {
+      await upsertSubscription(cfg, organisationId, { status: 'active', grace_ends_at: null })
+    }
+  }
+}
+
+async function verifyStripeSignature(rawBody, signatureHeader, secret) {
+  if (!signatureHeader || !secret) return false
+  const parts = Object.fromEntries(signatureHeader.split(',').map((part) => {
+    const i = part.indexOf('=')
+    return [part.slice(0, i), part.slice(i + 1)]
+  }))
+  const timestamp = Number(parts.t)
+  const signature = parts.v1
+  if (!timestamp || !signature) return false
+  if (Math.abs(Date.now() / 1000 - timestamp) > 300) return false
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const mac = await crypto.subtle.sign(
+    'HMAC', key, new TextEncoder().encode(`${timestamp}.${rawBody}`))
+  const expected = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  if (expected.length !== signature.length) return false
+  let diff = 0
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i)
+  return diff === 0
+}
+
+async function handleBillingWebhook(request, env) {
+  const cfg = billingConfig(env)
+  if (!cfg.connected) return json({ error: 'Billing is not connected.' }, 503)
+  const rawBody = await request.text()
+  const valid = await verifyStripeSignature(
+    rawBody, request.headers.get('stripe-signature'), cfg.webhookSecret)
+  if (!valid) return json({ error: 'Invalid Stripe signature.' }, 400)
+  let event
+  try { event = JSON.parse(rawBody) } catch { return json({ error: 'Invalid JSON.' }, 400) }
+  try {
+    // Idempotency: the Stripe event ID is the primary key. A duplicate
+    // delivery returns 200 without re-applying state changes.
+    const inserted = await supabaseRest(cfg, 'stripe_webhook_events?on_conflict=id', {
+      method: 'POST',
+      headers: { prefer: 'resolution=ignore-duplicates,return=representation' },
+      body: JSON.stringify({
+        id: event.id, type: event.type, livemode: !!event.livemode,
+        payload: event, processed_at: null,
+      }),
+    })
+    if (!Array.isArray(inserted) || inserted.length === 0) {
+      return json({ received: true, duplicate: true })
+    }
+    const object = event.data?.object ?? {}
+    if (event.type === 'checkout.session.completed') {
+      const organisationId = object.client_reference_id || object.metadata?.organisation_id
+      if (organisationId && object.customer) {
+        await supabaseRest(cfg, 'billing_customers?on_conflict=organisation_id', {
+          method: 'POST',
+          headers: { prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify({
+            organisation_id: organisationId,
+            stripe_customer_id: object.customer,
+            billing_email: object.customer_details?.email || object.customer_email || null,
+            updated_at: new Date().toISOString(),
+          }),
+        })
+        await upsertSubscription(cfg, organisationId, {
+          plan: BILLING_PLANS[object.metadata?.plan] ? object.metadata.plan : 'starter',
+          billing_interval: object.metadata?.interval === 'annual' ? 'annual' : 'monthly',
+          status: object.payment_status === 'paid' ? 'active' : 'trialing',
+          stripe_customer_id: object.customer,
+          stripe_subscription_id: object.subscription || null,
+        })
+      }
+    } else if (event.type.startsWith('customer.subscription.')) {
+      await applyStripeSubscription(cfg, object)
+    } else if (event.type.startsWith('invoice.')) {
+      await applyStripeInvoice(cfg, object)
+      if (event.type === 'invoice.payment_failed') {
+        const organisationId = await organisationForCustomer(
+          cfg, object.customer, object.metadata?.organisation_id)
+        if (organisationId) {
+          await upsertSubscription(cfg, organisationId, {
+            status: 'past_due',
+            grace_ends_at: new Date(Date.now() + BILLING_GRACE_DAYS * 86_400_000).toISOString(),
+          })
+        }
+      }
+    }
+    await supabaseRest(cfg, `stripe_webhook_events?id=eq.${encodeURIComponent(event.id)}`, {
+      method: 'PATCH',
+      headers: { prefer: 'return=minimal' },
+      body: JSON.stringify({ processed_at: new Date().toISOString() }),
+    })
+    return json({ received: true })
+  } catch (e) {
+    // Non-2xx makes Stripe retry; the event row makes retries idempotent
+    // only after processing succeeds, so remove the marker on failure.
+    try {
+      await supabaseRest(cfg, `stripe_webhook_events?id=eq.${encodeURIComponent(event.id)}`, {
+        method: 'DELETE', headers: { prefer: 'return=minimal' },
+      })
+    } catch { /* best effort */ }
+    return json({ error: e.message || 'Webhook processing failed.' }, 500)
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
@@ -302,6 +828,28 @@ export default {
     if (url.pathname === '/api/ai') {
       if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
       return handleAi(request, env)
+    }
+
+
+    if (url.pathname === '/api/billing/status') {
+      if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405)
+      return handleBillingStatus(request, env, url)
+    }
+    if (url.pathname === '/api/billing/checkout') {
+      if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
+      return handleBillingCheckout(request, env)
+    }
+    if (url.pathname === '/api/billing/portal') {
+      if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
+      return handleBillingPortal(request, env)
+    }
+    if (url.pathname === '/api/billing/revenue') {
+      if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405)
+      return handleBillingRevenue(request, env)
+    }
+    if (url.pathname === '/api/billing/webhook') {
+      if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
+      return handleBillingWebhook(request, env)
     }
 
     if (url.pathname.startsWith('/api/')) {

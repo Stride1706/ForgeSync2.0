@@ -3,8 +3,8 @@
  * Surfaces/text use the CSS vars from src/index.css so dark mode just works;
  * accent colours are fixed hexes matching the Badge tones in App.tsx.
  */
-import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
-import { Check, ChevronLeft, ChevronRight, HeartHandshake, X, type LucideIcon } from 'lucide-react'
+import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Check, ChevronLeft, ChevronRight, HeartHandshake, Maximize2, Minimize2, X, type LucideIcon } from 'lucide-react'
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -429,49 +429,214 @@ export function DetailRow({ label, value }: { label: string; value: ReactNode })
 }
 
 /* ------------------------------------------------------------------ */
-/* Drawer                                                              */
+/* Dialogue — the one app-wide dialogue system                         */
 /* ------------------------------------------------------------------ */
 
-export function Drawer({ open, title, onClose, children, footer, width = 480 }: {
-  open: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode
-  /** Panel width in px, capped to the viewport. */
-  width?: number
+export type DialogueSize = 'small' | 'medium' | 'large' | 'extra-large'
+
+const DIALOGUE_WIDTH: Record<DialogueSize, number> = {
+  small: 480, medium: 640, large: 860, 'extra-large': 1120,
+}
+
+type FormControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+
+function formSnapshot(root: HTMLElement | null): string {
+  if (!root) return ''
+  return Array.from(root.querySelectorAll<FormControl>('input, select, textarea'))
+    .filter((el) => !(el instanceof HTMLInputElement && ['button', 'submit', 'reset', 'hidden'].includes(el.type)))
+    .map((el) => {
+      const key = el.name || el.id || el.getAttribute('aria-label') || el.tagName
+      const value = el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')
+        ? String(el.checked)
+        : el instanceof HTMLInputElement && el.type === 'file'
+          ? Array.from(el.files ?? []).map((f) => `${f.name}:${f.size}`).join(',')
+          : el.value
+      return `${key}=${value}`
+    }).join('\u001f')
+}
+
+function focusableIn(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return []
+  return Array.from(root.querySelectorAll<HTMLElement>(
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  )).filter((el) => !el.hasAttribute('hidden') && el.getClientRects().length > 0)
+}
+
+/**
+ * Every ForgeSync dialogue uses this component: modal, drawer, command
+ * palette, confirmation and form dialogues alike.
+ *
+ * - Full-screen by default on phone/tablet (<=1023px), viewport-capped on
+ *   desktop, with an expand full-screen / restore toggle on every dialogue.
+ * - Sticky plain-title header and sticky actions; exactly one scroll region
+ *   (the body) between them, so content and actions never overlap.
+ * - Focus is trapped, Escape/backdrop request close, and focus returns to
+ *   the control that opened the dialogue.
+ * - Dirty form fields trigger an inline unsaved-changes warning instead of
+ *   silently discarding work. Pass `dirty` to override field detection.
+ */
+export function Dialogue({
+  open, title, onClose, children, footer, size = 'medium', dirty,
+  initialFocus = 'first-field', labelledBy,
+}: {
+  open: boolean
+  title: string
+  onClose: () => void
+  children: ReactNode
+  footer?: ReactNode
+  size?: DialogueSize
+  dirty?: boolean
+  initialFocus?: 'first-field' | 'close' | 'heading'
+  labelledBy?: string
 }) {
+  const panelRef = useRef<HTMLElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const keepEditingRef = useRef<HTMLButtonElement>(null)
+  const openerRef = useRef<HTMLElement | null>(null)
+  const initialSnapshotRef = useRef('')
+  const [expanded, setExpanded] = useState(false)
+  const [fieldDirty, setFieldDirty] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const generatedId = useId().replace(/:/g, '')
+  const titleId = labelledBy ?? `dialogue-title-${generatedId}`
+  const isDirty = dirty ?? fieldDirty
+
+  const requestClose = () => {
+    if (isDirty) {
+      setConfirmDiscard(true)
+      return
+    }
+    onClose()
+  }
+  const requestCloseRef = useRef(requestClose)
+  requestCloseRef.current = requestClose
+
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('keydown', onKey)
+    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setExpanded(window.matchMedia('(max-width: 1023px)').matches)
+    setFieldDirty(false)
+    setConfirmDiscard(false)
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    closeRef.current?.focus()
+    const timer = window.setTimeout(() => {
+      initialSnapshotRef.current = formSnapshot(panelRef.current)
+      const firstField = panelRef.current?.querySelector<FormControl>(
+        'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])',
+      )
+      if (initialFocus === 'first-field' && firstField) firstField.focus()
+      else if (initialFocus === 'heading') headingRef.current?.focus()
+      else closeRef.current?.focus()
+    }, 30)
     return () => {
-      document.removeEventListener('keydown', onKey)
+      window.clearTimeout(timer)
       document.body.style.overflow = prevOverflow
+      openerRef.current?.focus?.()
     }
-  }, [open, onClose])
+    // Reset only when a dialogue opens; callbacks/options are read live.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  useEffect(() => {
+    if (confirmDiscard) keepEditingRef.current?.focus()
+  }, [confirmDiscard])
+
   if (!open) return null
+
+  const checkDirty = () => {
+    if (dirty === undefined) setFieldDirty(formSnapshot(panelRef.current) !== initialSnapshotRef.current)
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation()
+      if (confirmDiscard) setConfirmDiscard(false)
+      else requestCloseRef.current()
+      return
+    }
+    if (e.key !== 'Tab') return
+    const items = focusableIn(panelRef.current)
+    if (!items.length) return
+    const first = items[0]
+    const last = items[items.length - 1]
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault(); last.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault(); first.focus()
+    }
+  }
+
+  const onClickCapture = (e: React.MouseEvent) => {
+    if (!isDirty || confirmDiscard) return
+    const button = (e.target as HTMLElement).closest('button')
+    const label = (button?.textContent ?? '').trim().toLowerCase()
+    if (button && ['cancel', 'close', 'dismiss'].includes(label)) {
+      e.preventDefault(); e.stopPropagation()
+      setConfirmDiscard(true)
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={title}>
-      <button aria-label="Close panel" onClick={onClose}
+    <div className="dialogue-root fixed inset-0 z-50" data-expanded={expanded || undefined}>
+      <button type="button" aria-hidden="true" tabIndex={-1} onClick={requestClose}
         className="widget-backdrop absolute inset-0 h-full w-full cursor-default bg-slate-950/55" />
-      <aside className="widget-drawer absolute inset-y-0 right-0 flex max-w-[100vw] flex-col"
-        style={{ width: `min(${width}px, 100vw)`, background: 'var(--surface)', color: 'var(--text)', boxShadow: '-24px 0 60px rgba(0,0,0,.3)' }}>
-        <div className="flex items-center justify-between gap-3 border-b px-5 py-4 sm:px-6" style={{ borderColor: 'var(--border)' }}>
-          <h2 className="min-w-0 truncate text-lg font-extrabold">{title}</h2>
-          <button ref={closeRef} className="btn-ghost shrink-0 !p-2" onClick={onClose} aria-label="Close panel">
-            <X size={18} />
-          </button>
-        </div>
-        <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6">{children}</div>
-        {footer && (
-          <div className="flex flex-wrap justify-end gap-3 border-t px-5 py-4 sm:px-6"
-            style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
-            {footer}
+      <section ref={panelRef} role="dialog" aria-modal="true" aria-labelledby={titleId}
+        className={`dialogue-panel ${expanded ? 'dialogue-panel-expanded' : ''}`}
+        style={expanded ? undefined : { width: `min(${DIALOGUE_WIDTH[size]}px, calc(100vw - 2rem))` }}
+        onKeyDown={onKeyDown} onClickCapture={onClickCapture}
+        onInput={checkDirty} onChange={checkDirty}>
+        <header className="dialogue-header">
+          <h2 ref={headingRef} id={titleId} tabIndex={-1} className="dialogue-title">{title}</h2>
+          <div className="dialogue-header-actions">
+            <button type="button" className="btn-ghost dialogue-icon-button"
+              aria-pressed={expanded}
+              aria-label={expanded ? 'Restore dialogue size' : 'Expand dialogue full screen'}
+              title={expanded ? 'Restore' : 'Expand full screen'}
+              onClick={() => setExpanded((v) => !v)}>
+              {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+              <span className="hidden sm:inline">{expanded ? 'Restore' : 'Expand'}</span>
+            </button>
+            <button ref={closeRef} type="button" className="btn-ghost dialogue-icon-button"
+              onClick={requestClose} aria-label="Close dialogue">
+              <X size={18} />
+            </button>
+          </div>
+        </header>
+        <div className="dialogue-body">{children}</div>
+        {confirmDiscard && (
+          <div className="dialogue-discard" role="alertdialog" aria-labelledby={`${titleId}-discard`}
+            aria-describedby={`${titleId}-discard-detail`}>
+            <div className="min-w-0 flex-1">
+              <div id={`${titleId}-discard`} className="font-extrabold">Discard unsaved changes?</div>
+              <p id={`${titleId}-discard-detail`} className="text-sm" style={muted}>
+                You have changes that have not been saved.
+              </p>
+            </div>
+            <button ref={keepEditingRef} type="button" className="btn-ghost"
+              onClick={() => setConfirmDiscard(false)}>Keep editing</button>
+            <button type="button" className="btn-primary"
+              onClick={() => { setConfirmDiscard(false); onClose() }}>Discard changes</button>
           </div>
         )}
-      </aside>
+        {footer && <footer className="dialogue-footer">{footer}</footer>}
+      </section>
     </div>
+  )
+}
+
+/** Backwards-compatible drawer name; rendering is the shared Dialogue. */
+export function Drawer({ open, title, onClose, children, footer, width = 480, dirty }: {
+  open: boolean; title: string; onClose: () => void; children: ReactNode; footer?: ReactNode
+  /** Legacy panel width in px, mapped to the nearest dialogue size. */
+  width?: number
+  dirty?: boolean
+}) {
+  const size: DialogueSize = width <= 520 ? 'small' : width <= 760 ? 'medium' : width <= 980 ? 'large' : 'extra-large'
+  return (
+    <Dialogue open={open} title={title} onClose={onClose} footer={footer} size={size} dirty={dirty}>
+      {children}
+    </Dialogue>
   )
 }
 

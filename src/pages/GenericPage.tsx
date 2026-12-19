@@ -14,6 +14,7 @@ import {
 import * as eco from '../data/ecosystem'
 import { downloadCSV } from '../lib/careEngine'
 import * as mock from '../data/mock'
+import { stripWorkerUnsafeFields } from '../lib/supportAccess'
 import {
   Avatar, BarChart, Checklist, DetailRow, Donut, Drawer, EmptyState, HBars,
   InfoCard, ProgressBar, ProgressRing, StatGrid, Tabs, Timeline, money, pct,
@@ -32,7 +33,9 @@ type Row = Record<string, any>
 type Toast = (kind: 'success' | 'error', text: string) => void
 type Ctx = {
   def: PageDefLike; orgId?: string; orgName?: string; demo: boolean
-  liveCounts?: Record<string, number>; onNavigate: (id: string) => void; toast: Toast
+  liveCounts?: Record<string, number>; role?: string; effectiveUserId?: string
+  effectiveUserName?: string; assignedParticipantIds?: string[]; readOnly?: boolean
+  canCreate?: boolean; onNavigate: (id: string) => void; toast: Toast
 }
 
 /* --------------------------------------------------------- dataset access */
@@ -84,20 +87,88 @@ function rawRows(key?: string): Row[] {
 
 export type DatasetInfo = { rows: Row[]; scoped: boolean; totalAll: number; found: boolean }
 
-/** Resolve a dataset key to rows, scoped to the org when that yields records. */
-export function datasetInfo(key?: string, orgId?: string): DatasetInfo {
-  const all = rawRows(key)
-  if (!all.length) return { rows: [], scoped: false, totalAll: 0, found: false }
-  if (orgId && all.some((r) => r && typeof r === 'object' && 'organisation_id' in r)) {
-    const scoped = all.filter((r) => r.organisation_id === orgId)
-    if (scoped.length) return { rows: scoped, scoped: true, totalAll: all.length, found: true }
+const strEarly = (v: any): string => (v == null ? '' : String(v))
+function scopeRowsForSupport(key: string | undefined, rows: Row[], ctx?: Partial<Ctx>): Row[] {
+  if (!ctx || ctx.role !== 'support_worker') return rows
+  const dataset = norm(key ?? '')
+  const me = ctx.effectiveUserId ?? ''
+  const myName = (ctx.effectiveUserName ?? '').toLowerCase()
+  const assigned = new Set(ctx.assignedParticipantIds ?? [])
+  const mine = (r: Row) =>
+    strEarly(r.worker_id ?? r.user_id ?? r.assigned_worker_id ?? r.owner_id) === me ||
+    (!!myName && [r.worker_name, r.assignee, r.owner, r.reported_by, r.author]
+      .some((v) => strEarly(v).toLowerCase() === myName))
+  const forAssigned = (r: Row) => assigned.has(strEarly(r.participant_id ?? r.id))
+  let out: Row[]
+  switch (dataset) {
+    case 'participants': case 'participant': out = rows.filter((r) => assigned.has(strEarly(r.id))); break
+    case 'workers': case 'worker': case 'staff': case 'team':
+      out = rows.filter((r) => strEarly(r.id) === me || strEarly(r.user_id) === me); break
+    case 'shifts': case 'shift': case 'roster': case 'clocks': case 'clock': case 'timesheets':
+    case 'credentials': case 'credential': case 'compliance': case 'leave': case 'leaverequests':
+    case 'availability': case 'expenses':
+      out = rows.filter(mine); break
+    case 'incidents': case 'incident': out = rows.filter((r) => forAssigned(r) || mine(r)); break
+    case 'tasks': case 'task': out = rows.filter((r) => mine(r) || forAssigned(r)); break
+    case 'goals': case 'goal': case 'risks': case 'risk': case 'medications': case 'medication':
+    case 'meds': case 'documents': case 'document': case 'files': case 'forms':
+      out = rows.filter((r) => forAssigned(r) || mine(r) ||
+        /policy|procedure|form|template/i.test(strEarly(r.category ?? r.type ?? ''))); break
+    case 'messages': case 'message': case 'inbox':
+      out = rows.filter((r) => forAssigned(r) || mine(r) ||
+        (Array.isArray(r.participants) && r.participants.some((v: any) =>
+          strEarly(v).toLowerCase() === myName || strEarly(v) === me))); break
+    case 'announcements': case 'announcement':
+      out = rows.filter((r) => ['all_staff', 'support_workers', 'all', 'staff']
+        .includes(strEarly(r.audience ?? 'all_staff'))); break
+    case 'training': case 'courses':
+      out = rows.map((r) => ({
+        ...r,
+        enrolments: Array.isArray(r.enrolments)
+          ? r.enrolments.filter((e: any) => strEarly(e.worker_id ?? e.user_id) === me ||
+              strEarly(e.worker_name ?? e.name).toLowerCase() === myName)
+          : r.enrolments,
+      })); break
+    case 'policies': case 'policy': out = rows; break
+    case 'properties': case 'property': case 'houses': case 'fleet': case 'vehicles': case 'vehicle':
+      out = rows.map((r) => ({ ...r, residents: undefined, registration: undefined })); break
+    case 'organisations': case 'organizations': case 'funding': case 'fundingplans': case 'plans':
+    case 'invoices': case 'invoice': case 'billing': case 'agreements': case 'agreement':
+    case 'claims': case 'payroll': case 'activity': case 'audit': case 'auditlog':
+    case 'notifications': case 'invitations': case 'invites':
+      out = []; break
+    default:
+      out = rows.filter((r) => mine(r) || forAssigned(r) ||
+        (!r.participant_id && !r.worker_id && !r.user_id && !r.assignee))
   }
-  return { rows: all, scoped: false, totalAll: all.length, found: true }
+  return out.map((r) => stripWorkerUnsafeFields(r))
 }
 
-/** Helper for parent/App: rows for a dataset key, org-scoped when possible. */
-export function datasetRows(key?: string, orgId?: string): Row[] {
-  return datasetInfo(key, orgId).rows
+/** Resolve a dataset key to rows with strict organisation tenancy. */
+export function datasetInfo(key?: string, orgId?: string, ctx?: Partial<Ctx>): DatasetInfo {
+  const all = rawRows(key)
+  if (!all.length) return { rows: [], scoped: false, totalAll: 0, found: false }
+  if (norm(key ?? '') === 'organisations' || norm(key ?? '') === 'organizations') {
+    const own = orgId ? all.filter((r) => strEarly(r.id) === orgId) : all
+    return { rows: scopeRowsForSupport(key, own, ctx), scoped: !!orgId, totalAll: all.length, found: true }
+  }
+  const hasOrg = all.some((r) => r && typeof r === 'object' &&
+    ('organisation_id' in r || 'org_id' in r))
+  // Never fall back to other organisations when this org has no rows yet.
+  const orgRows = orgId && hasOrg
+    ? all.filter((r) => strEarly(r.organisation_id ?? r.org_id) === orgId)
+    : all
+  return {
+    rows: scopeRowsForSupport(key, orgRows, ctx),
+    scoped: !orgId || hasOrg,
+    totalAll: all.length,
+    found: true,
+  }
+}
+
+/** Helper for parent/App: rows for a dataset key, org-scoped. */
+export function datasetRows(key?: string, orgId?: string, ctx?: Partial<Ctx>): Row[] {
+  return datasetInfo(key, orgId, ctx).rows
 }
 
 /** Preview rows built from page features so a page is never blank. */
@@ -411,15 +482,18 @@ function RowDrawer({ row, ctx, onClose }: { row: Row | null; ctx: Ctx; onClose: 
           <button key={r.id} className="btn-ghost" onClick={() => { onClose(); ctx.onNavigate(r.id) }}>
             {r.label} <ArrowRight size={15} />
           </button>))}
-        <button className="btn-ghost" onClick={() => ctx.toast('success', `Export prepared for ${rowTitle(row)}. ${demoNote}`)}>
-          <Download size={15} /> Export
-        </button>
-        <button className="btn-ghost" onClick={() => ctx.toast('success', `Note added to ${rowTitle(row)}. ${demoNote}`)}>
-          <Plus size={15} /> Add note
-        </button>
-        <button className="btn-primary" onClick={() => { ctx.toast('success', `${rowTitle(row)} marked reviewed. ${demoNote}`); onClose() }}>
-          <CheckCircle2 size={16} /> Mark reviewed
-        </button>
+        {ctx.role !== 'support_worker' && !ctx.readOnly && (<>
+          <button className="btn-ghost" onClick={() => ctx.toast('success', `Export prepared for ${rowTitle(row)}. ${demoNote}`)}>
+            <Download size={15} /> Export
+          </button>
+          <button className="btn-ghost" onClick={() => ctx.toast('success', `Note added to ${rowTitle(row)}. ${demoNote}`)}>
+            <Plus size={15} /> Add note
+          </button>
+          <button className="btn-primary" onClick={() => { ctx.toast('success', `${rowTitle(row)} marked reviewed. ${demoNote}`); onClose() }}>
+            <CheckCircle2 size={16} /> Mark reviewed
+          </button>
+        </>)}
+        <button className="btn-primary" onClick={onClose}>Close</button>
       </>) : undefined}>
       {row && <DetailBody row={row} ctx={ctx} />}
     </Drawer>
@@ -512,12 +586,13 @@ function ListView({ ctx, rows, table = false, heading }: {
             <option value="recent">Most recent</option>
             <option value="az">A to Z</option>
           </select>
-          <button className="btn-primary !py-2.5" onClick={() =>
-            ctx.toast('success', ctx.demo
-              ? `New ${ctx.def.label.toLowerCase()} record started — demo only, nothing saved.`
-              : 'Create records in the live core module; this preview stays read-only.')}>
-            <Plus size={16} /> New
-          </button>
+          {ctx.canCreate && !ctx.readOnly && (
+            <button className="btn-primary !py-2.5" onClick={() =>
+              ctx.toast('success', ctx.demo
+                ? `New ${ctx.def.label.toLowerCase()} record started — demo only, nothing saved.`
+                : 'Create records in the live core module; this preview stays read-only.')}>
+              <Plus size={16} /> New
+            </button>)}
         </div>
       </div>
       {filters.length > 1 && (
@@ -530,7 +605,7 @@ function ListView({ ctx, rows, table = false, heading }: {
             </button>))}
         </div>
       )}
-      {visible.length > 0 && (
+      {visible.length > 0 && ctx.role !== 'support_worker' && !ctx.readOnly && (
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Bulk actions">
           <button className="btn-ghost !py-2" onClick={() =>
             setChecked(new Set(visible.map((r, i) => rowKey(r, i))))}>Select visible ({visible.length})</button>
@@ -554,7 +629,7 @@ function ListView({ ctx, rows, table = false, heading }: {
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead>
               <tr style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}>
-                {['Select', 'Record', 'Status', 'Detail', 'Key date', 'Value / progress', ''].map((h) => (
+                {(ctx.role === 'support_worker' || ctx.readOnly ? ['Record', 'Status', 'Detail', 'Key date', 'Value / progress', ''] : ['Select', 'Record', 'Status', 'Detail', 'Key date', 'Value / progress', '']).map((h) => (
                   <th key={h} className="px-4 py-3 text-[11px] font-extrabold uppercase tracking-wide">{h}</th>))}
               </tr>
             </thead>
@@ -564,11 +639,12 @@ function ListView({ ctx, rows, table = false, heading }: {
                 return (
                   <tr key={str(r.id ?? i)} className="cursor-pointer border-t transition hover:bg-[var(--surface-2)]"
                     style={{ borderColor: 'var(--border)' }} onClick={() => setSelected(r)}>
-                    <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" className="h-5 w-5" checked={checked.has(rowKey(r, i))}
-                        onChange={() => toggleChecked(rowKey(r, i))}
-                        aria-label={`Select ${rowTitle(r)}`} />
-                    </td>
+                    {ctx.role !== 'support_worker' && !ctx.readOnly && (
+                      <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                        <input type="checkbox" className="h-5 w-5" checked={checked.has(rowKey(r, i))}
+                          onChange={() => toggleChecked(rowKey(r, i))}
+                          aria-label={`Select ${rowTitle(r)}`} />
+                      </td>)}
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <Avatar name={rowTitle(r)} size={34} />
@@ -769,30 +845,30 @@ function ChartView({ ctx, rows, compact = false }: { ctx: Ctx; rows: Row[]; comp
 
 function computeAlerts(ctx: Ctx): { title: string; sub: string; tone: Tone; page?: string }[] {
   const out: { title: string; sub: string; tone: Tone; page?: string }[] = []
-  datasetRows('credentials', ctx.orgId).filter(isAttention).slice(0, 3).forEach((r) =>
+  datasetRows('credentials', ctx.orgId, ctx).filter(isAttention).slice(0, 3).forEach((r) =>
     out.push({ title: `${str(r.type ?? 'Credential')} ${str(r.status)}`, tone: 'red', page: 'CredentialExpiryCentre',
-      sub: `${str(r.worker_name ?? 'A team member')} · expires ${fmtDate(r.expires_at)}` }))
-  datasetRows('shifts', ctx.orgId).filter((r) => /cover/i.test(str(r.status))).slice(0, 3).forEach((r) =>
-    out.push({ title: 'Shift cover needed', tone: 'amber', page: 'CoverNeededBoard',
+      sub: `${ctx.role === 'support_worker' ? 'Your credential' : str(r.worker_name ?? 'A team member')} · expires ${fmtDate(r.expires_at)}` }))
+  datasetRows('shifts', ctx.orgId, ctx).filter((r) => /cover/i.test(str(r.status))).slice(0, 3).forEach((r) =>
+    out.push({ title: ctx.role === 'support_worker' ? 'Assigned shift needs attention' : 'Shift cover needed', tone: 'amber', page: ctx.role === 'support_worker' ? 'MyShifts' : 'CoverNeededBoard',
       sub: `${fmtDate(r.starts_at)} · ${str(r.location ?? 'Location TBC')}` }))
-  datasetRows('incidents', ctx.orgId).forEach((r) =>
+  datasetRows('incidents', ctx.orgId, ctx).forEach((r) =>
     (Array.isArray(r.follow_ups) ? r.follow_ups : [])
       .filter((f: any) => !f.done && isDateVal(f.due_at) && Date.parse(f.due_at) < Date.now() + 2 * 86400_000)
       .slice(0, 2).forEach((f: any) =>
         out.push({ title: `Follow-up due: ${str(f.label)}`, tone: 'red', page: 'Incidents',
           sub: `${rowTitle(r)} · owner ${str(f.owner ?? 'unassigned')} · due ${fmtDate(f.due_at)}` })))
-  datasetRows('tasks', ctx.orgId).filter((r) => isAttention(r) && !isDone(r)).slice(0, 2).forEach((r) =>
+  datasetRows('tasks', ctx.orgId, ctx).filter((r) => isAttention(r) && !isDone(r)).slice(0, 2).forEach((r) =>
     out.push({ title: rowTitle(r), tone: 'amber', page: 'TaskManagement', sub: `Due ${fmtDate(r.due_at)} · ${str(r.assignee ?? '')}` }))
   return out.slice(0, 7)
 }
 
 function DashboardView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
-  const participants = datasetRows('participants', ctx.orgId)
-  const workers = datasetRows('workers', ctx.orgId)
-  const shifts = datasetRows('shifts', ctx.orgId)
-  const incidents = datasetRows('incidents', ctx.orgId)
-  const activity = datasetRows('activity', ctx.orgId)
-  const announcements = datasetRows('announcements', ctx.orgId)
+  const participants = datasetRows('participants', ctx.orgId, ctx)
+  const workers = datasetRows('workers', ctx.orgId, ctx)
+  const shifts = datasetRows('shifts', ctx.orgId, ctx)
+  const incidents = datasetRows('incidents', ctx.orgId, ctx)
+  const activity = datasetRows('activity', ctx.orgId, ctx)
+  const announcements = datasetRows('announcements', ctx.orgId, ctx)
   const alerts = computeAlerts(ctx)
   const live = (k: string, fallback: number) => ctx.liveCounts?.[k] ?? fallback
   const kpis = [
@@ -1354,7 +1430,7 @@ function DetailView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
   const [tab, setTab] = useState('overview')
   const [index, setIndex] = useState(0)
   const row = rows[Math.min(index, rows.length - 1)] ?? rows[0]
-  const activity = datasetRows('activity', ctx.orgId)
+  const activity = datasetRows('activity', ctx.orgId, ctx)
   if (!row) return <EmptyState title="Nothing to show yet" sub="Records will appear here once they are added." />
   return (
     <section className="space-y-4">
@@ -1397,9 +1473,12 @@ function DetailView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
 
 /* -------------------------------------------------------------- main entry */
 
-export function GenericPage({ def, orgId, orgName, demo, liveCounts, onNavigate, toast }: {
+export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effectiveUserId,
+  effectiveUserName, assignedParticipantIds, readOnly, canCreate, onNavigate, toast }: {
   def: any; orgId?: string; orgName?: string; demo: boolean
-  liveCounts?: Record<string, number>; onNavigate: (id: string) => void; toast: Toast
+  liveCounts?: Record<string, number>; role?: string; effectiveUserId?: string
+  effectiveUserName?: string; assignedParticipantIds?: string[]; readOnly?: boolean
+  canCreate?: boolean; onNavigate: (id: string) => void; toast: Toast
 }) {
   const page: PageDefLike = {
     id: str(def?.id ?? 'page'), label: str(def?.label ?? def?.title ?? 'ForgeSync'),
@@ -1412,12 +1491,12 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, onNavigate,
       ? def.related.filter((r: any) => r?.id).map((r: any) => ({ id: str(r.id), label: str(r.label ?? r.id) }))
       : undefined,
   }
-  const ctx: Ctx = { def: page, orgId, orgName, demo, liveCounts, onNavigate, toast }
-  const info = datasetInfo(page.dataset, orgId)
+  const ctx: Ctx = { def: page, orgId, orgName, demo, liveCounts, role, effectiveUserId, effectiveUserName, assignedParticipantIds, readOnly, canCreate, onNavigate, toast }
+  const info = datasetInfo(page.dataset, orgId, ctx)
   const kind = page.kind ?? 'list'
   const needsRows = !['settings', 'form', 'hub', 'dashboard'].includes(kind)
-  const usingPreview = needsRows && !info.rows.length
-  const rows = info.rows.length ? info.rows : needsRows || kind === 'hub' ? featureRows(page) : info.rows
+  const usingPreview = needsRows && !info.rows.length && role !== 'support_worker'
+  const rows = info.rows.length ? info.rows : role === 'support_worker' ? info.rows : needsRows || kind === 'hub' ? featureRows(page) : info.rows
 
   let body: ReactNode
   switch (kind) {
@@ -1451,9 +1530,9 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, onNavigate,
           Preview content — {page.dataset ? `the “${page.dataset}” dataset` : 'live records'} isn&rsquo;t
           connected yet, so this page shows what {page.label} will cover. Nothing here is a real record.
         </Banner>)}
-      {info.found && !info.scoped && orgId && info.totalAll > info.rows.length && (
+      {role === 'support_worker' && (
         <Banner tone="blue" icon={<Users size={17} />}>
-          Showing demo records across all sample organisations — none matched {orgName ?? 'your organisation'} yet.
+          Support-worker view — only your assigned participants, your shifts and your own records are shown.
         </Banner>)}
       {body}
       {page.features?.length && !['hub', 'settings', 'form', 'chart'].includes(kind) ? (

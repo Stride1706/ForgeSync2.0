@@ -20,6 +20,8 @@ export interface CareShift { id: string; worker?: string; worker_id?: string | n
 export interface CareWorker { id: string; name: string; role?: string; credentials?: string; hours?: number }
 export interface CareCtx {
   demo: boolean; toast: Toast; orgId?: string; userId?: string; canWrite?: boolean
+  role?: string; readOnly?: boolean; canWorkerWrite?: boolean
+  assignedParticipantIds?: string[]; personScope?: string
   shifts?: CareShift[]; workers?: CareWorker[]
   participants?: { id: string; name: string }[]
 }
@@ -421,11 +423,16 @@ export function BehaviourCentrePage(ctx: CareCtx) {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const triage = text.trim().length >= 10 ? reportableTriage(text) : null
-  const liveBps = !ctx.demo ? (data?.tables.behaviour_support_plans ?? []) : []
-  const liveRps = !ctx.demo ? (data?.tables.restrictive_practices ?? []) : []
+  const assigned = new Set(ctx.assignedParticipantIds ?? [])
+  const scoped = <T extends { participant_id?: string | null }>(rows: T[]) =>
+    ctx.role === 'support_worker' ? rows.filter((r) => r.participant_id && assigned.has(r.participant_id)) : rows
+  const liveBps = scoped(!ctx.demo ? (data?.tables.behaviour_support_plans ?? []) : [])
+  const liveRps = scoped(!ctx.demo ? (data?.tables.restrictive_practices ?? []) : [])
   const rp = demoIncidents.filter((i) => /restrict|behaviour|restraint/i.test(`${i.title} ${i.description ?? ''}`))
+    .filter((i) => ctx.role !== 'support_worker' || assigned.has(i.participant_id))
   const reviewsDue = liveBps.filter((b: Row) => b.review_at && new Date(b.review_at) < new Date(Date.now() + 30 * 86400_000))
   async function save() {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — triage was not saved.'); return }
     if (text.trim().length < 10) { setError('Describe what happened in at least 10 characters so triage is meaningful.'); return }
     setError('')
     if (!ctx.demo && ctx.orgId && ctx.userId) {
@@ -449,12 +456,12 @@ export function BehaviourCentrePage(ctx: CareCtx) {
       sub="Behaviour support plans, authorisations, usage logs and reduction plans — with reportable-incident triage and Commission notification timers." />
     <div className="grid sm:grid-cols-4 gap-4">
       <Stat label="Behaviour support plans" value={ctx.demo
-        ? demoParticipants.filter((p) => p.support_needs.join(' ').match(/behaviour/i)).length
+        ? demoParticipants.filter((p) => p.support_needs.join(' ').match(/behaviour/i) && (ctx.role !== 'support_worker' || assigned.has(p.id))).length
         : liveBps.length} sub={ctx.demo ? 'Demo participants with BSP flags' : 'Live plans on register'} />
       <Stat label="Restrictive practices" value={ctx.demo ? rp.length : liveRps.length}
         sub={ctx.demo ? 'Related demo incidents' : `${liveRps.filter((r: Row) => !r.authorised).length} unauthorised — escalate`} />
       <Stat label="Reviews due (30 days)" value={ctx.demo ? '—' : reviewsDue.length} sub="BSP review dates tracked" />
-      <Stat label="Open high risks" value={demoRisks.filter((r) => r.rating === 'high').length} sub="Demo risk register" />
+      <Stat label="Open high risks" value={demoRisks.filter((r) => r.rating === 'high' && (ctx.role !== 'support_worker' || assigned.has(r.participant_id))).length} sub="Demo risk register" />
     </div>
     <div className={card}><h2 className="font-extrabold">Reportable-incident triage</h2>
       <p className="text-sm mt-1" style={muted}>Describe what happened in plain words. This flags likely reportable categories — a manager makes the final call.</p>
@@ -466,7 +473,7 @@ export function BehaviourCentrePage(ctx: CareCtx) {
       {triage && <div className="mt-3 rounded-2xl p-4 text-sm font-medium" role="status"
         style={{ background: triage.reportable ? '#fee2e2' : '#dcfce7', color: '#334155' }}>
         <b>{triage.reportable ? `Likely reportable: ${triage.kind}` : 'Not obviously reportable'}</b> — {triage.action}</div>}
-      <button className="btn-primary mt-3" disabled={saving} onClick={save}>
+      <button className="btn-primary mt-3" disabled={saving || ctx.readOnly} onClick={save}>
         {saving ? 'Saving…' : 'Save triage draft'}</button>
     </div>
     {!ctx.demo && liveRps.length > 0 && (
@@ -495,20 +502,29 @@ interface MedChart { id: string; participant: string; medication: string; dose: 
 export function MedicationCentrePage(ctx: CareCtx) {
   const { data, reload } = useCareData(ctx)
   const [query, setQuery] = useState('')
+  const emarKey = `fs-emar-demo:${ctx.personScope ?? ctx.orgId ?? 'demo'}`
   const [done, setDone] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem('fs-emar-demo') ?? '[]') } catch { return [] }
+    try { return JSON.parse(localStorage.getItem(emarKey) ?? '[]') } catch { return [] }
   })
   const [busyId, setBusyId] = useState('')
-  const liveCharts: MedChart[] = !ctx.demo ? (data?.tables.medication_charts ?? []).map((c: Row) => ({
+  const assigned = new Set(ctx.assignedParticipantIds ?? [])
+  const liveCharts: MedChart[] = !ctx.demo ? (data?.tables.medication_charts ?? [])
+    .filter((c: Row) => ctx.role !== 'support_worker' ||
+      (assigned.has(c.participant_id) && c.authorised !== false &&
+        (!Array.isArray(c.authorised_worker_ids) || c.authorised_worker_ids.length === 0 ||
+          c.authorised_worker_ids.includes(ctx.userId))))
+    .map((c: Row) => ({
     id: c.id,
     participant: ctx.participants?.find((p) => p.id === c.participant_id)?.name ?? 'Participant',
     medication: c.medication, dose: c.dose ?? '', times: c.times ?? [],
     instructions: c.instructions ?? '', stockDays: c.stock_days ?? 99, live: true,
   })) : []
-  const charts: MedChart[] = liveCharts.length ? liveCharts : demoMedications.map((m) => ({
-    id: m.id, participant: m.participant_name, medication: m.medication, dose: m.dose,
-    times: m.times, instructions: m.instructions, stockDays: m.stock_days, live: false,
-  }))
+  const charts: MedChart[] = liveCharts.length ? liveCharts : demoMedications
+    .filter((m) => ctx.role !== 'support_worker' || assigned.has(m.participant_id))
+    .map((m) => ({
+      id: m.id, participant: m.participant_name, medication: m.medication, dose: m.dose,
+      times: m.times, instructions: m.instructions, stockDays: m.stock_days, live: false,
+    }))
   const visible = charts.filter((m) =>
     `${m.participant} ${m.medication}`.toLowerCase().includes(query.toLowerCase()))
   const signedToday = !ctx.demo
@@ -516,6 +532,7 @@ export function MedicationCentrePage(ctx: CareCtx) {
         new Date(a.administered_at).toDateString() === new Date().toDateString()).length
     : done.length
   async function record(chart: MedChart, time: string, outcome: 'given' | 'missed' | 'refused') {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — medication outcomes cannot be recorded as this person.'); return }
     const key = `${chart.id}-${time}`
     if (chart.live && ctx.orgId && ctx.userId) {
       setBusyId(key)
@@ -533,7 +550,7 @@ export function MedicationCentrePage(ctx: CareCtx) {
       return
     }
     const next = done.includes(key) ? done.filter((x) => x !== key) : [...done, key]
-    setDone(next); localStorage.setItem('fs-emar-demo', JSON.stringify(next))
+    setDone(next); localStorage.setItem(emarKey, JSON.stringify(next))
     ctx.toast(outcome === 'given' ? 'success' : 'error',
       outcome === 'given'
         ? (done.includes(key) ? 'Round unsigned (demo).' : `Signed ${time} round (demo record).`)
@@ -565,12 +582,12 @@ export function MedicationCentrePage(ctx: CareCtx) {
           <p className="text-sm mt-2">{m.instructions}</p>
           <div className="flex flex-wrap gap-2 mt-3">
             {m.times.map((t) => { const key = `${m.id}-${t}`; return (
-              <button key={key} disabled={busyId === key}
+              <button key={key} disabled={busyId === key || ctx.readOnly}
                 className={!m.live && done.includes(key) ? 'btn-primary' : 'btn-ghost'}
                 onClick={() => record(m, t, 'given')}>
                 {!m.live && done.includes(key) ? '✓ ' : ''}Sign {t}</button>) })}
-            <button className="btn-ghost" onClick={() => record(m, m.times[0] ?? 'round', 'missed')}>Missed</button>
-            <button className="btn-ghost" onClick={() => record(m, m.times[0] ?? 'round', 'refused')}>Refused</button>
+            <button className="btn-ghost" disabled={ctx.readOnly} onClick={() => record(m, m.times[0] ?? 'round', 'missed')}>Missed</button>
+            <button className="btn-ghost" disabled={ctx.readOnly} onClick={() => record(m, m.times[0] ?? 'round', 'refused')}>Refused</button>
           </div></div>)}
       </div>}
   </div>
@@ -719,7 +736,7 @@ export function PipelinePage({ kind, ...ctx }: { kind: PipeKind } & CareCtx) {
 
 // ── Offline Worker Mode ──────────────────────────────────────────────────────
 export function OfflineCentrePage(ctx: CareCtx) {
-  const [queue, setQueue] = useState(loadQueue)
+  const [queue, setQueue] = useState(() => loadQueue(ctx.personScope))
   const [online, setOnline] = useState(navigator.onLine)
   const [note, setNote] = useState('')
   const [noteError, setNoteError] = useState('')
@@ -729,9 +746,10 @@ export function OfflineCentrePage(ctx: CareCtx) {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
   }, [])
   const queueNote = () => {
+    if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — nothing was queued.'); return }
     if (note.trim().length < 3) { setNoteError('Write the note first (at least 3 characters).'); return }
     setNoteError('')
-    setQueue(enqueue('note', 'Shift note', { text: note.trim() }))
+    setQueue(enqueue('note', 'Shift note', { text: note.trim() }, ctx.personScope))
     setNote('')
     ctx.toast('success', 'Shift note queued on device — it syncs when you are back in coverage.')
   }
@@ -746,7 +764,7 @@ export function OfflineCentrePage(ctx: CareCtx) {
     <div className={card}><h2 className="font-extrabold">Capture offline now</h2>
       <div className="flex flex-wrap gap-3 mt-3">
         {[['clock', 'Clock in/out'], ['incident', 'Incident report'], ['medication', 'Medication round'], ['photo', 'Photo evidence']].map(([kind, label]) =>
-          <button key={kind} className="btn-ghost" onClick={() => { setQueue(enqueue(kind, label)); ctx.toast('success', `${label} queued on device.`) }}>Queue {label}</button>)}
+          <button key={kind} className="btn-ghost" onClick={() => { if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — nothing was queued.'); return } setQueue(enqueue(kind, label, {}, ctx.personScope)); ctx.toast('success', `${label} queued on device.`) }}>Queue {label}</button>)}
       </div>
       <label className="block mt-4 text-sm font-bold">Shift note (works offline)
         <textarea className="input mt-1.5" rows={3} value={note} aria-invalid={!!noteError}
@@ -762,11 +780,11 @@ export function OfflineCentrePage(ctx: CareCtx) {
             <span className="flex items-center gap-2">
               <span style={muted}>waiting to sync</span>
               <button className="btn-ghost !py-1.5 !px-3 text-[12px]" aria-label={`Discard queued ${q.label}`}
-                onClick={() => { const next = queue.filter((x) => x.id !== q.id); saveQueue(next); setQueue(next) }}>Discard</button>
+                onClick={() => { if (ctx.readOnly) { ctx.toast('error', 'Read-only preview — queue unchanged.'); return } const next = queue.filter((x) => x.id !== q.id); saveQueue(next, ctx.personScope); setQueue(next) }}>Discard</button>
             </span></li>)}</ul>
         <button className="btn-primary mt-4" onClick={() => {
           if (!online) { ctx.toast('error', 'Still offline — queue kept safe on device.'); return }
-          saveQueue([]); setQueue([])
+          saveQueue([], ctx.personScope); setQueue([])
           ctx.toast('success', ctx.demo ? 'Queue synced (demo).' : 'Queue marked synced. Live record sync lands with the worker app release.')
         }}>Sync now</button></>}
       {queue.length === 0 && <p className="text-sm mt-4" style={muted}>Queue is empty — everything captured has synced.</p>}

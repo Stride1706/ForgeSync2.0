@@ -48,10 +48,20 @@ const CustomisationStudioPage = lazy(() => import('./pages/AddAll').then((m) => 
 const AccessMatrixPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.AccessMatrixPage })))
 const FirstAidHubPage = lazy(() => import('./pages/FirstAid').then((m) => ({ default: m.FirstAidHubPage })))
 const MedicationReferencePage = lazy(() => import('./pages/MedicationReference').then((m) => ({ default: m.MedicationReferencePage })))
+const BillingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.BillingPage })))
+const PricingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.PricingPage })))
 import {
   Tabs, ProgressBar, ProgressRing, Donut, BarChart, HBars, Timeline, Checklist,
-  InfoCard, DetailRow, Drawer, Breadcrumbs, Avatar, SeverityMatrix, money,
+  InfoCard, DetailRow, Drawer, Dialogue, Breadcrumbs, Avatar, SeverityMatrix, money,
 } from './components/widgets'
+import {
+  assignedParticipantIds, captureGps, directionsUrl, personScope,
+  supportWorkerCanOpen, stripWorkerUnsafeFields,
+} from './lib/supportAccess'
+import {
+  planAllowsPage, subscriptionAccess,
+  type BillingStatusResponse, type OrganisationSubscription,
+} from './lib/billing'
 
 const SECTORS = [
   ['disability', 'Disability / NDIS'], ['aged_home_care', 'Aged & home care'],
@@ -78,7 +88,7 @@ type AuditRow = { id: string; actor?: string; actor_id?: string | null; action: 
 type Worker = { id: string; name: string; role: string; status: string; credentials: string; hours: number }
 type Member = { id: string; user_id: string; organisation_id: string; role: string; name: string; email: string; status: string; credentials: string; hours: number }
 type Invitation = { id: string; organisation_id: string; email: string; role: string; token: string; status: string; invited_by?: string | null; expires_at: string; created_at: string }
-type ShiftClock = { id: string; organisation_id: string; shift_id: string; worker_id: string; clock_in: string; clock_out: string | null; clock_in_note: string | null; clock_out_note: string | null; created_at: string }
+type ShiftClock = { id: string; organisation_id: string; shift_id: string; worker_id: string; clock_in: string; clock_out: string | null; clock_in_note: string | null; clock_out_note: string | null; created_at: string; clock_in_latitude?: number | null; clock_in_longitude?: number | null; clock_in_accuracy_m?: number | null; clock_out_latitude?: number | null; clock_out_longitude?: number | null; clock_out_accuracy_m?: number | null }
 type InviteInfo = { organisation_name: string; role: string; email: string; status: string; expires_at: string }
 const APP_ROLES = ['developer', 'org_admin', 'coordinator', 'support_worker', 'participant', 'family'] as const
 const DEMO_ME = 'demo-me'
@@ -174,19 +184,14 @@ const statusTone = (s: string) =>
   : /cover|open|high|critical|revoked|expired|cancelled/i.test(s) ? 'red' as const
   : /review|scheduled|setup|leave|pending|in_progress/i.test(s) ? 'amber' as const : 'blue' as const
 
-function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: React.ReactNode; footer: React.ReactNode }) {
+function Modal({ title, onClose, children, footer, size = 'medium' }: {
+  title: string; onClose: () => void; children: React.ReactNode; footer: React.ReactNode
+  size?: 'small' | 'medium' | 'large' | 'extra-large'
+}) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-label={title}>
-      <button aria-label="Close" className="absolute inset-0 bg-slate-950/55" onClick={onClose} />
-      <div className="modal-panel relative w-full max-w-lg rounded-3xl flex flex-col max-h-[92vh]" style={{ background: 'var(--surface)', color: 'var(--text)', boxShadow: '0 30px 70px rgba(0,0,0,.35)' }}>
-        <div className="flex items-center justify-between px-6 py-4 border-b" style={{ borderColor: 'var(--border)' }}>
-          <h2 className="text-lg font-extrabold">{title}</h2>
-          <button className="btn-ghost !p-2" onClick={onClose} aria-label="Close dialog"><X size={18} /></button>
-        </div>
-        <div className="px-6 py-5 overflow-y-auto">{children}</div>
-        <div className="px-6 py-4 border-t flex flex-wrap justify-end gap-3" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)', borderRadius: '0 0 24px 24px' }}>{footer}</div>
-      </div>
-    </div>
+    <Dialogue open title={title} onClose={onClose} footer={footer} size={size}>
+      {children}
+    </Dialogue>
   )
 }
 function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
@@ -325,35 +330,114 @@ export default function App() {
   const currentOrg = myOrgs.find((o) => o.id === orgId) ?? myOrgs[0]
   const actualRole = live ? memberships.find((m) => m.organisation_id === currentOrg?.id && (m.status ?? 'active') === 'active')?.role ?? '' : demoRole
   // Admin read-only impersonation preview: view as a role/person, never act.
-  const [previewAs, setPreviewAs] = useState<{ role: string; person?: string } | null>(null)
+  const [previewAs, setPreviewAs] = useState<{ role: string; person?: string; personId?: string } | null>(null)
   const [previewAudit, setPreviewAudit] = useState<AuditRow[]>([])
   const myRole = previewAs?.role ?? actualRole
-  const canWrite = !previewAs && ['developer', 'org_admin', 'coordinator'].includes(myRole)
-  const isAdmin = ['developer', 'org_admin'].includes(myRole)
-  const actualIsAdmin = ['developer', 'org_admin'].includes(actualRole)
-  const userName = live
+  const isSupportWorker = myRole === 'support_worker'
+  const readOnlyPreview = !!previewAs
+  const actualUserId = live ? session!.user.id : DEMO_ME
+  const actualUserName = live
     ? (session!.user.user_metadata?.full_name as string) || session!.user.email?.split('@')[0] || 'User'
     : 'Michael (Demo)'
-  const firstName = userName.split(/\s+/)[0]
+  const actualUserEmail = live ? session!.user.email ?? '' : 'michael@example.com'
 
-  const participants = useMemo(
+  const allParticipants = useMemo(
     () => (live ? liveParticipants : demoParticipants.filter((p) => p.organisation_id === currentOrg?.id)),
     [live, liveParticipants, demoParticipants, currentOrg?.id],
   )
-  const shifts = useMemo(
+  const allShifts = useMemo(
     () => (live ? liveShifts : demoShifts.filter((s) => s.organisation_id === currentOrg?.id)),
     [live, liveShifts, demoShifts, currentOrg?.id],
   )
-  const incidents = useMemo(
+  const allIncidents = useMemo(
     () => (live ? liveIncidents : demoIncidents.filter((i) => i.organisation_id === currentOrg?.id)),
     [live, liveIncidents, demoIncidents, currentOrg?.id],
   )
-  const notifications = live ? liveNotifications : demoNotifications
-  const audit = [...previewAudit, ...(live ? liveAudit : (mockAudit as AuditRow[]))]
-  const unread = notifications.filter((n) => !n.read_at).length
-  const members: Member[] = useMemo(
+  const allMembers: Member[] = useMemo(
     () => (live ? liveMembers : demoMembers.filter((m) => m.organisation_id === currentOrg?.id)),
     [live, liveMembers, demoMembers, currentOrg?.id],
+  )
+  const allInvitations = useMemo(
+    () => (live ? liveInvitations : demoInvitations.filter((i) => i.organisation_id === currentOrg?.id)),
+    [live, liveInvitations, demoInvitations, currentOrg?.id],
+  )
+  const allClocks = useMemo(
+    () => (live ? liveClocks : demoClocks.filter((c) => c.organisation_id === currentOrg?.id)),
+    [live, liveClocks, demoClocks, currentOrg?.id],
+  )
+
+  // Effective identity: who the portal is scoped to. A live support worker is
+  // themselves; a person preview is that member; a role preview / demo role
+  // switch picks the first active support worker in this organisation so the
+  // preview shows a real scoped portal, never the admin's own data.
+  const previewWorker = useMemo(() => {
+    if (!isSupportWorker) return null
+    if (previewAs?.personId) {
+      return allMembers.find((m) => m.user_id === previewAs.personId) ?? null
+    }
+    if (live && !previewAs && actualRole === 'support_worker') {
+      return allMembers.find((m) => m.user_id === actualUserId) ?? null
+    }
+    return [...allMembers]
+      .filter((m) => m.role === 'support_worker' && m.status === 'active')
+      .sort((a, b) => a.name.localeCompare(b.name))[0] ?? null
+  }, [isSupportWorker, previewAs, allMembers, live, actualRole, actualUserId])
+  const effectiveUserId = isSupportWorker
+    ? (previewWorker?.user_id ?? previewAs?.personId ?? '')
+    : (previewAs?.personId ?? actualUserId)
+  const effectiveMember = allMembers.find((m) => m.user_id === effectiveUserId)
+  const userName = isSupportWorker || previewAs
+    ? (effectiveMember?.name ?? previewAs?.person ?? actualUserName)
+    : actualUserName
+  const effectiveUserEmail = effectiveMember?.email ?? actualUserEmail
+  const firstName = userName.split(/\s+/)[0]
+  const myUserId = effectiveUserId
+  const myPersonScope = personScope(currentOrg?.id, effectiveUserId || actualUserId)
+  const assignedIds = useMemo(
+    () => isSupportWorker ? assignedParticipantIds(allShifts, effectiveUserId) : [],
+    [isSupportWorker, allShifts, effectiveUserId],
+  )
+  const assignedSet = useMemo(() => new Set(assignedIds), [assignedIds])
+
+  // Scoped datasets: everything downstream (pages, palette, child centres)
+  // receives these, so unassigned/admin/finance data never reaches a
+  // support worker's screen. RLS (migration 0010) enforces the same live.
+  const participants = useMemo(
+    () => isSupportWorker
+      ? allParticipants.filter((p) => assignedSet.has(p.id))
+          .map((p) => stripWorkerUnsafeFields(p as unknown as Record<string, unknown>) as unknown as Participant)
+      : allParticipants,
+    [isSupportWorker, allParticipants, assignedSet],
+  )
+  const shifts = useMemo(
+    () => isSupportWorker ? allShifts.filter((s) => s.worker_id === effectiveUserId) : allShifts,
+    [isSupportWorker, allShifts, effectiveUserId],
+  )
+  const incidents = useMemo(
+    () => isSupportWorker
+      ? allIncidents.filter((i) => (i.participant_id && assignedSet.has(i.participant_id)) ||
+          (i as unknown as Record<string, unknown>).reported_by === effectiveUserId ||
+          (i as unknown as Record<string, unknown>).reported_by === userName)
+      : allIncidents,
+    [isSupportWorker, allIncidents, assignedSet, effectiveUserId, userName],
+  )
+  const notifications = useMemo(() => {
+    const base = live ? liveNotifications : demoNotifications
+    if (!isSupportWorker) return base
+    return base.filter((n) => !/funding|invoice|claim|payroll|billing|subscription|approval queue|access request|cover needed|uncovered/i
+      .test(`${n.title} ${n.body ?? ''}`))
+  }, [live, liveNotifications, demoNotifications, isSupportWorker])
+  const audit = isSupportWorker ? [] : [...previewAudit, ...(live ? liveAudit : (mockAudit as AuditRow[]))]
+  const unread = notifications.filter((n) => !n.read_at).length
+  const members: Member[] = useMemo(
+    () => isSupportWorker
+      ? allMembers
+          .filter((m) => m.user_id === effectiveUserId ||
+            ['developer', 'org_admin', 'coordinator'].includes(m.role))
+          .map((m) => m.user_id === effectiveUserId ? m
+            : { ...m, email: '', credentials: '', hours: 0 })
+      : allMembers,
+    [isSupportWorker, allMembers, effectiveUserId],
   )
   const workers: Worker[] = useMemo(
     () => members.map((m) => ({
@@ -362,29 +446,25 @@ export default function App() {
     })),
     [members],
   )
-  const invitations = useMemo(
-    () => (live ? liveInvitations : demoInvitations.filter((i) => i.organisation_id === currentOrg?.id)),
-    [live, liveInvitations, demoInvitations, currentOrg?.id],
-  )
+  const invitations = isSupportWorker ? [] : allInvitations
   const pendingInvitations = invitations.filter(
     (i) => i.status === 'pending' && new Date(i.expires_at) > new Date(),
   )
   const clocks = useMemo(
-    () => (live ? liveClocks : demoClocks.filter((c) => c.organisation_id === currentOrg?.id)),
-    [live, liveClocks, demoClocks, currentOrg?.id],
+    () => isSupportWorker ? allClocks.filter((c) => c.worker_id === effectiveUserId) : allClocks,
+    [isSupportWorker, allClocks, effectiveUserId],
   )
   const openClocks = clocks.filter((c) => !c.clock_out)
-  const myUserId = live ? session!.user.id : DEMO_ME
-  const canInvite = ['developer', 'org_admin'].includes(myRole) // owner assigns roles
+  const canInvite = !readOnlyPreview && ['developer', 'org_admin'].includes(myRole)
   const memberName = useCallback(
     (userId: string | null | undefined) => members.find((m) => m.user_id === userId)?.name ?? 'Unassigned',
     [members],
   )
   const openClockFor = useCallback(
-    (shiftId: string) => openClocks.find((c) => c.shift_id === shiftId && c.worker_id === myUserId),
-    [openClocks, myUserId],
+    (shiftId: string) => openClocks.find((c) => c.shift_id === shiftId && c.worker_id === effectiveUserId),
+    [openClocks, effectiveUserId],
   )
-  const myOpenClock = openClocks.find((c) => c.worker_id === myUserId)
+  const myOpenClock = openClocks.find((c) => c.worker_id === effectiveUserId)
   const participantName = useCallback(
     (id: string | null) => participants.find((p) => p.id === id)?.display_name ?? (id ? 'Participant' : '—'),
     [participants],
@@ -392,9 +472,40 @@ export default function App() {
   const openIncidents = incidents.filter((i) => i.status === 'open').length
   const upcomingShifts = shifts.filter((s) => new Date(s.ends_at) >= new Date()).sort((a, b) => a.starts_at.localeCompare(b.starts_at))
 
-  function startPreview(role: string, person?: string) {
+  // Billing state for plan gating. Demo/setup mode never gates and never
+  // charges; only a connected live subscription can restrict features.
+  const [billing, setBilling] = useState<BillingStatusResponse | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    if (!live || !currentOrg?.id || !['developer', 'org_admin'].includes(actualRole)) {
+      setBilling(null); return
+    }
+    ;(async () => {
+      try {
+        const token = session?.access_token
+        const res = await fetch(`/api/billing/status?organisation_id=${encodeURIComponent(currentOrg.id)}`, {
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+        })
+        const data = await res.json().catch(() => null)
+        if (!cancelled && data) setBilling(data as BillingStatusResponse)
+      } catch { if (!cancelled) setBilling(null) }
+    })()
+    return () => { cancelled = true }
+  }, [live, currentOrg?.id, actualRole, session?.access_token])
+  const billingSubscription: OrganisationSubscription | null = billing?.subscription ?? null
+  const billingAccess = subscriptionAccess(billing?.connected ? billingSubscription : null)
+  const billingReadOnly = billingAccess.state === 'read_only'
+  const safetyPages = ['my-shifts', 'incidents', 'IncidentDetail', 'first-aid-hub', 'medication-reference', 'dashboard']
+  const canWrite = !readOnlyPreview && ['developer', 'org_admin', 'coordinator'].includes(myRole) &&
+    (!billingReadOnly || safetyPages.includes(page))
+  const canWorkerWrite = !readOnlyPreview && isSupportWorker &&
+    (!billingReadOnly || safetyPages.includes(page))
+  const isAdmin = ['developer', 'org_admin'].includes(myRole)
+  const actualIsAdmin = ['developer', 'org_admin'].includes(actualRole)
+
+  function startPreview(role: string, person?: string, personId?: string) {
     if (!actualIsAdmin && live) { toast('error', 'Only Developer / Org Admin can preview as another role.'); return }
-    setPreviewAs({ role, person })
+    setPreviewAs({ role, person, personId })
     setPreviewAudit((a) => [{ id: `preview-${Date.now()}`, actor: userName, action: 'preview.started',
       entity: person ? `person:${person}` : `role:${role}`, risk: 'normal', created_at: new Date().toISOString() }, ...a])
     setPage('dashboard')
@@ -524,6 +635,7 @@ export default function App() {
   }
 
   const [authMode, setAuthMode] = useState<'signin' | 'signup' | 'forgot'>('signin')
+  const [showPricing, setShowPricing] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
@@ -943,24 +1055,45 @@ export default function App() {
   }
 
   async function clockIn(shift: Shift) {
+    if (readOnlyPreview) { toast('error', 'Read-only preview — you cannot clock in as this person.'); return }
+    if (isSupportWorker && shift.worker_id !== effectiveUserId) {
+      toast('error', 'That shift is not assigned to you.'); return
+    }
     if (myOpenClock) {
       toast('error', 'You are already clocked in to another shift — clock out first.')
       return
     }
     const note = clockNotes[shift.id]?.trim() || null
+    const gps = await captureGps()
+    const gpsNote = gps ? `GPS ${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)} (±${Math.round(gps.accuracyMetres ?? 0)} m)` : null
     try {
       await run(async () => {
         if (demo) {
           setDemoClocks((list) => [{
-            id: `c-${Date.now()}`, organisation_id: currentOrg!.id, shift_id: shift.id, worker_id: DEMO_ME,
+            id: `c-${Date.now()}`, organisation_id: currentOrg!.id, shift_id: shift.id, worker_id: effectiveUserId,
             clock_in: new Date().toISOString(), clock_out: null,
-            clock_in_note: note, clock_out_note: null, created_at: new Date().toISOString(),
+            clock_in_note: [note, gpsNote].filter(Boolean).join(' · ') || null,
+            clock_out_note: null, created_at: new Date().toISOString(),
+            clock_in_latitude: gps?.latitude ?? null, clock_in_longitude: gps?.longitude ?? null,
+            clock_in_accuracy_m: gps?.accuracyMetres ?? null,
           }, ...list])
           setDemoShifts((list) => list.map((s) => (s.id === shift.id ? { ...s, status: 'in_progress' } : s)))
         } else if (sb && currentOrg && session) {
-          const { error } = await sb.from('shift_clocks').insert({
-            organisation_id: currentOrg.id, shift_id: shift.id, worker_id: session.user.id, clock_in_note: note,
+          const base = {
+            organisation_id: currentOrg.id, shift_id: shift.id, worker_id: session.user.id,
+            clock_in_note: [note, gpsNote].filter(Boolean).join(' · ') || null,
+          }
+          let { error } = await sb.from('shift_clocks').insert({
+            ...base,
+            clock_in_latitude: gps?.latitude ?? null,
+            clock_in_longitude: gps?.longitude ?? null,
+            clock_in_accuracy_m: gps?.accuracyMetres ?? null,
+            clock_in_gps_at: gps?.capturedAt ?? null,
           })
+          if (error && /clock_in_latitude|clock_in_gps|column|schema cache/i.test(error.message)) {
+            // Migration 0010 not applied yet: clock still works, GPS in note.
+            ;({ error } = await sb.from('shift_clocks').insert(base))
+          }
           if (error) throw new Error(error.message)
           const { error: statusErr } = await sb.from('shifts').update({ status: 'in_progress' }).eq('id', shift.id)
           if (statusErr) throw new Error(`Clocked in, but shift status did not update: ${statusErr.message}`)
@@ -968,23 +1101,41 @@ export default function App() {
         }
         setClockNotes((n) => ({ ...n, [shift.id]: '' }))
         setNowMs(Date.now())
-      }, demo ? 'Clocked in (demo).' : 'Clocked in — have a good shift.')
+      }, gps ? 'Clocked in with GPS location.' : 'Clocked in — GPS unavailable, no location faked.')
     } catch { /* toast shown */ }
   }
 
   async function clockOut(shift: Shift) {
+    if (readOnlyPreview) { toast('error', 'Read-only preview — you cannot clock out as this person.'); return }
     const open = openClockFor(shift.id)
     if (!open) { toast('error', 'No open clock found for this shift.'); return }
     const note = clockNotes[shift.id]?.trim() || null
+    const gps = await captureGps()
+    const gpsNote = gps ? `GPS ${gps.latitude.toFixed(5)}, ${gps.longitude.toFixed(5)} (±${Math.round(gps.accuracyMetres ?? 0)} m)` : null
     try {
       await run(async () => {
         if (demo) {
           setDemoClocks((list) => list.map((c) => (c.id === open.id
-            ? { ...c, clock_out: new Date().toISOString(), clock_out_note: note } : c)))
+            ? { ...c, clock_out: new Date().toISOString(),
+                clock_out_note: [note, gpsNote].filter(Boolean).join(' · ') || null,
+                clock_out_latitude: gps?.latitude ?? null, clock_out_longitude: gps?.longitude ?? null,
+                clock_out_accuracy_m: gps?.accuracyMetres ?? null } : c)))
           setDemoShifts((list) => list.map((s) => (s.id === shift.id ? { ...s, status: 'completed' } : s)))
         } else if (sb) {
-          const { error } = await sb.from('shift_clocks')
-            .update({ clock_out: new Date().toISOString(), clock_out_note: note }).eq('id', open.id)
+          const base = {
+            clock_out: new Date().toISOString(),
+            clock_out_note: [note, gpsNote].filter(Boolean).join(' · ') || null,
+          }
+          let { error } = await sb.from('shift_clocks').update({
+            ...base,
+            clock_out_latitude: gps?.latitude ?? null,
+            clock_out_longitude: gps?.longitude ?? null,
+            clock_out_accuracy_m: gps?.accuracyMetres ?? null,
+            clock_out_gps_at: gps?.capturedAt ?? null,
+          }).eq('id', open.id)
+          if (error && /clock_out_latitude|clock_out_gps|column|schema cache/i.test(error.message)) {
+            ;({ error } = await sb.from('shift_clocks').update(base).eq('id', open.id))
+          }
           if (error) throw new Error(error.message)
           const { error: statusErr } = await sb.from('shifts').update({ status: 'completed' }).eq('id', shift.id)
           if (statusErr) throw new Error(`Clocked out, but shift status did not update: ${statusErr.message}`)
@@ -1052,11 +1203,11 @@ export default function App() {
               defaultValue={clockNotes[s.id] ?? ''}
               onInput={(e) => { clockNotes[s.id] = (e.target as HTMLInputElement).value }} />
             {open ? (
-              <button className="btn-primary" disabled={busy} onClick={() => clockOut(s)}>
+              <button className="btn-primary" disabled={busy || readOnlyPreview} onClick={() => clockOut(s)}>
                 <Square size={16} />Clock out
               </button>
             ) : (
-              <button className="btn-primary" disabled={busy || !!myOpenClock} onClick={() => clockIn(s)}
+              <button className="btn-primary" disabled={busy || !!myOpenClock || readOnlyPreview} onClick={() => clockIn(s)}
                 title={myOpenClock ? 'Clock out of your current shift first' : undefined}>
                 <Play size={16} />Clock in
               </button>
@@ -1064,6 +1215,22 @@ export default function App() {
           </div>
         )}
         {done && <p className="text-sm mt-3" style={{ color: 'var(--muted)' }}>Completed — clock times are saved for timesheets.</p>}
+        <div className="flex flex-wrap gap-2 mt-4">
+          {s.location && (
+            <a className="btn-ghost !py-2" href={directionsUrl(s.location) ?? undefined} target="_blank" rel="noreferrer">
+              Directions
+            </a>)}
+          {s.participant_id && (
+            <button className="btn-ghost !py-2" onClick={() => openParticipant(s.participant_id!)}>
+              Participant profile
+            </button>)}
+          <button className="btn-ghost !py-2" onClick={() => go('voice-notes')}>Progress note / handover</button>
+          <button className="btn-ghost !py-2" onClick={() => setModal('incident')}>Report incident</button>
+        </div>
+        <p className="text-xs mt-3" style={{ color: 'var(--muted)' }}>
+          Clock in/out captures GPS with your permission and shows accuracy. If location is denied,
+          no location is faked — add a clock note explaining arrival/departure.
+        </p>
       </div>
     )
   }
@@ -1316,16 +1483,20 @@ export default function App() {
       support_worker: {
         eyebrow: 'Support worker', gradient: HEROES.training,
         title: `${greeting}, ${firstName} — your shifts`,
-        subtitle: 'Your roster, clock in/out, notes and training. No admin, no other workers’ pay, no organisation settings.',
+        subtitle: 'Your assigned participants and shifts only: roster, GPS clock, care plans, notes, incidents, handover, availability, timesheets, training and safety tools. No admin, no finance, no unassigned records.',
         stats: [{ label: 'Shifts today', value: todayMine.length },
           { label: 'Upcoming', value: mine.length },
           { label: 'Clocked in', value: myOpenClock ? fmtElapsed(myOpenClock.clock_in, nowMs) : 'No' },
           { label: 'Unread', value: unread }],
         actions: [
           { label: 'My shifts & clock', icon: Timer, chip: '#cffafe', act: () => go('my-shifts') },
+          { label: 'My participants', icon: Users, chip: '#dbeafe', act: () => go('participants') },
+          { label: 'Progress note', icon: FileText, chip: '#dcfce7', act: () => go('voice-notes') },
           { label: 'Report incident', icon: TriangleAlert, chip: '#fee2e2', act: () => setModal('incident') },
-          { label: 'Notifications', icon: Bell, chip: '#fef3c7', act: () => go('notifications') },
-          { label: 'Ask Forge AI', icon: Sparkles, chip: '#ede9fe', act: () => go('ai') },
+          { label: 'First Aid Hub', icon: ShieldCheck, chip: '#fee2e2', act: () => go('first-aid-hub') },
+          { label: 'Medication reference', icon: FileText, chip: '#ede9fe', act: () => go('medication-reference') },
+          { label: 'Availability & leave', icon: Palmtree, chip: '#fef3c7', act: () => go('availability-swaps') },
+          { label: 'Training & credentials', icon: GraduationCap, chip: '#cffafe', act: () => go('WorkerCredentials') },
         ],
         focusTitle: 'Your day',
         focus: [nextShift
@@ -1639,9 +1810,9 @@ export default function App() {
       p.display_name.toLowerCase().includes(pSearch.toLowerCase()))
     return (
       <div className="space-y-5">
-        <Hero gradient={HEROES.default} eyebrow="People" title="Participants"
-          subtitle="Privacy-safe cards — contact details and NDIS numbers stay in the record, never on the card."
-          stats={[{ label: 'Participants', value: participants.length }, { label: 'High risk', value: participants.filter((p) => p.risk_level === 'high').length }]}
+        <Hero gradient={HEROES.default} eyebrow="People" title={isSupportWorker ? 'My participants' : 'Participants'}
+          subtitle={isSupportWorker ? 'Only participants assigned to your shifts. Care needs, goals, risks, behaviour strategies, authorised medication, allergies and emergency information — no funding or admin.' : 'Privacy-safe cards — contact details and NDIS numbers stay in the record, never on the card.'}
+          stats={[{ label: isSupportWorker ? 'Assigned participants' : 'Participants', value: participants.length }, { label: 'High risk', value: participants.filter((p) => p.risk_level === 'high').length }]}
           cta={canWrite ? { label: 'Add participant', onClick: () => setModal('participant') } : undefined} />
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[220px] max-w-md">
@@ -1654,7 +1825,7 @@ export default function App() {
             </button>
           ))}
         </div>
-        {!canWrite && <p className="text-sm" style={{ color: 'var(--muted)' }}>Your role ({roleLabel(myRole)}) can view participants but not add them.</p>}
+        {isSupportWorker && <p className="text-sm" style={{ color: 'var(--muted)' }}>Support workers cannot create participants. Ask your coordinator if an assigned participant is missing.</p>}
         {filtered.length ? (
           <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
             {filtered.map((p) => {
@@ -1680,15 +1851,20 @@ export default function App() {
                   <p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>
                     <b style={{ color: 'var(--text)' }}>Next shift:</b> {next ? fmtDT(next.starts_at) : 'Not rostered'}
                   </p>
-                  {ecoP && <div className="mt-3"><div className="flex justify-between text-xs font-semibold" style={{color:'var(--muted)'}}>
+                  {ecoP && !isSupportWorker && <div className="mt-3"><div className="flex justify-between text-xs font-semibold" style={{color:'var(--muted)'}}>
                     <span>{ecoP.funding_type}</span><span>{Math.round((ecoP.funding_used/ecoP.funding_budget)*100)}% used</span></div>
                     <ProgressBar value={(ecoP.funding_used/ecoP.funding_budget)*100} tone={(ecoP.funding_used/ecoP.funding_budget)>0.85?'red':'blue'} /></div>}
+                  {ecoP && isSupportWorker && (
+                    <p className="text-sm mt-3" style={{ color: 'var(--muted)' }}>
+                      <b style={{ color: 'var(--text)' }}>Support needs:</b> {ecoP.support_needs?.join(', ') || 'See care plan'}
+                      {ecoP.suburb ? ` · ${ecoP.suburb}` : ''}
+                    </p>)}
                   <div className="text-sm font-bold text-blue-600 mt-3">Open profile <ArrowRight size={14} className="inline" /></div>
                 </div>
               )
             })}
           </div>
-        ) : <Empty title="No participants match" sub={participants.length ? 'Try a different search or filter.' : 'Add your first participant to get started.'} />}
+        ) : <Empty title="No participants match" sub={participants.length ? 'Try a different search or filter.' : isSupportWorker ? 'No participants are assigned to your shifts in the current assignment window yet.' : 'Add your first participant to get started.'} />}
       </div>
     )
   }
@@ -1858,9 +2034,9 @@ export default function App() {
     const shiftColour = (s: Shift) => /cover/i.test(s.status) ? '#ef4444' : /confirm/i.test(s.status) ? '#22c55e' : /complete/i.test(s.status) ? '#94a3b8' : '#2563eb'
     return (
       <div className="space-y-5">
-        <Hero gradient={HEROES.default} eyebrow="Operations" title="Rostering"
-          subtitle="Week board first — unassigned shifts glow red until covered. Switch to list view any time."
-          stats={[{ label: 'Shifts', value: shifts.length }, { label: 'Need cover', value: shifts.filter((s) => /cover/i.test(s.status)).length }]}
+        <Hero gradient={HEROES.default} eyebrow="Operations" title={isSupportWorker ? 'My roster' : 'Rostering'}
+          subtitle={isSupportWorker ? 'Your assigned shifts only, with directions and GPS clock in/out. Unassigned shifts and other workers are not shown.' : 'Week board first — unassigned shifts glow red until covered. Switch to list view any time.'}
+          stats={isSupportWorker ? [{ label: 'My shifts', value: shifts.length }, { label: 'Upcoming', value: upcomingShifts.length }] : [{ label: 'Shifts', value: shifts.length }, { label: 'Need cover', value: shifts.filter((s) => /cover/i.test(s.status)).length }]}
           cta={canWrite ? { label: 'Add shift', onClick: () => setModal('shift') } : undefined} />
         <div className="flex flex-wrap items-center gap-3">
           <button className="btn-ghost !px-3" onClick={() => setWeekOffset((w) => w - 1)} aria-label="Previous week"><ChevronLeft size={17} /></button>
@@ -1872,15 +2048,16 @@ export default function App() {
             <button key={v} className={`pill ${rosterView === v ? 'pill-active' : ''}`} onClick={() => setRosterView(v)}>{cap(v)} view</button>
           ))}
         </div>
-        {!canWrite && <p className="text-sm" style={{ color: 'var(--muted)' }}>Your role ({roleLabel(myRole)}) can view the roster but not add shifts. Clock in/out from My Shifts.</p>}
+        {isSupportWorker && <p className="text-sm" style={{ color: 'var(--muted)' }}>Need a change? Use Availability & Swaps or message your coordinator — support workers do not edit the roster.</p>}
         {canWrite && <ClockedInNow />}
         <div className="flex flex-wrap gap-3">
-          <select className="input !w-auto" aria-label="Filter by worker" value={rosterWorker} onChange={(e)=>setRosterWorker(e.target.value)}>
-            <option value="all">All workers</option><option value="unassigned">Unassigned</option>
-            {members.map((m)=><option key={m.user_id} value={m.user_id}>{m.name}</option>)}
-          </select>
+          {!isSupportWorker && (
+            <select className="input !w-auto" aria-label="Filter by worker" value={rosterWorker} onChange={(e)=>setRosterWorker(e.target.value)}>
+              <option value="all">All workers</option><option value="unassigned">Unassigned</option>
+              {members.map((m)=><option key={m.user_id} value={m.user_id}>{m.name}</option>)}
+            </select>)}
           <select className="input !w-auto" aria-label="Filter by participant" value={rosterParticipant} onChange={(e)=>setRosterParticipant(e.target.value)}>
-            <option value="all">All participants</option>
+            <option value="all">{isSupportWorker ? 'My assigned participants' : 'All participants'}</option>
             {participants.map((x)=><option key={x.id} value={x.id}>{x.display_name}</option>)}
           </select>
           <select className="input !w-auto" aria-label="Filter by status" value={rosterStatus} onChange={(e)=>setRosterStatus(e.target.value)}>
@@ -1893,7 +2070,7 @@ export default function App() {
         {(() => {
           const pool = shifts.filter((x) => /cover/i.test(x.status) || !x.worker_id)
             .filter((x) => new Date(x.ends_at) >= new Date()).sort((a,b)=>a.starts_at.localeCompare(b.starts_at))
-          return pool.length ? (
+          return !isSupportWorker && pool.length ? (
             <div className="card p-5" style={{ borderColor: '#ef4444' }}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="font-extrabold text-lg flex items-center gap-2"><TriangleAlert size={20} color="#dc2626" />Cover-needed pool ({pool.length})</h2>
@@ -2416,8 +2593,8 @@ export default function App() {
   // ---- Wave 1 detail pages ----
   function ParticipantDetailPage() {
     const [tab, setTab] = useState('overview')
-    const p: any = participants.find((x) => x.id === selParticipant) ?? participants[0]
-    if (!p) return <Empty title="No participant selected" sub="Pick a participant from People → Participants." />
+    const p: any = participants.find((x) => x.id === selParticipant) ?? (isSupportWorker ? null : participants[0])
+    if (!p) return <Empty title={isSupportWorker ? 'Participant not assigned to you' : 'No participant selected'} sub={isSupportWorker ? 'Support workers can only open participants assigned to their shifts.' : 'Pick a participant from People → Participants.'} />
     const ecoP: any = demo ? ecoParticipants.find((x) => x.id === p.id) : null
     const pShifts = shifts.filter((x) => x.participant_id === p.id).sort((a,b)=>b.starts_at.localeCompare(a.starts_at))
     const pIncidents = incidents.filter((x) => x.participant_id === p.id)
@@ -2428,7 +2605,12 @@ export default function App() {
     const meds: any[] = demo ? demoMedications.filter((m) => m.participant_id === p.id) : []
     const budget = ecoP?.funding_budget ?? 0, used = ecoP?.funding_used ?? 0
     const util = budget ? Math.round((used / budget) * 100) : 0
-    const tabs = [
+    const tabs = isSupportWorker ? [
+      { id:'overview',label:'Care & Support' },{ id:'goals',label:'Goals',badge:goals.length },
+      { id:'risks',label:'Risks & Behaviour',badge:risks.length },{ id:'shifts',label:'My Shifts',badge:pShifts.length },
+      { id:'incidents',label:'Incidents',badge:pIncidents.length },
+      { id:'documents',label:'Plans & Documents',badge:docs.length },
+    ] : [
       { id:'overview',label:'Overview' },{ id:'goals',label:'Goals & Plan',badge:goals.length },
       { id:'risks',label:'Risks & Safety',badge:risks.length },{ id:'shifts',label:'Shifts',badge:pShifts.length },
       { id:'incidents',label:'Incidents',badge:pIncidents.length },{ id:'funding',label:'Funding' },
@@ -2439,11 +2621,11 @@ export default function App() {
         <Breadcrumbs items={[{label:'People',onClick:()=>go('participants')},{label:'Participants',onClick:()=>go('participants')},{label:p.display_name}]} />
         <Hero gradient={HEROES.default} eyebrow={`${sectorLabel(p.sector)} · ${currentOrg?.name ?? ''}${demo?' · DEMO':''}`}
           title={p.display_name} subtitle={p.goal ?? ecoP?.goal ?? 'Participant profile'}
-          stats={[{label:'Risk',value:cap(p.risk_level??'low')},{label:'Upcoming shifts',value:pShifts.filter((x:Shift)=>new Date(x.ends_at)>=new Date()).length},{label:'Open incidents',value:pIncidents.filter((x:Incident)=>x.status==='open').length},{label:'Funding used',value:budget?`${util}%`:'—'}]} />
+          stats={[{label:'Risk',value:cap(p.risk_level??'low')},{label:'Upcoming shifts',value:pShifts.filter((x:Shift)=>new Date(x.ends_at)>=new Date()).length},{label:'Open incidents',value:pIncidents.filter((x:Incident)=>x.status==='open').length},...(isSupportWorker ? [{label:'Assigned to you',value:'Yes'}] : [{label:'Funding used',value:budget?`${util}%`:'—'}])]} />
         <div className="flex flex-wrap gap-2">
           <Badge text={`${cap(p.risk_level??'low')} risk`} tone={riskTone(p.risk_level)} />
           <Badge text={cap(p.status??'active')} tone={statusTone(p.status??'active')} />
-          {ecoP && <Badge text={ecoP.funding_type} tone="blue" />}
+          {ecoP && !isSupportWorker && <Badge text={ecoP.funding_type} tone="blue" />}
           {ecoP && <Badge text={ecoP.suburb} tone="slate" />}
           <span className="flex-1" />
           <button className="btn-ghost" onClick={()=>go('participants')}>Back to participants</button>
@@ -2462,12 +2644,26 @@ export default function App() {
               <DetailRow label="Participant since" value={fmtDT(p.created_at)} />
             </InfoCard>
             <div className="space-y-5">
+              {isSupportWorker ? (
+                <InfoCard title="Allergies, emergency & handover">
+                  <DetailRow label="Allergies" value={ecoP?.allergies ?? p.allergies ?? 'Check emergency plan in First Aid Hub'} />
+                  <DetailRow label="Emergency plan" value={docs.find((d:any)=>/emergency|first aid|action plan/i.test(`${d.title} ${d.category}`))?.title ?? 'Open First Aid Hub for the assigned emergency plan'} />
+                  <DetailRow label="Behaviour strategies" value={ecoP?.behaviour_strategies ?? 'See Risks & Behaviour tab and behaviour support plan'} />
+                  <DetailRow label="Authorised medication" value={meds.length ? meds.map((m:any)=>`${m.medication} ${m.dose}`).join('; ') : 'No authorised medication chart shown — check eMAR before administering'} />
+                  <div className="flex flex-wrap gap-2 mt-4">
+                    <button className="btn-ghost !py-2" onClick={()=>go('first-aid-hub')}>First Aid Hub</button>
+                    <button className="btn-ghost !py-2" onClick={()=>go('emar')}>eMAR</button>
+                    <button className="btn-ghost !py-2" onClick={()=>go('voice-notes')}>Handover / progress note</button>
+                    <button className="btn-ghost !py-2" onClick={()=>go('behaviour-centre')}>Behaviour support</button>
+                  </div>
+                </InfoCard>
+              ) : (
               <InfoCard title="Funding snapshot">
                 {budget ? <><div className="flex items-center gap-4"><ProgressRing value={util} label="used" />
                   <div className="text-sm"><b>{money(used)}</b> of {money(budget)}<br/><span style={{color:'var(--muted)'}}>{ecoP.funding_type}</span></div></div>
                   <ProgressBar value={util} tone={util>85?'red':util>65?'amber':'green'} showLabel /></>
                 : <p className="text-sm" style={{color:'var(--muted)'}}>No live funding plan linked yet. Funding plans arrive with the Money module; demo mode shows the full picture.</p>}
-              </InfoCard>
+              </InfoCard>)}
               <InfoCard title="Next shift">
                 {pShifts.find((x:Shift)=>new Date(x.ends_at)>=new Date())
                   ? <ShiftRow s={pShifts.find((x:Shift)=>new Date(x.ends_at)>=new Date())!} />
@@ -2504,7 +2700,7 @@ export default function App() {
         )}
         {tab==='shifts' && <div className="card p-5">{pShifts.length?pShifts.slice(0,20).map((x:Shift)=><ShiftRow key={x.id} s={x}/>):<p className="text-sm" style={{color:'var(--muted)'}}>No shifts yet.</p>}</div>}
         {tab==='incidents' && <div className="card p-5">{pIncidents.length?pIncidents.map((x:Incident)=><button key={x.id} className="w-full text-left" onClick={()=>openIncident(x.id)}><IncidentRow i={x}/></button>):<p className="text-sm" style={{color:'var(--muted)'}}>No incidents — good news.</p>}</div>}
-        {tab==='funding' && (
+        {tab==='funding' && !isSupportWorker && (
           <div className="grid lg:grid-cols-2 gap-5">
             <InfoCard title="Plan budget">
               {budget ? <><DetailRow label="Funding type" value={ecoP.funding_type} /><DetailRow label="Budget" value={money(budget)} />
@@ -2524,7 +2720,7 @@ export default function App() {
             <div className="text-sm mt-1" style={{color:'var(--muted)'}}>{d.category} · {d.owner} · {d.size_kb} KB · Updated {fmtDT(d.updated_at)}</div>
             <div className="mt-3"><Badge text={cap(d.status)} tone={statusTone(d.status)} /></div></div>))}</div>
           : <Empty title="No documents" sub="Support plans, consents and reports will live here with version history." />)}
-        {tab==='family' && (
+        {tab==='family' && !isSupportWorker && (
           <div className="grid lg:grid-cols-2 gap-5">
             <InfoCard title="Family contact (privacy-safe)">
               <DetailRow label="Primary contact" value={ecoP?.family_contact_role ?? 'Recorded in secure record'} />
@@ -2543,16 +2739,22 @@ export default function App() {
 
   function WorkerDetailPage() {
     const [tab, setTab] = useState('overview')
-    const m = members.find((x) => x.user_id === selWorker) ?? members[0]
+    const m = isSupportWorker
+      ? members.find((x) => x.user_id === effectiveUserId)
+      : members.find((x) => x.user_id === selWorker) ?? members[0]
     if (!m) return <Empty title="No worker selected" sub="Pick a worker from People → Workers." />
     const ecoW: any = demo ? ecoWorkers.find((x) => x.id === m.user_id) : null
     const creds: any[] = demo ? demoCredentials.filter((c) => c.worker_id === m.user_id)
       : (liveEco.credentials ?? []).filter((c:any)=>c.worker_id===m.user_id)
     const wShifts = shifts.filter((x) => x.worker_id === m.user_id).sort((a,b)=>b.starts_at.localeCompare(a.starts_at))
     const wClocks = clocks.filter((c) => c.worker_id === m.user_id)
-    const tabs = [{id:'overview',label:'Overview'},{id:'credentials',label:'Credentials',badge:creds.length},
-      {id:'availability',label:'Availability'},{id:'training',label:'Training'},
-      {id:'shifts',label:'Shifts & Clock',badge:wShifts.length},{id:'appraisals',label:'Appraisals'}]
+    const tabs = isSupportWorker
+      ? [{id:'overview',label:'My Profile'},{id:'credentials',label:'My Credentials',badge:creds.length},
+        {id:'availability',label:'Availability'},{id:'training',label:'Training'},
+        {id:'shifts',label:'My Shifts & Timesheets',badge:wShifts.length}]
+      : [{id:'overview',label:'Overview'},{id:'credentials',label:'Credentials',badge:creds.length},
+        {id:'availability',label:'Availability'},{id:'training',label:'Training'},
+        {id:'shifts',label:'Shifts & Clock',badge:wShifts.length},{id:'appraisals',label:'Appraisals'}]
     return (
       <div className="space-y-5">
         <Breadcrumbs items={[{label:'People',onClick:()=>go('workers')},{label:'Workers',onClick:()=>go('workers')},{label:m.name}]} />
@@ -2562,7 +2764,7 @@ export default function App() {
         <div className="flex flex-wrap gap-2">
           <Badge text={roleLabel(m.role)} tone="purple" /><Badge text={cap(m.status)} tone={statusTone(m.status)} />
           {openClocks.some((c)=>c.worker_id===m.user_id) && <Badge text="Clocked in now" tone="green" />}
-          <span className="flex-1" /><button className="btn-ghost" onClick={()=>go('workers')}>Back to workers</button>
+          <span className="flex-1" />{!isSupportWorker && <button className="btn-ghost" onClick={()=>go('workers')}>Back to workers</button>}
         </div>
         <Tabs tabs={tabs} active={tab} onChange={setTab} ariaLabel="Worker sections" />
         {tab==='overview' && <div className="grid lg:grid-cols-2 gap-5">
@@ -2606,7 +2808,7 @@ export default function App() {
             :<p className="text-sm" style={{color:'var(--muted)'}}>No clock records yet.</p>}
           </InfoCard>
         </div>}
-        {tab==='appraisals' && <div className="grid lg:grid-cols-2 gap-5">
+        {tab==='appraisals' && !isSupportWorker && <div className="grid lg:grid-cols-2 gap-5">
           <InfoCard title="Latest appraisal (demo)"><DetailRow label="Overall" value="Meets expectations — strong participant rapport" />
             <DetailRow label="Strengths" value="Reliability, de-escalation, note quality" />
             <DetailRow label="Development" value="Medication administration competency sign-off" />
@@ -2619,8 +2821,8 @@ export default function App() {
   }
 
   function IncidentDetailPage() {
-    const i: any = incidents.find((x) => x.id === selIncident) ?? incidents[0]
-    if (!i) return <Empty title="No incident selected" sub="Pick an incident from Safety & Compliance → Incidents." />
+    const i: any = incidents.find((x) => x.id === selIncident) ?? (isSupportWorker ? null : incidents[0])
+    if (!i) return <Empty title={isSupportWorker ? 'Incident not in your scope' : 'No incident selected'} sub={isSupportWorker ? 'Support workers can only open incidents for assigned participants or incidents they reported.' : 'Pick an incident from Safety & Compliance → Incidents.'} />
     const ecoI: any = demo ? ecoIncidents.find((x) => x.id === i.id) : null
     const followUps: any[] = ecoI?.follow_ups ?? (liveEco.incident_follow_ups ?? []).filter((f:any)=>f.incident_id===i.id)
       .map((f:any)=>({id:f.id,label:f.label,done:f.done,due_at:f.due_at,owner:memberName(f.owner_id)}))
@@ -2765,11 +2967,11 @@ export default function App() {
       incidents: ['developer', 'org_admin', 'coordinator', 'support_worker'],
       audit: ['developer', 'org_admin'],
       organisations: ['developer', 'org_admin'],
-      hubs: ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      ai: ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      hubs: ['developer', 'org_admin', 'coordinator'],
+      ai: ['developer', 'org_admin', 'coordinator'],
       design: ['developer', 'org_admin'], api: ['developer', 'org_admin'],
       'alerts-centre': ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      'family-portal': [...APP_ROLES], 'voice-notes': ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      'family-portal': ['developer', 'org_admin', 'coordinator', 'participant', 'family'], 'voice-notes': ['developer', 'org_admin', 'coordinator', 'support_worker'],
       uploads: [...APP_ROLES], 'calendar-sync': [...APP_ROLES], 'security-centre': [...APP_ROLES],
       'printable-reports': ['developer', 'org_admin', 'coordinator'],
       'availability-swaps': ['developer', 'org_admin', 'coordinator', 'support_worker'],
@@ -2779,12 +2981,15 @@ export default function App() {
       'medication-reference': ['developer', 'org_admin', 'coordinator', 'support_worker'],
     }
     const pageDef = pageById(page)
-    const pageAllowed = coreAllowed[page]
+    const baseAllowed = coreAllowed[page]
       ? coreAllowed[page].includes(myRole)
       : pageDef ? roleAllowed(pageDef.roles, pageDef.id)
       : ['ParticipantDetail', 'WorkerDetail', 'IncidentDetail'].includes(page)
         ? ['developer', 'org_admin', 'coordinator', 'support_worker'].includes(myRole)
         : true
+    const pageAllowed = isSupportWorker
+      ? baseAllowed && supportWorkerCanOpen(page)
+      : baseAllowed
     if (!pageAllowed) {
       return (
         <div className="space-y-5">
@@ -2799,14 +3004,36 @@ export default function App() {
         </div>
       )
     }
+    if (billing?.connected && billingSubscription && page !== 'Billing' && page !== 'Pricing' &&
+        !planAllowsPage(billingSubscription.plan, page)) {
+      return (
+        <div className="space-y-5">
+          <div className="card p-6" role="alert" style={{ borderColor: '#f59e0b' }}>
+            <h2 className="font-extrabold text-lg">This feature needs a higher ForgeSync plan</h2>
+            <p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>
+              Your organisation is on the {billingSubscription.plan} plan. Safety tools, your roster,
+              clock in/out, incidents, First Aid and Medication Reference stay available.
+              {isAdmin ? ' Upgrade in Billing to unlock this area.' : ' Ask your organisation admin about upgrading.'}
+            </p>
+            <div className="flex flex-wrap gap-2 mt-4">
+              {isAdmin && <button className="btn-primary" onClick={() => setPage('Billing')}>Open Billing</button>}
+              <button className="btn-ghost" onClick={() => setPage('dashboard')}>Go to dashboard</button>
+            </div>
+          </div>
+          <RoleHome />
+        </div>
+      )
+    }
     const careCtx = {
-      demo, toast, orgId: currentOrg?.id, orgName: currentOrg?.name, userId: myUserId,
-      userName, userEmail: live ? session!.user.email ?? '' : 'demo@forgesync.local',
-      role: myRole, canWrite, isAdmin, go,
+      demo, toast, orgId: currentOrg?.id, orgName: currentOrg?.name, userId: effectiveUserId,
+      userName, userEmail: effectiveUserEmail,
+      actualUserId, actualUserName, actualUserEmail, actualRole,
+      role: myRole, canWrite, canWorkerWrite, readOnly: readOnlyPreview, isAdmin, go,
+      assignedParticipantIds: assignedIds, personScope: myPersonScope,
       notifications, audit, incidents,
       orgs: myOrgs.map((o) => ({ id: o.id, name: o.name })),
-      members: members.map((m) => ({ id: m.id, name: m.name, email: m.email, role: m.role, status: m.status })),
-      onSwitchOrg: (id: string) => { setOrgId(id); toast('success', 'Organisation switched — data is fully isolated per organisation.') },
+      members: members.map((m) => ({ id: m.id, user_id: m.user_id, name: m.name, email: m.email, role: m.role, status: m.status })),
+      onSwitchOrg: (id: string) => { if (readOnlyPreview) { toast('error', 'Exit preview before switching organisation.'); return } setOrgId(id); toast('success', 'Organisation switched — data is fully isolated per organisation.') },
       onSignOut: signOut,
       onPreviewAs: startPreview,
       shifts: shifts.map((x) => ({
@@ -2861,6 +3088,11 @@ export default function App() {
       case 'access-matrix': return <AccessMatrixPage {...careCtx} />
       case 'first-aid-hub': return <FirstAidHubPage {...careCtx} />
       case 'medication-reference': return <MedicationReferencePage {...careCtx} />
+      case 'Billing': return (
+        <BillingPage demo={demo} orgId={currentOrg?.id} orgName={currentOrg?.name}
+          accessToken={live ? session?.access_token : undefined} go={go} toast={toast} />
+      )
+      case 'Pricing': return <PricingPage demo={demo} toast={toast} orgId={currentOrg?.id} orgName={currentOrg?.name} role={myRole} accessToken={live ? session?.access_token : undefined} go={go} />
       case 'WorkerDetail': return <WorkerDetailPage />
       case 'IncidentDetail': return <IncidentDetailPage />
       default: {
@@ -2880,9 +3112,31 @@ export default function App() {
           if (alias === 'design') return <DesignPage />
           if (alias === 'api') return <ApiPage />
           if (alias === 'my-shifts') return <MyShiftsPage />
+          if (alias === 'billing') return (
+            <BillingPage demo={demo} orgId={currentOrg?.id} orgName={currentOrg?.name}
+              accessToken={live ? session?.access_token : undefined} go={go} toast={toast} />
+          )
+          if (alias === 'pricing') return <PricingPage demo={demo} toast={toast} orgId={currentOrg?.id} orgName={currentOrg?.name} role={myRole} accessToken={live ? session?.access_token : undefined} go={go} />
+          if (alias === 'behaviour-centre') return <BehaviourCentrePage {...careCtx} />
+          if (alias === 'emar') return <MedicationCentrePage {...careCtx} />
+          if (alias === 'offline') return <OfflineCentrePage {...careCtx} />
+          if (alias === 'accessibility') return <AccessibilityCentrePage {...careCtx} />
+          if (alias === 'alerts-centre') return <AlertsCentrePage {...careCtx} />
+          if (alias === 'voice-notes') return <VoiceNotesPage {...careCtx} />
+          if (alias === 'uploads') return <UploadsPage {...careCtx} />
+          if (alias === 'calendar-sync') return <CalendarSyncPage {...careCtx} />
+          if (alias === 'security-centre') return <SecurityCentrePage {...careCtx} />
+          if (alias === 'availability-swaps') return <AvailabilityPage {...careCtx} />
+          if (alias === 'mileage-expenses') return <ExpensesPage {...careCtx} />
+          if (alias === 'first-aid-hub') return <FirstAidHubPage {...careCtx} />
+          if (alias === 'medication-reference') return <MedicationReferencePage {...careCtx} />
+          if (alias === 'family-portal') return <FamilyPortalPage {...careCtx} />
         }
         if (def) return (
           <GenericPage def={def} orgId={currentOrg?.id} orgName={currentOrg?.name} demo={demo}
+            role={myRole} effectiveUserId={effectiveUserId} effectiveUserName={userName}
+            assignedParticipantIds={assignedIds} readOnly={readOnlyPreview}
+            canCreate={canWrite}
             liveCounts={{ participants: participants.length, workers: members.length, shifts: shifts.length,
               incidents: incidents.length, notifications: notifications.length, audit: audit.length,
               organisations: myOrgs.length, invites: pendingInvitations.length, clocks: openClocks.length }}
@@ -2896,7 +3150,7 @@ export default function App() {
   // ---- signed-out auth screen ----
   if (!isMockMode && authReady && !session && !demoMode) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
+      <div className="min-h-screen flex flex-col items-center justify-center p-4">
         <div className="w-full max-w-4xl grid md:grid-cols-2 rounded-[28px] overflow-hidden" style={{ boxShadow: '0 30px 80px rgba(15,42,90,.25)' }}>
           <div className="p-8 sm:p-10 text-white flex flex-col justify-between min-h-[280px]" style={{ background: 'linear-gradient(150deg,#172554,#2563eb 55%,#06b6d4)' }}>
             <div className="flex items-center gap-3">
@@ -2972,8 +3226,18 @@ export default function App() {
             <button className="btn-ghost w-full mt-3" onClick={() => { localStorage.setItem('fs-demo-mode', '1'); setDemoMode(true) }}>
               Explore the demo instead (no account)
             </button>
+            <button className="btn-ghost w-full mt-3" onClick={() => setShowPricing((v) => !v)} aria-expanded={showPricing}>
+              {showPricing ? 'Hide pricing' : 'View pricing'}
+            </button>
           </div>
         </div>
+        {showPricing && (
+          <div className="w-full max-w-6xl mt-6">
+            <Suspense fallback={<div className="skeleton h-64" />}>
+              <PricingPage demo={false} toast={toast} go={() => {}} publicView onSignIn={() => setShowPricing(false)} />
+            </Suspense>
+          </div>
+        )}
         <Toasts toasts={toasts} />
       </div>
     )
@@ -2982,6 +3246,9 @@ export default function App() {
   // Default-deny for participant/family: only pages explicitly shared with
   // them (plus their home/notifications/accessibility) are visible or openable.
   const roleAllowed = (roles?: string[], id?: string) => {
+    if (isSupportWorker) {
+      return supportWorkerCanOpen(id ?? '') && (!roles || roles.includes(myRole))
+    }
     if (['participant', 'family'].includes(myRole)) {
       return !!roles?.includes(myRole) ||
         ['Home', 'FamilyDashboard', 'NotificationsCenter', 'AccessibilityCentre'].includes(id ?? '')
@@ -2989,10 +3256,24 @@ export default function App() {
     return !roles || roles.includes(myRole)
   }
   const visiblePages = PAGES.filter((d) => roleAllowed(d.roles, d.id))
-  const visibleNav = PAGE_GROUPS.map((group) => ({
-    group,
-    items: visiblePages.filter((d) => d.group === group),
-  })).filter((g) => g.items.length > 0)
+  const supportGroup = (id: string) =>
+    ['Home', 'WorkerDashboard', 'NotificationsCenter', 'Announcements', 'AlertsCentre'].includes(id) ? 'Today'
+    : ['MyShifts', 'ClockInOutPage', 'ShiftDetails', 'ShiftNotes', 'TaskManagement', 'Messages',
+       'VoiceNotes', 'CalendarSync', 'OfflineWorkerMode', 'OfflineSyncQueue', 'MobileWorkerApp'].includes(id) ? 'My work'
+    : ['WorkerParticipants', 'GoalsTracking', 'TransportBookings', 'PhysicalTagScan'].includes(id) ? 'People I support'
+    : ['WorkerIncidents', 'RiskAssessments', 'EmergencyPlans', 'MedicationManagement', 'MedicationEMAR',
+       'BehaviourSupportCentre', 'DuressAlarm', 'FirstAidHub', 'MedicationReference', 'Maintenance'].includes(id) ? 'Safety'
+    : ['Training', 'TrainingCertificates', 'WorkerInduction', 'WorkerCredentials'].includes(id) ? 'Learning'
+    : 'Account'
+  const visibleNav = isSupportWorker
+    ? ['Today', 'My work', 'People I support', 'Safety', 'Learning', 'Account'].map((group) => ({
+        group,
+        items: visiblePages.filter((d) => supportGroup(d.id) === group),
+      })).filter((g) => g.items.length > 0)
+    : PAGE_GROUPS.map((group) => ({
+        group,
+        items: visiblePages.filter((d) => d.group === group),
+      })).filter((g) => g.items.length > 0)
   const pageTarget = (d: (typeof PAGES)[number]) => d.bespoke ?? d.id
   const isActivePage = (d: (typeof PAGES)[number]) => page === d.id || page === d.bespoke
   const paletteQueryLc = paletteQuery.toLowerCase()
@@ -3034,12 +3315,12 @@ export default function App() {
             {live
               ? <span className="badge" style={{ background: '#dcfce7', color: '#15803d' }}>● LIVE</span>
               : <span className="badge" style={{ background: '#fef3c7', color: '#b45309' }}>● DEMO DATA</span>}
-            <span className="text-[12px] text-white/75 font-medium truncate">{live ? session!.user.email : 'Sample data only'}</span>
+            <span className="text-[12px] text-white/75 font-medium truncate">{readOnlyPreview ? `Previewing ${userName}` : live ? session!.user.email : 'Sample data only'}</span>
           </div>
           {myOrgs.length > 0 && (
             <div className="mt-3.5">
               <label className="text-[11px] font-bold uppercase tracking-wider text-white/65">Organisation</label>
-              <select value={currentOrg?.id ?? ''} onChange={(e) => setOrgId(e.target.value)}
+              <select value={currentOrg?.id ?? ''} disabled={readOnlyPreview} onChange={(e) => setOrgId(e.target.value)}
                 className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm font-semibold text-white border border-white/25 bg-white/15">
                 {myOrgs.map((o) => <option key={o.id} value={o.id} className="text-slate-900">{o.name}</option>)}
               </select>
@@ -3105,7 +3386,7 @@ export default function App() {
         <div className="p-4 border-t border-white/15">
           <div className="px-2 pb-2">
             <div className="font-bold text-sm truncate">{userName}{demo ? ' · Demo' : ''}</div>
-            <div className="text-[12px] text-white/70 truncate">{live ? session!.user.email : 'Sample data only'}</div>
+            <div className="text-[12px] text-white/70 truncate">{effectiveUserEmail}</div>
             <div className="text-[12px] text-white/70">{currentOrg?.name ?? 'No organisation'} · {roleLabel(myRole || 'member')}</div>
           </div>
           <button className="nav-item" onClick={() => go('security-centre')}><KeyRound size={18} />Account &amp; security · MFA</button>
@@ -3160,7 +3441,7 @@ export default function App() {
               aria-label="Account, security and two-factor">
               <div className="font-bold text-sm max-w-[110px] sm:max-w-[170px] truncate">{userName}</div>
               <div className="text-[12px] text-white/75 truncate max-w-[110px] sm:max-w-[170px]">
-                {roleLabel(myRole || 'member')}{demo ? ' · Demo' : ''}{live ? ` · ${session!.user.email}` : ''}
+                {roleLabel(myRole || 'member')}{demo ? ' · Demo' : ''}{readOnlyPreview ? ' · Read-only preview' : live ? ` · ${session!.user.email}` : ''}
               </div>
             </button>
           </div>
@@ -3183,6 +3464,25 @@ export default function App() {
           </div>
         )}
 
+        {isAdmin && billing && !billing.connected && (
+          <div className="mx-3 mt-3 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3 text-sm font-semibold"
+            role="status" style={{ background: '#fef3c7', color: '#92400e', border: '2px solid #f59e0b' }}>
+            <span className="flex-1 min-w-[200px]">
+              Stripe billing is not connected — no charges can be made. Connect Stripe and add the
+              encrypted secrets to start paid subscriptions.
+            </span>
+            <button className="btn-primary !py-2" onClick={() => go('Billing')}>Billing setup</button>
+          </div>
+        )}
+        {billing?.connected && ['trial', 'grace', 'read_only'].includes(billingAccess.state) && (
+          <div className="mx-3 mt-3 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3 text-sm font-semibold"
+            role="status" style={{ background: billingAccess.state === 'trial' ? '#dbeafe' : '#fee2e2',
+              color: billingAccess.state === 'trial' ? '#1e40af' : '#991b1b',
+              border: `2px solid ${billingAccess.state === 'trial' ? '#3b82f6' : '#ef4444'}` }}>
+            <span className="flex-1 min-w-[200px]">{billingAccess.label}. {billingAccess.detail}</span>
+            {isAdmin && <button className="btn-primary !py-2" onClick={() => go('Billing')}>Open Billing</button>}
+          </div>
+        )}
         <a href="#main-content" className="skip-link">Skip to main content</a>
         <main id="main-content" className={`p-4 sm:p-6 pb-28 lg:pb-6 max-w-[1420px] mx-auto w-full ${previewAs ? 'preview-readonly' : ''}`}
           onClickCapture={(e) => {
@@ -3190,7 +3490,7 @@ export default function App() {
             const t = (e.target as HTMLElement).closest('button,a,input,select,textarea')
             if (!t) return
             const label = (t.textContent ?? '').trim()
-            if (/save|approve|decline|delete|remove|send|submit|lodge|publish|invite|assign|sign|clock|upload|create|add |mark done|checked today|verify|enrol|unenrol/i.test(label)) {
+            if (!/expand|restore|close|exit preview|keep editing|discard changes/i.test(label) && /save|approve|decline|delete|remove|send|submit|lodge|publish|invite|assign|sign|clock|upload|create|add |mark|checked today|verify|enrol|unenrol|dismiss|advance|queue|sync|discard|export|download|copy|enable|set up|start review|reopen|checked|record|queue note/i.test(label)) {
               e.preventDefault(); e.stopPropagation()
               toast('error', 'Read-only preview — actions as this person/role are blocked. Exit preview to act as yourself.')
             }
@@ -3213,9 +3513,9 @@ export default function App() {
         style={{ background: 'linear-gradient(90deg,#1d4ed8,#2563eb 45%,#0891b2)', boxShadow: '0 16px 36px rgba(37,99,235,.4)' }}>
         {(myRole === 'support_worker'
           ? [['dashboard', LayoutDashboard, 'Home'], ['my-shifts', Clock3, 'My shifts'],
-             ['roster', CalendarRange, 'Roster'],
-             ['notifications', Bell, unread ? `Alerts ${unread}` : 'Alerts'],
-             ['ai', Sparkles, 'Forge AI']]
+             ['participants', Users, 'Participants'],
+             ['first-aid-hub', ShieldCheck, 'First Aid'],
+             ['notifications', Bell, unread ? `Alerts ${unread}` : 'Alerts']]
           : ['participant', 'family'].includes(myRole)
           ? [['dashboard', LayoutDashboard, 'Home'], ['FamilyDashboard', CalendarClock, 'Supports'],
              ['notifications', Bell, unread ? `Updates ${unread}` : 'Updates'],
@@ -3234,44 +3534,44 @@ export default function App() {
       </nav>
 
       {/* command palette */}
-      {paletteOpen && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center p-4 pt-[10vh]" role="dialog" aria-modal="true" aria-label="Command palette">
-          <button aria-label="Close search" className="absolute inset-0 bg-slate-950/55" onClick={() => setPaletteOpen(false)} />
-          <div className="modal-panel relative w-full max-w-lg rounded-3xl overflow-hidden" style={{ background: 'var(--surface)', color: 'var(--text)', boxShadow: '0 30px 70px rgba(0,0,0,.4)' }}>
-            <div className="flex items-center gap-3 px-5 py-4 border-b" style={{ borderColor: 'var(--border)' }}>
-              <Search size={19} color="#2563eb" />
-              <input ref={paletteRef} value={paletteQuery} onChange={(e) => setPaletteQuery(e.target.value)}
-                placeholder="Search pages, participants, workers, shifts, incidents…" className="flex-1 bg-transparent outline-none font-medium"
-                onKeyDown={(e) => { if (e.key === 'Enter') { if (paletteEntities[0]) { paletteEntities[0].act(); setPaletteOpen(false) } else if (palettePages[0]) go(pageTarget(palettePages[0])) } }} />
-              <kbd className="text-[11px] font-bold rounded-md px-1.5 py-0.5" style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}>ESC</kbd>
-            </div>
-            <div className="max-h-[55vh] overflow-y-auto p-2.5">
-              {!!paletteEntities.length && <div className="px-3.5 pt-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>Records</div>}
-              {paletteEntities.map((e) => (
-                <button key={e.key} onClick={() => { e.act(); setPaletteOpen(false) }}
-                  className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-2xl text-left hover:bg-blue-500/10">
-                  <span className="rounded-xl p-2" style={{ background: '#fef3c7' }}><Search size={18} color="#b45309" /></span>
-                  <span className="flex-1 min-w-0"><span className="block font-semibold truncate">{e.label}</span>
-                    <span className="block text-xs" style={{ color: 'var(--muted)' }}>{e.sub}</span></span>
-                </button>
-              ))}
-              {!!palettePages.length && <div className="px-3.5 pt-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>Pages ({PAGES.length})</div>}
-              {palettePages.map((n) => (
-                <button key={n.id} onClick={() => go(pageTarget(n))}
-                  className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-2xl text-left hover:bg-blue-500/10">
-                  <span className="rounded-xl p-2" style={{ background: '#dbeafe' }}><n.icon size={18} color="#2563eb" /></span>
-                  <span className="flex-1 font-semibold">{n.label}</span>
-                  <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>{n.group}</span>
-                </button>
-              ))}
-              {!palettePages.length && !paletteEntities.length && <p className="p-4 text-sm" style={{ color: 'var(--muted)' }}>No pages or records match “{paletteQuery}”.</p>}
-            </div>
-          </div>
+      <Dialogue open={paletteOpen} title="Search ForgeSync" size="medium"
+        onClose={() => setPaletteOpen(false)} initialFocus="first-field"
+        footer={<button className="btn-ghost" onClick={() => setPaletteOpen(false)}>Close</button>}>
+        <div className="flex items-center gap-3 pb-4 border-b" style={{ borderColor: 'var(--border)' }}>
+          <Search size={19} color="#2563eb" />
+          <input ref={paletteRef} value={paletteQuery} onChange={(e) => setPaletteQuery(e.target.value)}
+            placeholder={isSupportWorker
+              ? 'Search your shifts, assigned participants, incidents…'
+              : 'Search pages, participants, workers, shifts, incidents…'}
+            className="input flex-1" aria-label="Search ForgeSync"
+            onKeyDown={(e) => { if (e.key === 'Enter') { if (paletteEntities[0]) { paletteEntities[0].act(); setPaletteOpen(false) } else if (palettePages[0]) go(pageTarget(palettePages[0])) } }} />
+          <kbd className="text-[11px] font-bold rounded-md px-1.5 py-0.5" style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}>ESC</kbd>
         </div>
-      )}
+        <div className="pt-2">
+          {!!paletteEntities.length && <div className="px-3.5 pt-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>Records</div>}
+          {paletteEntities.map((e) => (
+            <button key={e.key} onClick={() => { e.act(); setPaletteOpen(false) }}
+              className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-2xl text-left hover:bg-blue-500/10">
+              <span className="rounded-xl p-2" style={{ background: '#fef3c7' }}><Search size={18} color="#b45309" /></span>
+              <span className="flex-1 min-w-0"><span className="block font-semibold truncate">{e.label}</span>
+                <span className="block text-xs" style={{ color: 'var(--muted)' }}>{e.sub}</span></span>
+            </button>
+          ))}
+          {!!palettePages.length && <div className="px-3.5 pt-2 pb-1 text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--muted)' }}>Pages</div>}
+          {palettePages.map((n) => (
+            <button key={n.id} onClick={() => go(pageTarget(n))}
+              className="w-full flex items-center gap-3.5 px-3.5 py-3 rounded-2xl text-left hover:bg-blue-500/10">
+              <span className="rounded-xl p-2" style={{ background: '#dbeafe' }}><n.icon size={18} color="#2563eb" /></span>
+              <span className="flex-1 font-semibold">{n.label}</span>
+              <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>{n.group}</span>
+            </button>
+          ))}
+          {!palettePages.length && !paletteEntities.length && <p className="p-4 text-sm" style={{ color: 'var(--muted)' }}>No pages or records match “{paletteQuery}”.</p>}
+        </div>
+      </Dialogue>
 
       {/* modals */}
-      {modal === 'participant' && (
+      {modal === 'participant' && canWrite && (
         <Modal title="Add participant" onClose={() => setModal(null)} footer={<>
           <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
           <button className="btn-primary" disabled={busy} onClick={addParticipant}>{busy ? 'Saving…' : 'Add participant'}</button>
@@ -3292,7 +3592,7 @@ export default function App() {
           </div>
         </Modal>
       )}
-      {modal === 'shift' && (
+      {modal === 'shift' && canWrite && (
         <Modal title="Add shift" onClose={() => setModal(null)} footer={<>
           <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
           <button className="btn-primary" disabled={busy} onClick={addShift}>{busy ? 'Saving…' : 'Add shift'}</button>
@@ -3329,7 +3629,7 @@ export default function App() {
           </div>
         </Modal>
       )}
-      {modal === 'incident' && (
+      {modal === 'incident' && (canWrite || canWorkerWrite) && (
         <Modal title="Report incident" onClose={() => setModal(null)} footer={<>
           <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
           <button className="btn-primary" disabled={busy} onClick={reportIncident}>{busy ? 'Saving…' : 'Report incident'}</button>
@@ -3357,7 +3657,7 @@ export default function App() {
           </div>
         </Modal>
       )}
-      {modal === 'org' && (
+      {modal === 'org' && isAdmin && !readOnlyPreview && (
         <Modal title="Create organisation" onClose={() => setModal(null)} footer={<>
           <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
           <button className="btn-primary" disabled={busy} onClick={createOrganisation}>{busy ? 'Creating…' : 'Create organisation'}</button>
@@ -3377,7 +3677,7 @@ export default function App() {
       )}
 
 
-      {modal === 'invite' && (
+      {modal === 'invite' && canInvite && (
         <Modal title="Invite worker" onClose={() => setModal(null)} footer={createdInvite ? (
           <button className="btn-primary" onClick={() => setModal(null)}>Done</button>
         ) : (<>
@@ -3430,7 +3730,7 @@ export default function App() {
           )}
         </Modal>
       )}
-      {modal === 'remove-member' && memberToRemove && (
+      {modal === 'remove-member' && memberToRemove && isAdmin && !readOnlyPreview && (
         <Modal title={`Remove ${memberToRemove.name}?`} onClose={() => setModal(null)} footer={<>
           <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
           <button className="btn-primary" disabled={busy} onClick={() => removeMember(memberToRemove)}
@@ -3450,7 +3750,8 @@ export default function App() {
         footer={drawerShift && (
           <div className="flex flex-wrap gap-2 justify-end">
             {drawerShift.participant_id && <button className="btn-ghost" onClick={() => { const id = drawerShift.participant_id!; setDrawerShift(null); openParticipant(id) }}>Participant profile</button>}
-            {drawerShift.worker_id && <button className="btn-ghost" onClick={() => { const id = drawerShift.worker_id!; setDrawerShift(null); openWorker(id) }}>Worker profile</button>}
+            {drawerShift.worker_id && (!isSupportWorker || drawerShift.worker_id === effectiveUserId) && <button className="btn-ghost" onClick={() => { const id = drawerShift.worker_id!; setDrawerShift(null); openWorker(id) }}>Worker profile</button>}
+            {drawerShift.location && <a className="btn-ghost" href={directionsUrl(drawerShift.location) ?? undefined} target="_blank" rel="noreferrer">Directions</a>}
             <button className="btn-primary" onClick={() => setDrawerShift(null)}>Done</button>
           </div>
         )}>
@@ -3478,8 +3779,8 @@ export default function App() {
               )}
               {drawerShift.worker_id === myUserId && drawerShift.status !== 'completed' && (
                 openClockFor(drawerShift.id)
-                  ? <button className="btn-primary w-full" disabled={busy} onClick={() => clockOut(drawerShift)}><Square size={16}/>Clock out · {fmtElapsed(openClockFor(drawerShift.id)!.clock_in, nowMs)}</button>
-                  : <button className="btn-primary w-full" disabled={busy || !!myOpenClock} onClick={() => clockIn(drawerShift)}><Play size={16}/>Clock in</button>
+                  ? <button className="btn-primary w-full" disabled={busy || readOnlyPreview} onClick={() => clockOut(drawerShift)}><Square size={16}/>Clock out · {fmtElapsed(openClockFor(drawerShift.id)!.clock_in, nowMs)}</button>
+                  : <button className="btn-primary w-full" disabled={busy || !!myOpenClock || readOnlyPreview} onClick={() => clockIn(drawerShift)}><Play size={16}/>Clock in</button>
               )}
               <button className="btn-ghost w-full" onClick={() => { setDrawerShift(null); go('ShiftDetails') }}>Full shift details page <ArrowRight size={15}/></button>
             </div>
@@ -3494,7 +3795,7 @@ export default function App() {
 
 function Toasts({ toasts }: { toasts: Toast[] }) {
   return (
-    <div className="fixed bottom-4 right-4 z-[60] space-y-2.5 w-[calc(100%-2rem)] max-w-sm" aria-live="polite">
+    <div className="toast-stack fixed bottom-4 right-4 z-[60] space-y-2.5 w-[calc(100%-2rem)] max-w-sm" aria-live="polite">
       {toasts.map((t) => (
         <div key={t.id} className="toast rounded-2xl py-3.5 px-4 text-sm font-semibold text-white flex gap-2.5 items-start"
           style={{ background: t.kind === 'success' ? 'linear-gradient(90deg,#15803d,#16a34a)' : 'linear-gradient(90deg,#b91c1c,#dc2626)', boxShadow: '0 16px 36px rgba(0,0,0,.3)' }}>

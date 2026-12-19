@@ -144,8 +144,15 @@ export function downloadCSV(filename: string, rows: Record<string, string | numb
 /** Offline queue: actions captured without coverage, synced later by hand. */
 export interface QueuedAction { id: string; kind: string; label: string; at: string; payload: Record<string, string> }
 const QUEUE_KEY = 'fs-offline-queue'
-export const loadQueue = (): QueuedAction[] => { try { return JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '[]') } catch { return [] } }
-export const saveQueue = (q: QueuedAction[]) => localStorage.setItem(QUEUE_KEY, JSON.stringify(q))
-export function enqueue(kind: string, label: string, payload: Record<string, string> = {}) {
-  const q = loadQueue(); q.push({ id: crypto.randomUUID(), kind, label, at: new Date().toISOString(), payload }); saveQueue(q); return q
+const queueKey = (scope?: string) => scope ? `${QUEUE_KEY}:${scope}` : QUEUE_KEY
+export const loadQueue = (scope?: string): QueuedAction[] => {
+  try { return JSON.parse(localStorage.getItem(queueKey(scope)) ?? '[]') } catch { return [] }
+}
+export const saveQueue = (q: QueuedAction[], scope?: string) =>
+  localStorage.setItem(queueKey(scope), JSON.stringify(q))
+export function enqueue(kind: string, label: string, payload: Record<string, string> = {}, scope?: string) {
+  const q = loadQueue(scope)
+  q.push({ id: crypto.randomUUID(), kind, label, at: new Date().toISOString(), payload })
+  saveQueue(q, scope)
+  return q
 }
