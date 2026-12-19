@@ -279,31 +279,39 @@ async function handleAi(request, env) {
 
 // --- Stripe billing -------------------------------------------------------
 // Secrets live ONLY as encrypted Cloudflare Pages environment variables:
-// STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_<PLAN>_<INTERVAL>,
-// SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY. Never hardcode keys here.
+// STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, SUPABASE_URL,
+// SUPABASE_SERVICE_ROLE_KEY. Never hardcode keys here.
+// Stripe Price IDs are not secrets: TEST-mode IDs are defaults below and
+// are used only when STRIPE_SECRET_KEY is a test key (sk_test_...).
+// Live mode must set STRIPE_PRICE_<PLAN>_<INTERVAL> env vars, which
+// always override these defaults.
 // If anything required is absent, billing reports "not connected" and no
 // checkout, portal session or charge is attempted.
 
 const BILLING_PLANS = {
-  starter: { monthly: 'STRIPE_PRICE_STARTER_MONTHLY', annual: 'STRIPE_PRICE_STARTER_ANNUAL', monthlyAud: 49 },
-  growth: { monthly: 'STRIPE_PRICE_GROWTH_MONTHLY', annual: 'STRIPE_PRICE_GROWTH_ANNUAL', monthlyAud: 149 },
-  scale: { monthly: 'STRIPE_PRICE_SCALE_MONTHLY', annual: 'STRIPE_PRICE_SCALE_ANNUAL', monthlyAud: 349 },
+  starter: { monthly: 'STRIPE_PRICE_STARTER_MONTHLY', annual: 'STRIPE_PRICE_STARTER_ANNUAL', monthlyAud: 49,
+    testPrices: { monthly: 'price_1UoCK3RywCx4BRWqwBvAkPyt', annual: 'price_1UoCK5RywCx4BRWq6YCcJ8cd' } },
+  growth: { monthly: 'STRIPE_PRICE_GROWTH_MONTHLY', annual: 'STRIPE_PRICE_GROWTH_ANNUAL', monthlyAud: 149,
+    testPrices: { monthly: 'price_1UoCK6RywCx4BRWqLvPWpEB3', annual: 'price_1UoCK8RywCx4BRWq4WAfpvn1' } },
+  scale: { monthly: 'STRIPE_PRICE_SCALE_MONTHLY', annual: 'STRIPE_PRICE_SCALE_ANNUAL', monthlyAud: 349,
+    testPrices: { monthly: 'price_1UoCKARywCx4BRWqwXyhxg39', annual: 'price_1UoCKBRywCx4BRWqi2nZilG1' } },
 }
 const BILLING_TRIAL_DAYS = 14
 const BILLING_GRACE_DAYS = 7
 
 const envValue = (env, name) => (typeof env[name] === 'string' && env[name].trim() ? env[name].trim() : '')
 function billingConfig(env) {
-  const prices = {}
-  for (const [plan, cfg] of Object.entries(BILLING_PLANS)) {
-    prices[plan] = {
-      monthly: envValue(env, cfg.monthly),
-      annual: envValue(env, cfg.annual),
-    }
-  }
   const supabaseUrl = envValue(env, 'SUPABASE_URL').replace(/\/$/, '')
   const serviceKey = envValue(env, 'SUPABASE_SERVICE_ROLE_KEY')
   const stripeSecret = envValue(env, 'STRIPE_SECRET_KEY')
+  const testMode = stripeSecret.startsWith('sk_test_') || stripeSecret.startsWith('rk_test_')
+  const prices = {}
+  for (const [plan, cfg] of Object.entries(BILLING_PLANS)) {
+    prices[plan] = {
+      monthly: envValue(env, cfg.monthly) || (testMode ? cfg.testPrices.monthly : ''),
+      annual: envValue(env, cfg.annual) || (testMode ? cfg.testPrices.annual : ''),
+    }
+  }
   const webhookSecret = envValue(env, 'STRIPE_WEBHOOK_SECRET')
   const allPrices = Object.values(prices).every((p) => p.monthly && p.annual)
   return {
@@ -316,6 +324,7 @@ function billingConfig(env) {
         plan, { monthly: !!p.monthly, annual: !!p.annual },
       ])),
     },
+    testMode,
     connected: !!(stripeSecret && webhookSecret && supabaseUrl && serviceKey && allPrices),
   }
 }
@@ -326,7 +335,7 @@ function billingSetupList(cfg) {
   if (!cfg.configured.supabaseService) setup.push('Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY as encrypted Cloudflare Pages secrets.')
   for (const [plan, intervals] of Object.entries(cfg.configured.prices)) {
     for (const [interval, ok] of Object.entries(intervals)) {
-      if (!ok) setup.push(`Add STRIPE_PRICE_${plan.toUpperCase()}_${interval.toUpperCase()} from the Stripe product catalogue.`)
+      if (!ok) setup.push(`Add STRIPE_PRICE_${plan.toUpperCase()}_${interval.toUpperCase()} (live-mode Price ID; test-mode defaults are built in).`)
     }
   }
   if (!setup.length) setup.push('Apply migration 0011_stripe_billing.sql in Supabase if billing tables are missing.')

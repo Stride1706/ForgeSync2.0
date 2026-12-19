@@ -257,13 +257,30 @@ export function BillingPage(ctx: BillingCtx) {
           </p>
           <ol className="text-sm space-y-2 mt-4 list-decimal pl-5">
             <li>Create a Stripe account and complete business verification.</li>
-            <li>Create Starter, Growth and Scale products with monthly and annual AUD prices.</li>
-            <li>Add <code>STRIPE_SECRET_KEY</code>, <code>STRIPE_WEBHOOK_SECRET</code>, the six
-              <code> STRIPE_PRICE_…</code> IDs, <code>SUPABASE_URL</code> and
-              <code> SUPABASE_SERVICE_ROLE_KEY</code> as encrypted Cloudflare Pages secrets.</li>
+            <li>Starter, Growth and Scale test products/prices already exist — the test
+              Price IDs below are built in as defaults (Price IDs are not secrets) and are
+              used automatically with a test-mode secret key.</li>
+            <li>Add <code>STRIPE_SECRET_KEY</code> (test key first), <code>STRIPE_WEBHOOK_SECRET</code>,
+              <code> SUPABASE_URL</code> and <code> SUPABASE_SERVICE_ROLE_KEY</code> as encrypted
+              Cloudflare Pages secrets. For live mode also add the six live
+              <code> STRIPE_PRICE_…</code> IDs — they override the test defaults.</li>
             <li>Point a Stripe webhook to <code>/api/billing/webhook</code> for checkout, subscription and invoice events.</li>
             <li>Apply migration <code>0011_stripe_billing.sql</code> in Supabase, then reload this page.</li>
           </ol>
+          <div className="rounded-2xl p-4 mt-4 text-sm" style={{ background: 'var(--surface-2)' }}>
+            <b>Test-mode defaults already wired:</b>
+            <ul className="mt-1 space-y-1">
+              {BILLING_PLANS.map((plan) => (
+                <li key={plan.id}>
+                  {plan.name}: monthly <code>{plan.testStripePriceIds.monthly}</code> ·
+                  annual <code>{plan.testStripePriceIds.annual}</code>
+                  {plan.testPaymentLink
+                    ? <> · <a className="font-bold text-blue-600" href={plan.testPaymentLink} target="_blank" rel="noreferrer">test payment link</a></>
+                    : ' · test payment link not created yet'}
+                </li>
+              ))}
+            </ul>
+          </div>
           {!!status?.setup.length && (
             <div className="rounded-2xl p-4 mt-4 text-sm" style={{ background: 'var(--surface-2)' }}>
               <b>Still needed:</b>

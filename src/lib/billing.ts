@@ -1,6 +1,9 @@
-// ForgeSync paid plans. Prices shown here are the product catalogue;
-// Stripe Price IDs and keys live only in Cloudflare environment secrets.
-// Nothing in this file can charge anyone.
+// ForgeSync paid plans. Prices shown here are the product catalogue.
+// Stripe Price IDs are not secrets, so the TEST-mode IDs are recorded
+// below as setup defaults. Secret/webhook keys live only in encrypted
+// Cloudflare environment secrets — never here. Nothing in this file
+// can charge anyone; checkout is created server-side in _worker.js,
+// which only falls back to these IDs with a test-mode secret key.
 
 export type BillingPlanId = 'starter' | 'growth' | 'scale'
 export type BillingInterval = 'monthly' | 'annual'
@@ -13,6 +16,12 @@ export interface BillingPlan {
   blurb: string
   features: string[]
   limits: string
+  /** Stripe TEST-mode Price IDs (not secrets). Live IDs override via
+   *  STRIPE_PRICE_<PLAN>_<INTERVAL> Cloudflare environment variables. */
+  testStripePriceIds: Record<BillingInterval, string>
+  /** Stripe TEST Payment Link URL, once created in the Dashboard.
+   *  Empty = not created yet; never invent a link. */
+  testPaymentLink: string
 }
 
 export const BILLING_PLANS: BillingPlan[] = [
@@ -31,6 +40,8 @@ export const BILLING_PLANS: BillingPlan[] = [
       'Offline worker mode and notifications',
     ],
     limits: 'Up to 15 active workers and 30 participants',
+    testStripePriceIds: { monthly: 'price_1UoCK3RywCx4BRWqwBvAkPyt', annual: 'price_1UoCK5RywCx4BRWq6YCcJ8cd' },
+    testPaymentLink: '',
   },
   {
     id: 'growth',
@@ -47,6 +58,8 @@ export const BILLING_PLANS: BillingPlan[] = [
       'Alerts, availability, swaps and mileage claims',
     ],
     limits: 'Up to 60 active workers and 150 participants',
+    testStripePriceIds: { monthly: 'price_1UoCK6RywCx4BRWqLvPWpEB3', annual: 'price_1UoCK8RywCx4BRWq4WAfpvn1' },
+    testPaymentLink: '',
   },
   {
     id: 'scale',
@@ -63,8 +76,14 @@ export const BILLING_PLANS: BillingPlan[] = [
       'Priority setup help',
     ],
     limits: 'Unlimited workers and participants',
+    testStripePriceIds: { monthly: 'price_1UoCKARywCx4BRWqwXyhxg39', annual: 'price_1UoCKBRywCx4BRWqi2nZilG1' },
+    testPaymentLink: '',
   },
 ]
+
+export const STRIPE_TEST_PRICE_IDS: Record<BillingPlanId, Record<BillingInterval, string>> =
+  Object.fromEntries(BILLING_PLANS.map((p) => [p.id, p.testStripePriceIds])) as
+  Record<BillingPlanId, Record<BillingInterval, string>>
 
 export const TRIAL_DAYS = 14
 export const GRACE_DAYS = 7

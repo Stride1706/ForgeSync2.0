@@ -77,22 +77,45 @@ period after payment failure, then read-only except safety tools
   RLS: org developer/admin read own org; no client writes; support
   workers/coordinators/family/participants read nothing
 
+### Stripe test catalogue (wired 19 Dec 2026)
+
+Price IDs are not secrets. These TEST-mode IDs are defaults in
+`src/lib/billing.ts` (`testStripePriceIds`) and `public/_worker.js`;
+the worker only falls back to them when `STRIPE_SECRET_KEY` is a test
+key (`sk_test_…`/`rk_test_…`). Live mode must set the
+`STRIPE_PRICE_<PLAN>_<INTERVAL>` env vars, which always override.
+
+| Plan | Monthly (AUD) | Annual (AUD) |
+|---|---|---|
+| Starter | $49 — `price_1UoCK3RywCx4BRWqwBvAkPyt` | $490 — `price_1UoCK5RywCx4BRWq6YCcJ8cd` |
+| Growth | $149 — `price_1UoCK6RywCx4BRWqLvPWpEB3` | $1,490 — `price_1UoCK8RywCx4BRWq4WAfpvn1` |
+| Scale | $349 — `price_1UoCKARywCx4BRWqwXyhxg39` | $3,490 — `price_1UoCKBRywCx4BRWqi2nZilG1` |
+
+Test Payment Links: not created/supplied yet (`testPaymentLink: ''`
+per plan in `src/lib/billing.ts`). Create them in the Stripe Dashboard
+(test mode) from the prices above and paste each `https://buy.stripe.com/…`
+URL into that field; the Billing setup screen then shows the link.
+Do not invent a payment-link URL. Checkout inside ForgeSync does not
+need payment links — it uses the Price IDs server-side.
+
 ### Michael's setup (keys never in chat or code)
 
-1. Create/connect the Stripe account himself; create Starter/Growth/Scale
-   products with monthly + annual AUD prices.
+1. Stripe account connected (sandbox/test first); test products/prices
+   above already created. Activate the live account himself when ready
+   and recreate the catalogue in live mode for live Price IDs.
 2. Apply migrations 0005 → 0011 in Supabase SQL Editor in order; expose
    new tables in Data API settings.
 3. Add encrypted Cloudflare Pages secrets (names only):
    `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
-   `STRIPE_PRICE_STARTER_MONTHLY`, `STRIPE_PRICE_STARTER_ANNUAL`,
-   `STRIPE_PRICE_GROWTH_MONTHLY`, `STRIPE_PRICE_GROWTH_ANNUAL`,
-   `STRIPE_PRICE_SCALE_MONTHLY`, `STRIPE_PRICE_SCALE_ANNUAL`,
    `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
-4. In Stripe, add webhook endpoint `https://forgesync-rebuild.pages.dev/api/billing/webhook`
+   Live mode only, also: `STRIPE_PRICE_STARTER_MONTHLY`,
+   `STRIPE_PRICE_STARTER_ANNUAL`, `STRIPE_PRICE_GROWTH_MONTHLY`,
+   `STRIPE_PRICE_GROWTH_ANNUAL`, `STRIPE_PRICE_SCALE_MONTHLY`,
+   `STRIPE_PRICE_SCALE_ANNUAL`.
+4. In Stripe, add webhook endpoint `https://forgesync.pages.dev/api/billing/webhook`
    for checkout.session.completed, customer.subscription.* and invoice.*
    events; put its signing secret in `STRIPE_WEBHOOK_SECRET`.
-5. Until then Billing/Pricing clearly show **Stripe not connected** and no
-   checkout, portal session or charge is attempted.
+5. Until the secrets are set, Billing/Pricing clearly show **Stripe not
+   connected** and no checkout, portal session or charge is attempted.
 
 Billing never appears in the support-worker portal.
