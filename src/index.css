@@ -79,3 +79,12 @@ html,body{overflow-x:hidden}
   input,select,textarea{font-size:16px} /* prevents iOS focus zoom */
   .hero{border-radius:20px}
 }
+
+/* Read-only impersonation preview + print */
+.preview-readonly input,.preview-readonly textarea,.preview-readonly select{pointer-events:none;opacity:.75}
+@media print{
+  aside,header,nav,footer,.skip-link{display:none!important}
+  body{background:#fff!important}
+  main{padding:0!important;max-width:none!important}
+  .lg\:pl-\[288px\]{padding-left:0!important}
+}

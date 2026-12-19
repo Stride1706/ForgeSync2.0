@@ -7,7 +7,7 @@ import {
   Settings, KeyRound, Palette, Activity, Search, Sun, Moon, Menu, X, Plus, ChevronLeft,
   ChevronRight, LogOut, Flame, HeartHandshake, GraduationCap, Landmark, Brain, Baby,
   ShieldCheck, CheckCircle2, Send, UserPlus, Copy, Link2, Timer, Play, Square,
-  Trash2, Mail, ChevronDown, Megaphone, ArrowRight, type LucideIcon,
+  Trash2, Mail, ChevronDown, Megaphone, ArrowRight, Eye, type LucideIcon,
 } from 'lucide-react'
 import { supabase, isMockMode } from './lib/supabase'
 import {
@@ -33,6 +33,21 @@ const PipelinePage = lazy(() => import('./pages/CareCommand').then((m) => ({ def
 const OfflineCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.OfflineCentrePage })))
 const AccessibilityCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.AccessibilityCentrePage })))
 const IntegrationsCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.IntegrationsCentrePage })))
+const AlertsCentrePage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.AlertsCentrePage })))
+const FamilyPortalPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.FamilyPortalPage })))
+const VoiceNotesPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.VoiceNotesPage })))
+const UploadsPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.UploadsPage })))
+const CalendarSyncPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.CalendarSyncPage })))
+const SecurityCentrePage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.SecurityCentrePage })))
+const PrintablePage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.PrintablePage })))
+const AuditTrailPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.AuditTrailPage })))
+const AvailabilityPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.AvailabilityPage })))
+const ExpensesPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.ExpensesPage })))
+const OnboardingWizardPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.OnboardingWizardPage })))
+const CustomisationStudioPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.CustomisationStudioPage })))
+const AccessMatrixPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.AccessMatrixPage })))
+const FirstAidHubPage = lazy(() => import('./pages/FirstAid').then((m) => ({ default: m.FirstAidHubPage })))
+const MedicationReferencePage = lazy(() => import('./pages/FirstAid').then((m) => ({ default: m.MedicationReferencePage })))
 import {
   Tabs, ProgressBar, ProgressRing, Donut, BarChart, HBars, Timeline, Checklist,
   InfoCard, DetailRow, Drawer, Breadcrumbs, Avatar, SeverityMatrix, money,
@@ -300,9 +315,14 @@ export default function App() {
     [live, memberships, demoOrgs],
   )
   const currentOrg = myOrgs.find((o) => o.id === orgId) ?? myOrgs[0]
-  const myRole = live ? memberships.find((m) => m.organisation_id === currentOrg?.id && (m.status ?? 'active') === 'active')?.role ?? '' : demoRole
-  const canWrite = ['developer', 'org_admin', 'coordinator'].includes(myRole)
+  const actualRole = live ? memberships.find((m) => m.organisation_id === currentOrg?.id && (m.status ?? 'active') === 'active')?.role ?? '' : demoRole
+  // Admin read-only impersonation preview: view as a role/person, never act.
+  const [previewAs, setPreviewAs] = useState<{ role: string; person?: string } | null>(null)
+  const [previewAudit, setPreviewAudit] = useState<AuditRow[]>([])
+  const myRole = previewAs?.role ?? actualRole
+  const canWrite = !previewAs && ['developer', 'org_admin', 'coordinator'].includes(myRole)
   const isAdmin = ['developer', 'org_admin'].includes(myRole)
+  const actualIsAdmin = ['developer', 'org_admin'].includes(actualRole)
   const userName = live
     ? (session!.user.user_metadata?.full_name as string) || session!.user.email?.split('@')[0] || 'User'
     : 'Michael (Demo)'
@@ -321,7 +341,7 @@ export default function App() {
     [live, liveIncidents, demoIncidents, currentOrg?.id],
   )
   const notifications = live ? liveNotifications : demoNotifications
-  const audit = live ? liveAudit : (mockAudit as AuditRow[])
+  const audit = [...previewAudit, ...(live ? liveAudit : (mockAudit as AuditRow[]))]
   const unread = notifications.filter((n) => !n.read_at).length
   const members: Member[] = useMemo(
     () => (live ? liveMembers : demoMembers.filter((m) => m.organisation_id === currentOrg?.id)),
@@ -363,6 +383,25 @@ export default function App() {
   )
   const openIncidents = incidents.filter((i) => i.status === 'open').length
   const upcomingShifts = shifts.filter((s) => new Date(s.ends_at) >= new Date()).sort((a, b) => a.starts_at.localeCompare(b.starts_at))
+
+  function startPreview(role: string, person?: string) {
+    if (!actualIsAdmin && live) { toast('error', 'Only Developer / Org Admin can preview as another role.'); return }
+    setPreviewAs({ role, person })
+    setPreviewAudit((a) => [{ id: `preview-${Date.now()}`, actor: userName, action: 'preview.started',
+      entity: person ? `person:${person}` : `role:${role}`, risk: 'normal', created_at: new Date().toISOString() }, ...a])
+    setPage('dashboard')
+    toast('success', `Read-only preview as ${person ?? roleLabel(role)}. Actions are blocked; exit from the banner.`)
+  }
+  function exitPreview() {
+    setPreviewAudit((a) => [{ id: `preview-${Date.now()}`, actor: userName, action: 'preview.ended',
+      entity: previewAs?.person ? `person:${previewAs.person}` : `role:${previewAs?.role}`, risk: 'normal', created_at: new Date().toISOString() }, ...a])
+    setPreviewAs(null); setPage('access-matrix')
+  }
+  const signOut = async () => {
+    setPreviewAs(null)
+    if (live && supabase) await supabase.auth.signOut()
+    else setDemoMode(false)
+  }
 
   // ---- auth ----
   useEffect(() => {
@@ -476,7 +515,7 @@ export default function App() {
     finally { setBusy(false) }
   }
 
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signup')
+  const [authMode, setAuthMode] = useState<'signin' | 'signup' | 'forgot'>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
@@ -488,7 +527,7 @@ export default function App() {
     if (!sb) return
     setAuthError(''); setAuthNotice('')
     if (!/^\S+@\S+\.\S+$/.test(email)) { setAuthError('Enter a valid email address.'); return }
-    if (password.length < 6) { setAuthError('Password must be at least 6 characters.'); return }
+    if (authMode !== 'forgot' && password.length < 6) { setAuthError('Password must be at least 6 characters.'); return }
     setBusy(true)
     try {
       if (authMode === 'signup') {
@@ -498,6 +537,11 @@ export default function App() {
           setAuthNotice(`Account created for ${email}. Check your inbox and click the confirmation link, then come back and sign in.`)
           setAuthMode('signin')
         }
+      } else if (authMode === 'forgot') {
+        const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
+        if (error) throw new Error(error.message)
+        setAuthNotice(`If an account exists for ${email}, a password reset link is on its way. Check spam too.`)
+        setAuthMode('signin')
       } else {
         const { error } = await sb.auth.signInWithPassword({ email, password })
         if (error) throw new Error(error.message)
@@ -2716,6 +2760,15 @@ export default function App() {
       hubs: ['developer', 'org_admin', 'coordinator', 'support_worker'],
       ai: ['developer', 'org_admin', 'coordinator', 'support_worker'],
       design: ['developer', 'org_admin'], api: ['developer', 'org_admin'],
+      'alerts-centre': ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      'family-portal': [...APP_ROLES], 'voice-notes': ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      uploads: [...APP_ROLES], 'calendar-sync': [...APP_ROLES], 'security-centre': [...APP_ROLES],
+      'printable-reports': ['developer', 'org_admin', 'coordinator'],
+      'availability-swaps': ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      'mileage-expenses': ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      'onboarding-wizard': ['developer', 'org_admin'], 'customisation-studio': ['developer', 'org_admin'],
+      'access-matrix': ['developer', 'org_admin'], 'first-aid-hub': [...APP_ROLES],
+      'medication-reference': ['developer', 'org_admin', 'coordinator', 'support_worker'],
     }
     const pageDef = pageById(page)
     const pageAllowed = coreAllowed[page]
@@ -2739,7 +2792,15 @@ export default function App() {
       )
     }
     const careCtx = {
-      demo, toast, orgId: currentOrg?.id, userId: myUserId, canWrite,
+      demo, toast, orgId: currentOrg?.id, orgName: currentOrg?.name, userId: myUserId,
+      userName, userEmail: live ? session!.user.email ?? '' : 'demo@forgesync.local',
+      role: myRole, canWrite, isAdmin, go,
+      notifications, audit, incidents,
+      orgs: myOrgs.map((o) => ({ id: o.id, name: o.name })),
+      members: members.map((m) => ({ id: m.id, name: m.name, email: m.email, role: m.role, status: m.status })),
+      onSwitchOrg: (id: string) => { setOrgId(id); toast('success', 'Organisation switched — data is fully isolated per organisation.') },
+      onSignOut: signOut,
+      onPreviewAs: startPreview,
       shifts: shifts.map((x) => ({
         id: x.id, worker: x.worker_name ?? (x.worker_id ? memberName(x.worker_id) : undefined),
         worker_id: x.worker_id ?? null, participant: participantName(x.participant_id),
@@ -2750,7 +2811,7 @@ export default function App() {
         id: m.user_id, name: m.name, role: roleLabel(m.role),
         credentials: m.credentials, hours: m.hours,
       })),
-      participants: participants.map((x) => ({ id: x.id, name: x.display_name })),
+      participants: participants.map((x) => ({ id: x.id, name: x.display_name, goal: x.goal, risk: x.risk_level ?? undefined, notes: x.notes })),
     }
     switch (page) {
       case 'dashboard': return <><RoleHome />{['developer','org_admin','coordinator'].includes(myRole) && <div className="mt-5"><DashboardPage /></div>}</>
@@ -2760,7 +2821,7 @@ export default function App() {
       case 'workers': return <WorkersPage />
       case 'roster': return <RosterPage />
       case 'incidents': return <IncidentsPage />
-      case 'audit': return <AuditPage />
+      case 'audit': return <AuditTrailPage {...careCtx} />
       case 'organisations': return <OrganisationsPage />
       case 'hubs': return <HubsPage />
       case 'ai': return <AiPage />
@@ -2778,6 +2839,20 @@ export default function App() {
       case 'offline': return <OfflineCentrePage {...careCtx} />
       case 'accessibility': return <AccessibilityCentrePage {...careCtx} />
       case 'integrations': return <IntegrationsCentrePage {...careCtx} />
+      case 'alerts-centre': return <AlertsCentrePage {...careCtx} />
+      case 'family-portal': return <FamilyPortalPage {...careCtx} />
+      case 'voice-notes': return <VoiceNotesPage {...careCtx} />
+      case 'uploads': return <UploadsPage {...careCtx} />
+      case 'calendar-sync': return <CalendarSyncPage {...careCtx} />
+      case 'security-centre': return <SecurityCentrePage {...careCtx} />
+      case 'printable-reports': return <PrintablePage {...careCtx} />
+      case 'availability-swaps': return <AvailabilityPage {...careCtx} />
+      case 'mileage-expenses': return <ExpensesPage {...careCtx} />
+      case 'onboarding-wizard': return <OnboardingWizardPage {...careCtx} />
+      case 'customisation-studio': return <CustomisationStudioPage {...careCtx} />
+      case 'access-matrix': return <AccessMatrixPage {...careCtx} />
+      case 'first-aid-hub': return <FirstAidHubPage {...careCtx} />
+      case 'medication-reference': return <MedicationReferencePage {...careCtx} />
       case 'WorkerDetail': return <WorkerDetailPage />
       case 'IncidentDetail': return <IncidentDetailPage />
       default: {
@@ -2791,7 +2866,7 @@ export default function App() {
           if (alias === 'roster') return <RosterPage />
           if (alias === 'incidents') return <IncidentsPage />
           if (alias === 'notifications') return <NotificationsPage />
-          if (alias === 'audit') return <AuditPage />
+          if (alias === 'audit') return <AuditTrailPage {...careCtx} />
           if (alias === 'organisations') return <OrganisationsPage />
           if (alias === 'ai') return <AiPage />
           if (alias === 'design') return <DesignPage />
@@ -2832,9 +2907,11 @@ export default function App() {
             </div>
           </div>
           <div className="p-8 sm:p-10" style={{ background: 'var(--surface)' }}>
-            <h2 className="text-2xl font-black">{authMode === 'signup' ? 'Create your account' : 'Welcome back'}</h2>
+            <h2 className="text-2xl font-black">{authMode === 'signup' ? 'Create your account' : authMode === 'forgot' ? 'Reset your password' : 'Welcome back'}</h2>
             <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
-              {authMode === 'signup' ? 'An account alone gives no access — the organisation owner must invite or approve you and assign your role.' : 'Sign in. You only see organisations the owner has approved you for.'}
+              {authMode === 'signup' ? 'An account alone gives no access — the organisation owner must invite or approve you and assign your role.'
+                : authMode === 'forgot' ? 'Enter your account email and we will send a reset link.'
+                : 'Sign in. You only see organisations the owner has approved you for, with the role they assigned.'}
             </p>
             {!!inviteToken && (
               <div className="mt-4 rounded-2xl border border-violet-300 bg-violet-50 text-violet-800 p-4 text-sm font-medium">
@@ -2844,11 +2921,11 @@ export default function App() {
             {authError && <div className="mt-4 rounded-2xl border border-red-300 bg-red-50 text-red-700 p-4 text-sm font-medium">{authError}</div>}
             {authNotice && <div className="mt-4 rounded-2xl border border-emerald-300 bg-emerald-50 text-emerald-700 p-4 text-sm font-medium">{authNotice}</div>}
             <div className="flex gap-2 mt-6 p-1 rounded-2xl" style={{ background: 'var(--surface-2)' }}>
-              {(['signup', 'signin'] as const).map((m) => (
+              {(['signin', 'signup', 'forgot'] as const).map((m) => (
                 <button key={m} type="button" onClick={() => setAuthMode(m)}
                   className="flex-1 rounded-xl px-4 py-2.5 font-bold text-sm"
                   style={authMode === m ? { background: '#2563eb', color: '#fff' } : { color: 'var(--muted)' }}>
-                  {m === 'signup' ? 'Create account' : 'Sign in'}
+                  {m === 'signup' ? 'Create account' : m === 'forgot' ? 'Forgot password' : 'Sign in'}
                 </button>
               ))}
             </div>
@@ -2862,15 +2939,25 @@ export default function App() {
                 <input className="input" placeholder="you@example.com" type="email" required value={email}
                   onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
               </Field>
-              <Field label="Password">
-                <input className="input" placeholder="Minimum 6 characters" type="password" required minLength={6} value={password}
-                  onChange={(e) => setPassword(e.target.value)} autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} />
-              </Field>
+              {authMode !== 'forgot' && (
+                <Field label="Password">
+                  <input className="input" placeholder="Minimum 6 characters" type="password" required minLength={6} value={password}
+                    onChange={(e) => setPassword(e.target.value)} autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} />
+                </Field>
+              )}
               <button className="btn-primary w-full !py-3.5" disabled={busy}>
-                {busy ? 'Working…' : authMode === 'signup' ? 'Create account' : 'Sign in'}
+                {busy ? 'Working…' : authMode === 'signup' ? 'Create account' : authMode === 'forgot' ? 'Send reset link' : 'Sign in'}
               </button>
               {authMode === 'signup' && <p className="text-xs" style={{ color: 'var(--muted)' }}>You may get a confirmation email from Supabase — click the link, then sign in here.</p>}
             </form>
+            <div className="mt-5 rounded-2xl border p-4 text-sm" style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
+              <div className="font-extrabold">No open access — request access</div>
+              <p className="mt-1" style={{ color: 'var(--muted)' }}>
+                ForgeSync organisations are owner-approved. Create an account, then either accept an invite link
+                from the owner or request access with their organisation code. They approve you and assign your
+                role before you can see any data. New organisations are approved by the platform owner.
+              </p>
+            </div>
             <button className="btn-ghost w-full mt-4" onClick={() => setDemoMode(true)}>
               Explore the demo instead (no account)
             </button>
@@ -3001,8 +3088,14 @@ export default function App() {
           <div className="px-2.5 pt-4 text-[11px] text-white/45 font-semibold">{PAGES.length} pages · Wave 1 ecosystem</div>
         </nav>
         <div className="p-4 border-t border-white/15">
+          <div className="px-2 pb-2">
+            <div className="font-bold text-sm truncate">{userName}{demo ? ' · Demo' : ''}</div>
+            <div className="text-[12px] text-white/70 truncate">{live ? session!.user.email : 'Sample data only'}</div>
+            <div className="text-[12px] text-white/70">{currentOrg?.name ?? 'No organisation'} · {roleLabel(myRole || 'member')}</div>
+          </div>
+          <button className="nav-item" onClick={() => go('security-centre')}><KeyRound size={18} />Account &amp; security · MFA</button>
           {live ? (
-            <button className="nav-item" onClick={() => supabase?.auth.signOut()}><LogOut size={18} />Sign out</button>
+            <button className="nav-item" onClick={signOut}><LogOut size={18} />Sign out</button>
           ) : !isMockMode ? (
             <button className="nav-item" onClick={() => setDemoMode(false)}><LogOut size={18} />Exit demo · Sign in</button>
           ) : (
@@ -3048,15 +3141,45 @@ export default function App() {
           <div className="flex items-center gap-2.5 shrink-0">
             <div className="w-10 h-10 rounded-full flex items-center justify-center font-extrabold text-sm"
               style={{ background: 'linear-gradient(135deg,#f59e0b,#f97316)' }}>{initials(userName)}</div>
-            <div className="hidden xl:block leading-tight">
-              <div className="font-bold text-sm max-w-[150px] truncate">{userName}</div>
-              <div className="text-[12px] text-white/75">{roleLabel(myRole || 'member')}{demo ? ' · Demo' : ''}</div>
-            </div>
+            <button className="text-left leading-tight" onClick={() => go('security-centre')}
+              aria-label="Account, security and two-factor">
+              <div className="font-bold text-sm max-w-[110px] sm:max-w-[170px] truncate">{userName}</div>
+              <div className="text-[12px] text-white/75 truncate max-w-[110px] sm:max-w-[170px]">
+                {roleLabel(myRole || 'member')}{demo ? ' · Demo' : ''}{live ? ` · ${session!.user.email}` : ''}
+              </div>
+            </button>
           </div>
+          <button className="flex items-center gap-1.5 shrink-0 rounded-full px-3 py-2 text-sm font-bold border border-white/30"
+            style={{ background: 'rgba(255,255,255,.14)' }} onClick={signOut}
+            aria-label={live ? 'Sign out' : 'Exit demo and sign in'}>
+            <LogOut size={16} /><span className="hidden sm:inline">{live ? 'Sign out' : 'Sign in'}</span>
+          </button>
         </header>
+        {previewAs && (
+          <div className="mx-3 mt-3 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3 text-sm font-semibold"
+            role="alert" style={{ background: '#fef3c7', color: '#92400e', border: '2px solid #f59e0b' }}>
+            <Eye size={18} />
+            <span className="flex-1 min-w-[200px]">
+              READ-ONLY PREVIEW — viewing as {previewAs.person ?? roleLabel(previewAs.role)}
+              {previewAs.person ? ` (${roleLabel(previewAs.role)})` : ''} in {currentOrg?.name}.
+              You cannot act as them; mutating actions are blocked and this preview is audit-recorded.
+            </span>
+            <button className="btn-primary !py-2" onClick={exitPreview}>Exit preview</button>
+          </div>
+        )}
 
         <a href="#main-content" className="skip-link">Skip to main content</a>
-        <main id="main-content" className="p-4 sm:p-6 pb-28 lg:pb-6 max-w-[1420px] mx-auto w-full">
+        <main id="main-content" className={`p-4 sm:p-6 pb-28 lg:pb-6 max-w-[1420px] mx-auto w-full ${previewAs ? 'preview-readonly' : ''}`}
+          onClickCapture={(e) => {
+            if (!previewAs) return
+            const t = (e.target as HTMLElement).closest('button,a,input,select,textarea')
+            if (!t) return
+            const label = (t.textContent ?? '').trim()
+            if (/save|approve|decline|delete|remove|send|submit|lodge|publish|invite|assign|sign|clock|upload|create|add |mark done|checked today|verify|enrol|unenrol/i.test(label)) {
+              e.preventDefault(); e.stopPropagation()
+              toast('error', 'Read-only preview — actions as this person/role are blocked. Exit preview to act as yourself.')
+            }
+          }}>
           {!!inviteToken && myOrgs.length > 0 && <div className="mb-5"><AcceptInviteCard /></div>}
           {live && ecoWarning && <div className="card p-4 mb-5 text-sm font-medium" style={{ borderColor: '#f59e0b' }}>{ecoWarning}</div>}
           <Suspense fallback={(
