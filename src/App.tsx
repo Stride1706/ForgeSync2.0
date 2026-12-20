@@ -24,6 +24,7 @@ import { PAGES, PAGE_GROUPS, pageById } from './pages/registry'
 // Code-split: the 138 generic pages and Care Command centres load on demand,
 // keeping the first paint (dashboard/roster) fast on phones.
 const GenericPage = lazy(() => import('./pages/GenericPage').then((m) => ({ default: m.GenericPage })))
+const FormLibraryPage = lazy(() => import('./pages/FormLibrary').then((m) => ({ default: m.FormLibraryPage })))
 const RosterOptimiserPage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.RosterOptimiserPage })))
 const ClaimsCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.ClaimsCentrePage })))
 const PayrollCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.PayrollCentrePage })))
@@ -50,6 +51,7 @@ const FirstAidHubPage = lazy(() => import('./pages/FirstAid').then((m) => ({ def
 const MedicationReferencePage = lazy(() => import('./pages/MedicationReference').then((m) => ({ default: m.MedicationReferencePage })))
 const BillingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.BillingPage })))
 const PricingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.PricingPage })))
+const ExpansionPanel = lazy(() => import('./components/ExpansionPanel').then((m) => ({ default: m.ExpansionPanel })))
 import {
   Tabs, ProgressBar, ProgressRing, Donut, BarChart, HBars, Timeline, Checklist,
   InfoCard, DetailRow, Drawer, Dialogue, Breadcrumbs, Avatar, SeverityMatrix, money,
@@ -2450,8 +2452,8 @@ export default function App() {
           <div><div className="text-3xl font-black">Heading — Inter Black</div>
             <p style={{ color: 'var(--muted)' }}>Body text in Inter. Australian spelling throughout: Organisation, Rostering, NDIS.</p></div>
           <div className="flex flex-wrap gap-3">
-            <button className="btn-primary">Primary button</button>
-            <button className="btn-ghost">Ghost button</button>
+            <button type="button" className="btn-primary" onClick={() => toast('success', 'Primary button preview — this is how main actions look.')}>Primary button (preview)</button>
+            <button type="button" className="btn-ghost" onClick={() => toast('success', 'Ghost button preview — this is how secondary actions look.')}>Ghost button (preview)</button>
             <Badge text="Active" tone="green" /><Badge text="Cover needed" tone="red" />
             <Badge text="In review" tone="amber" /><Badge text="NDIS" tone="blue" />
           </div>
@@ -2980,6 +2982,19 @@ export default function App() {
       'onboarding-wizard': ['developer', 'org_admin'], 'customisation-studio': ['developer', 'org_admin'],
       'access-matrix': ['developer', 'org_admin'], 'first-aid-hub': [...APP_ROLES],
       'medication-reference': ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      'form-library': ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      'roster-optimiser': ['developer', 'org_admin', 'coordinator'],
+      'claims-centre': ['developer', 'org_admin', 'coordinator'],
+      'payroll-centre': ['developer', 'org_admin', 'coordinator'],
+      'behaviour-centre': ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      emar: ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      crm: ['developer', 'org_admin', 'coordinator'],
+      recruitment: ['developer', 'org_admin', 'coordinator'],
+      quality: ['developer', 'org_admin', 'coordinator'],
+      offline: ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      accessibility: [...APP_ROLES],
+      integrations: ['developer', 'org_admin'],
+      billing: ['developer', 'org_admin'], pricing: ['developer', 'org_admin'],
     }
     const pageDef = pageById(page)
     const baseAllowed = coreAllowed[page]
@@ -3077,6 +3092,7 @@ export default function App() {
       case 'integrations': return <IntegrationsCentrePage {...careCtx} />
       case 'alerts-centre': return <AlertsCentrePage {...careCtx} />
       case 'family-portal': return <FamilyPortalPage {...careCtx} />
+      case 'form-library': return <FormLibraryPage {...careCtx} />
       case 'voice-notes': return <VoiceNotesPage {...careCtx} />
       case 'uploads': return <UploadsPage {...careCtx} />
       case 'calendar-sync': return <CalendarSyncPage {...careCtx} />
@@ -3089,10 +3105,12 @@ export default function App() {
       case 'access-matrix': return <AccessMatrixPage {...careCtx} />
       case 'first-aid-hub': return <FirstAidHubPage {...careCtx} />
       case 'medication-reference': return <MedicationReferencePage {...careCtx} />
+      case 'billing':
       case 'Billing': return (
         <BillingPage demo={demo} orgId={currentOrg?.id} orgName={currentOrg?.name}
           accessToken={live ? session?.access_token : undefined} go={go} toast={toast} />
       )
+      case 'pricing':
       case 'Pricing': return <PricingPage demo={demo} toast={toast} orgId={currentOrg?.id} orgName={currentOrg?.name} role={myRole} accessToken={live ? session?.access_token : undefined} go={go} />
       case 'WorkerDetail': return <WorkerDetailPage />
       case 'IncidentDetail': return <IncidentDetailPage />
@@ -3132,6 +3150,7 @@ export default function App() {
           if (alias === 'first-aid-hub') return <FirstAidHubPage {...careCtx} />
           if (alias === 'medication-reference') return <MedicationReferencePage {...careCtx} />
           if (alias === 'family-portal') return <FamilyPortalPage {...careCtx} />
+          if (alias === 'form-library') return <FormLibraryPage {...careCtx} />
         }
         if (def) return (
           <GenericPage def={def} orgId={currentOrg?.id} orgName={currentOrg?.name} demo={demo}
@@ -3410,6 +3429,18 @@ export default function App() {
         items: visiblePages.filter((d) => d.group === group),
       })).filter((g) => g.items.length > 0)
   const pageTarget = (d: (typeof PAGES)[number]) => d.bespoke ?? d.id
+  // Elite expansion panel: mounted under bespoke screens only (never under
+  // GenericPage pages, which carry their own expansion, and never on Pricing).
+  // `page` holds a bespoke key (e.g. 'roster') or a registry id (e.g. 'Billing');
+  // shared aliases (dashboard/ai/my-shifts) resolve to their first registry def.
+  const expansionDef = pageById(page)?.bespoke
+    ? pageById(page)
+    : PAGES.find((p) => p.bespoke === page)
+      ?? (['ParticipantDetail', 'WorkerDetail', 'IncidentDetail'].includes(page) ? pageById(page) : undefined)
+  const showExpansion = !!expansionDef && !!currentOrg && myOrgs.length > 0
+    && page !== 'Pricing' && page !== 'pricing'
+    && !(isSupportWorker && ['Money', 'Admin', 'Developer'].includes(expansionDef.group) && page !== 'mileage-expenses')
+    && !(['participant', 'family'].includes(myRole) && ['Money', 'Admin', 'Developer', 'System'].includes(expansionDef.group))
   const isActivePage = (d: (typeof PAGES)[number]) => page === d.id || page === d.bespoke
   const paletteQueryLc = paletteQuery.toLowerCase()
   // Accept US/AU spelling variants (enrollment/enrolment, organization/organisation…)
@@ -3636,7 +3667,11 @@ export default function App() {
             <div className="space-y-4" role="status" aria-label="Loading page">
               <div className="skeleton h-36" /><div className="skeleton h-24" /><div className="skeleton h-64" />
             </div>
-          )}>{renderPage()}</Suspense>
+          )}>{renderPage()}{showExpansion && expansionDef && (
+            <ExpansionPanel key={`${currentOrg?.id ?? 'no-org'}:${expansionDef.id}:${demo ? 'demo' : 'live'}`}
+              def={expansionDef} orgId={currentOrg?.id} orgName={currentOrg?.name} demo={demo}
+              role={myRole} readOnly={readOnlyPreview} onNavigate={go} toast={toast} />
+          )}</Suspense>
           <footer className="text-center text-[13px] py-8" style={{ color: 'var(--muted)' }}>
             ForgeSync Rebuild — free-stack edition · React + Supabase (Sydney) + Cloudflare Pages · Original Base44 app untouched
           </footer>

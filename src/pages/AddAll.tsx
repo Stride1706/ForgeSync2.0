@@ -1410,7 +1410,7 @@ export function CustomisationStudioPage(ctx: AddCtx) {
                 {custom.terminology.coordinator} view · {custom.terminology.shift}s this week · {custom.terminology.family} updates on.
                 Terminology and colours follow your organisation everywhere.
               </p>
-              <button className="btn-primary mt-3" style={{ background: `linear-gradient(90deg,${custom.primary},${custom.accent})` }}>Primary action</button>
+              <button className="btn-primary mt-3" style={{ background: `linear-gradient(90deg,${custom.primary},${custom.accent})` }} onClick={() => ctx.toast('success', 'Preview only — this shows your branding on a primary action.')}>Primary action (preview)</button>
             </div>
           </div>
         </div>
