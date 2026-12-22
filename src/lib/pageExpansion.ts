@@ -1,5 +1,5 @@
 // ForgeSync page expansion — deep, domain-specific scaffolding for every
-// registry page (src/pages/registry.ts, 179 pages).
+// registry page (src/pages/registry.ts, 180 pages).
 //
 // expansionFor(def) returns the workflow stages, create/edit form fields,
 // readiness checklist, insight prompts, KPI labels, bulk actions and
@@ -44,6 +44,9 @@ export interface PageExpansion {
   emptyTitle: string
   emptySub: string
   createLabel: string
+  /** False = this dataset is never created from a generic page. Organisations
+   *  are created only in Organisation Management (owner direction 2026-12-23). */
+  canCreate?: boolean
   /** Extra depth (other agents may ignore): headline measures for this page. */
   kpiLabels: string[]
   /** Roadmap bulk actions for a multi-selected row set — NOT wired yet;
@@ -85,6 +88,7 @@ interface ModuleSpec {
   emptyTitle: string
   emptySub: string
   createLabel: string
+  canCreate?: boolean
 }
 
 // ── Per-dataset modules ─────────────────────────────────────────────────────
@@ -1019,8 +1023,9 @@ const MODULES: Record<string, ModuleSpec> = {
     // caller to add, slug is unique+required, and creation runs through the
     // owner-approval onboarding flow.
     emptyTitle: 'No organisations yet',
-    emptySub: 'Create an organisation, set its sector, and invite your team — every record stays tenant-isolated.',
-    createLabel: 'Create organisation',
+    emptySub: 'Organisations are created only in Organisation Management. From there the owner sets the sector and invites the team — every record stays tenant-isolated.',
+    createLabel: 'Organisation details',
+    canCreate: false,
   },
 
   invites: {
@@ -1173,19 +1178,17 @@ const GENERIC: ModuleSpec = {
 
 // Group-level workflow flavour when a page has no dataset (or a generic one).
 const GROUP_WORKFLOW: Record<string, string[]> = {
-  Dashboards: ['Signals gathered', 'Exceptions highlighted', 'Decisions queued', 'Actions assigned', 'Outcomes reviewed'],
+  'Home': ['Signals gathered', 'Exceptions highlighted', 'Decisions queued', 'Actions assigned', 'Outcomes reviewed'],
   Today: ['Planned', 'In progress', 'Handed over', 'Completed', 'Reviewed'],
   People: ['Referral received', 'Assessed', 'Active', 'Reviewed', 'Transitioned'],
   Operations: ['Planned', 'Rostered / booked', 'In progress', 'Completed', 'Reconciled'],
   'Safety & Compliance': ['Identified', 'Triaged', 'Controlled', 'Evidence filed', 'Reviewed'],
-  Money: ['Draft', 'Validated', 'Sent / claimed', 'Paid', 'Reconciled'],
-  Training: ['Assigned', 'In progress', 'Completed', 'Certificate filed', 'Refresher due'],
-  Hubs: ['Configured', 'Piloted', 'Rolled out', 'Measured', 'Refined'],
-  AI: ['Prompt / request', 'Draft generated', 'Human review', 'Approved & filed', 'Feedback logged'],
-  'Comms & Documents': ['Drafted', 'Reviewed', 'Published / sent', 'Acknowledged', 'Archived'],
-  Admin: ['Requested', 'Reviewed', 'Approved', 'Applied', 'Audited'],
-  Developer: ['Designed', 'Built', 'Tested', 'Deployed', 'Monitored'],
-  System: ['Detected', 'Logged', 'Reviewed', 'Resolved', 'Retained'],
+  'Money & Funding': ['Draft', 'Validated', 'Sent / claimed', 'Paid', 'Reconciled'],
+  'Learning & Training': ['Assigned', 'In progress', 'Completed', 'Certificate filed', 'Refresher due'],
+  'Forge AI': ['Prompt / request', 'Draft generated', 'Human review', 'Approved & filed', 'Feedback logged'],
+  'Communication & Documents': ['Drafted', 'Reviewed', 'Published / sent', 'Acknowledged', 'Archived'],
+  'Administration': ['Requested', 'Reviewed', 'Approved', 'Applied', 'Audited'],
+  'Developer Tools': ['Designed', 'Built', 'Tested', 'Deployed', 'Monitored'],
 }
 
 // ── Page-id / keyword tailoring ─────────────────────────────────────────────
@@ -1691,6 +1694,7 @@ export function expansionFor(def: {
     emptyTitle: module === GENERIC ? `No ${def.label.toLowerCase()} yet` : module.emptyTitle,
     emptySub: module.emptySub,
     createLabel,
+    ...(module.canCreate === false ? { canCreate: false } : {}),
     kpiLabels,
     bulkActions,
     shortcuts: shortcutsFor(def.kind, createLabel),

@@ -82,19 +82,17 @@ const DATASET_STAGES: Record<string, string[]> = {
   invites: ['Invited', 'Accepted', 'Role assigned', 'Inducted', 'First shift', 'Confirmed'],
 }
 const GROUP_STAGES: Record<string, string[]> = {
-  Dashboards: ['Check today', 'Spot exceptions', 'Assign owners', 'Act', 'Verify', 'Hand over'],
+  'Home': ['Check today', 'Spot exceptions', 'Assign owners', 'Act', 'Verify', 'Hand over'],
   Today: ['Plan the day', 'Confirm shifts', 'Deliver supports', 'Write notes', 'Flag issues', 'Hand over'],
   People: ['Intake', 'Assess', 'Plan', 'Support', 'Review', 'Improve'],
   Operations: ['Plan', 'Schedule', 'Confirm cover', 'Deliver', 'Record', 'Review'],
   'Safety & Compliance': ['Identify', 'Assess risk', 'Control', 'Monitor', 'Report', 'Review'],
-  Money: ['Budget', 'Deliver', 'Claim / invoice', 'Reconcile', 'Forecast', 'Review'],
-  Training: ['Assign', 'Enrol', 'Complete', 'Verify', 'File evidence', 'Refresh'],
-  Hubs: ['Configure', 'Pilot', 'Roll out', 'Monitor', 'Optimise', 'Review'],
-  AI: ['Ask', 'Draft', 'Human review', 'Approve', 'File', 'Audit'],
-  'Comms & Documents': ['Draft', 'Review', 'Approve', 'Share', 'Acknowledge', 'Archive'],
-  Admin: ['Configure', 'Invite', 'Assign roles', 'Verify access', 'Audit', 'Review'],
-  Developer: ['Build', 'Test', 'Stage', 'Release', 'Monitor', 'Iterate'],
-  System: ['Detect', 'Triage', 'Act', 'Verify', 'Record', 'Review'],
+  'Money & Funding': ['Budget', 'Deliver', 'Claim / invoice', 'Reconcile', 'Forecast', 'Review'],
+  'Learning & Training': ['Assign', 'Enrol', 'Complete', 'Verify', 'File evidence', 'Refresh'],
+  'Forge AI': ['Ask', 'Draft', 'Human review', 'Approve', 'File', 'Audit'],
+  'Communication & Documents': ['Draft', 'Review', 'Approve', 'Share', 'Acknowledge', 'Archive'],
+  'Administration': ['Configure', 'Invite', 'Assign roles', 'Verify access', 'Audit', 'Review'],
+  'Developer Tools': ['Build', 'Test', 'Stage', 'Release', 'Monitor', 'Iterate'],
 }
 const stagesFor = (def: ExpansionDef): string[] =>
   (def.dataset && DATASET_STAGES[def.dataset]) || GROUP_STAGES[def.group ?? ''] ||
@@ -114,7 +112,7 @@ function categorise(feature: string): string {
 }
 
 const GROUP_INSIGHTS: Record<string, string[]> = {
-  Dashboards: [
+  'Home': [
     'Start with exceptions, not averages: unfilled shifts, overdue actions and high-severity items first.',
     'Compare today against the same weekday last fortnight before reacting to a single spike.',
     'Assign an owner to every red item before leaving this screen — unowned alerts age fastest.',
@@ -144,53 +142,41 @@ const GROUP_INSIGHTS: Record<string, string[]> = {
     'Evidence linked to the standard beats evidence buried in a shared drive.',
     'Debrief workers after serious incidents; it is both care and compliance.',
   ],
-  Money: [
+  'Money & Funding': [
     'Validate price-guide caps and duplicates before submitting claims, not after rejection.',
     'Watch funding burn rate monthly so run-out warnings arrive with time to act.',
     'Reconcile claimed vs delivered hours — variance is either lost revenue or audit risk.',
     'Keep plan-managed, agency-managed and self-managed views separate when reporting.',
   ],
-  Training: [
+  'Learning & Training': [
     'Block solo shifts until mandatory induction items are verified, not just ticked.',
     'Chase refreshers at 90/30/7 days so expiries never surprise the roster.',
     'File certificates straight to the credential register — one source of truth.',
     'Track no-shows; repeated misses usually mean rostering, not motivation, problems.',
   ],
-  Hubs: [
-    'Pilot hub changes with one team before rolling out organisation-wide.',
-    'Sector language matters: rename terms to what your staff already say.',
-    'Turn off modules you do not use — a shorter menu gets used more.',
-    'Review hub defaults after the first month of real use.',
-  ],
-  AI: [
+  'Forge AI': [
     'AI drafts, humans approve — never file an AI output unread.',
     'Ground prompts in the record; vague questions get vague, risky answers.',
     'Label AI-assisted documents so auditors can see the human decision.',
     'Check names, dates and numbers in every AI summary against the source.',
   ],
-  'Comms & Documents': [
+  'Communication & Documents': [
     'Read receipts turn “I never saw it” into a solvable follow-up list.',
     'Version documents instead of overwriting — audits ask what changed, when.',
     'File attachments to the participant record at send time, not later.',
     'Plain-English summaries get read; policy-length messages get skimmed.',
   ],
-  Admin: [
+  'Administration': [
     'Review admin and dormant accounts quarterly; stale access is silent risk.',
     'Assign the minimum role that does the job, then widen only on evidence.',
     'Preview the app as each role after permission changes.',
     'Keep an export of your data on your own storage — your records are yours.',
   ],
-  Developer: [
+  'Developer Tools': [
     'Ship behind a flag, watch errors, then widen — never big-bang a tenant change.',
     'Audit logs should answer who, what and when without a database query.',
     'Test with a support-worker account; admin views hide permission bugs.',
     'Rotate keys on schedule and immediately after any suspected exposure.',
-  ],
-  System: [
-    'Verify backups by restoring, not by trusting a green tick.',
-    'Accessibility settings are per-person — check them with the person, not for them.',
-    'Keep an eye on sync queues in low-coverage areas before shifts start.',
-    'Record consent changes with date and author, every time.',
   ],
 }
 
@@ -282,7 +268,7 @@ export function ExpansionPanel({ def, orgId, orgName, demo, role, readOnly, onNa
     p.bespoke && !['billing', 'pricing'].includes(p.bespoke) ? p.bespoke : p.id
 
   const insights = useMemo(() => {
-    const base = [...(GROUP_INSIGHTS[def.group ?? ''] ?? GROUP_INSIGHTS.System)]
+    const base = [...(GROUP_INSIGHTS[def.group ?? ''] ?? GROUP_INSIGHTS['Administration'])]
     const nextUnchecked = features.find((_, i) => !checkedSet.has(`f${i}`))
     const dynamic = [
       nextUnchecked

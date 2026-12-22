@@ -7,7 +7,7 @@ import {
   Settings, KeyRound, Palette, Activity, Search, Sun, Moon, Menu, X, Plus, ChevronLeft,
   ChevronRight, LogOut, Flame, HeartHandshake, GraduationCap, Landmark, Brain, Baby,
   ShieldCheck, CheckCircle2, Send, UserPlus, Copy, Link2, Timer, Play, Square,
-  Trash2, Mail, ChevronDown, Megaphone, ArrowRight, Eye, EyeOff, type LucideIcon,
+  Trash2, Mail, ChevronDown, Megaphone, ArrowRight, Eye, EyeOff, Star, type LucideIcon,
 } from 'lucide-react'
 import { supabase, isMockMode } from './lib/supabase'
 import { isPlatformOwnerEmail } from './lib/platformOwner'
@@ -22,6 +22,7 @@ import {
   demoTasks, demoGoals, demoRisks, demoDocuments, demoMedications,
 } from './data/ecosystem'
 import { PAGES, PAGE_GROUPS, pageById } from './pages/registry'
+import { supportGroup, SUPPORT_GROUPS, CORE_PAGE_LABELS, loadPinned, loadRecent, savePinned, recordRecent } from './lib/navigation'
 // Code-split: the 138 generic pages and Care Command centres load on demand,
 // keeping the first paint (dashboard/roster) fast on phones.
 const GenericPage = lazy(() => import('./pages/GenericPage').then((m) => ({ default: m.GenericPage })))
@@ -54,6 +55,7 @@ const MedicationReferencePage = lazy(() => import('./pages/MedicationReference')
 const BillingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.BillingPage })))
 const PricingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.PricingPage })))
 const ExpansionPanel = lazy(() => import('./components/ExpansionPanel').then((m) => ({ default: m.ExpansionPanel })))
+import { HEROES, LogoMark, Hero, Kpi, Badge, riskTone, statusTone, Modal, Field, Empty, Toasts, type Toast } from './components/ui'
 import {
   Tabs, ProgressBar, ProgressRing, Donut, BarChart, HBars, Timeline, Checklist,
   InfoCard, DetailRow, Drawer, Dialogue, Breadcrumbs, Avatar, SeverityMatrix, money,
@@ -96,7 +98,6 @@ type ShiftClock = { id: string; organisation_id: string; shift_id: string; worke
 type InviteInfo = { organisation_name: string; role: string; email: string; status: string; expires_at: string }
 const APP_ROLES = ['developer', 'org_admin', 'coordinator', 'support_worker', 'participant', 'family'] as const
 const DEMO_ME = 'demo-me'
-type Toast = { id: number; kind: 'success' | 'error'; text: string }
 
 const fmtDT = (iso: string) => new Date(iso).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })
@@ -114,109 +115,6 @@ const fmtElapsed = (fromIso: string, nowMs: number) => {
   const mins = Math.max(0, Math.floor((nowMs - new Date(fromIso).getTime()) / 60000))
   const h = Math.floor(mins / 60); const m = mins % 60
   return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`
-}
-
-const HEROES: Record<string, string> = {
-  dashboard: 'linear-gradient(120deg,#172554,#1d4ed8 55%,#0891b2)',
-  incidents: 'linear-gradient(120deg,#7f1d1d,#dc2626 55%,#ea580c)',
-  funding: 'linear-gradient(120deg,#042f2e,#0f766e 55%,#16a34a)',
-  ai: 'linear-gradient(120deg,#020617,#1e293b 60%,#334155)',
-  training: 'linear-gradient(120deg,#3b0764,#7c3aed 60%,#4f46e5)',
-  default: 'linear-gradient(120deg,#1e3a8a,#2563eb 55%,#06b6d4)',
-}
-function LogoMark({ size = 40 }: { size?: number }) {
-  return (
-    <div className="rounded-2xl flex items-center justify-center shrink-0 text-white font-black"
-      style={{ width: size, height: size, background: 'linear-gradient(135deg,#f59e0b,#f97316)', boxShadow: '0 8px 18px rgba(245,158,11,.4)', fontSize: size * 0.42 }}>
-      <Flame size={size * 0.58} strokeWidth={2.4} />
-    </div>
-  )
-}
-function Hero({ gradient, eyebrow, title, subtitle, stats, cta }: {
-  gradient: string; eyebrow?: string; title: string; subtitle: string
-  stats?: { label: string; value: string | number }[]
-  cta?: { label: string; onClick: () => void }
-}) {
-  return (
-    <section className="hero p-6 sm:p-8" style={{ background: gradient }}>
-      <div className="relative z-10 flex flex-wrap items-end justify-between gap-5">
-        <div className="min-w-[240px] flex-1">
-          {eyebrow && <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-white/70">{eyebrow}</div>}
-          <h1 className="text-2xl sm:text-3xl font-black mt-1 leading-tight">{title}</h1>
-          <p className="text-white/85 mt-2 max-w-xl text-[15px]">{subtitle}</p>
-          {cta && <button className="btn-white mt-5" onClick={cta.onClick}><Plus size={17} />{cta.label}</button>}
-        </div>
-        {stats && stats.length > 0 && (
-          <div className="flex flex-wrap gap-3">
-            {stats.map((s) => (
-              <div key={s.label} className="hero-stat min-w-[104px]">
-                <div className="text-2xl font-black leading-none">{s.value}</div>
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-white/75 mt-1.5">{s.label}</div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </section>
-  )
-}
-function Kpi({ icon: Icon, chip, label, value, sub }: { icon: LucideIcon; chip: string; label: string; value: string | number; sub: string }) {
-  return (
-    <div className="card card-top p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>{label}</div>
-          <div className="text-[32px] font-black leading-tight mt-1">{value}</div>
-          <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{sub}</div>
-        </div>
-        <div className="rounded-2xl p-3 shrink-0" style={{ background: chip }}><Icon size={22} color="#1e3a8a" /></div>
-      </div>
-    </div>
-  )
-}
-function Badge({ text, tone }: { text: string; tone: 'blue' | 'green' | 'amber' | 'red' | 'purple' | 'slate' }) {
-  const map = {
-    blue: ['#dbeafe', '#1d4ed8'], green: ['#dcfce7', '#15803d'], amber: ['#fef3c7', '#b45309'],
-    red: ['#fee2e2', '#b91c1c'], purple: ['#ede9fe', '#6d28d9'], slate: ['#e2e8f0', '#475569'],
-  } as const
-  const [bg, fg] = map[tone]
-  return <span className="badge" style={{ background: bg, color: fg }}>{text}</span>
-}
-const riskTone = (r?: string | null) => (r === 'high' || r === 'critical' ? 'red' : r === 'medium' ? 'amber' : 'green') as 'red' | 'amber' | 'green'
-const statusTone = (s: string) =>
-  /confirm|active|closed|completed|approved|accepted/i.test(s) ? 'green' as const
-  : /cover|open|high|critical|revoked|expired|cancelled/i.test(s) ? 'red' as const
-  : /review|scheduled|setup|leave|pending|in_progress/i.test(s) ? 'amber' as const : 'blue' as const
-
-function Modal({ title, onClose, children, footer, size = 'medium' }: {
-  title: string; onClose: () => void; children: React.ReactNode; footer: React.ReactNode
-  size?: 'small' | 'medium' | 'large' | 'extra-large'
-}) {
-  return (
-    <Dialogue open title={title} onClose={onClose} footer={footer} size={size}>
-      {children}
-    </Dialogue>
-  )
-}
-function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
-  return (
-    <label className="block">
-      <span className="text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>{label}</span>
-      <div className="mt-1.5">{children}</div>
-      {error && <span className="block text-[13px] font-medium text-red-600 mt-1.5">{error}</span>}
-    </label>
-  )
-}
-function Empty({ title, sub }: { title: string; sub: string }) {
-  return (
-    <div className="card p-8 text-center">
-      <div className="mx-auto w-14 h-14 rounded-2xl flex items-center justify-center" style={{ background: '#dbeafe' }}>
-        <HeartHandshake size={26} color="#2563eb" />
-      </div>
-      <div className="font-extrabold mt-4">{title}</div>
-      <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>{sub}</p>
-    </div>
-  )
 }
 
 export default function App() {
@@ -1249,7 +1147,12 @@ export default function App() {
     )
   }
 
-  const go = (id: string) => { setPage(id); setSidebarOpen(false); setPaletteOpen(false); window.scrollTo({ top: 0 }) }
+  const go = (id: string) => {
+    setPage(id); setSidebarOpen(false); setPaletteOpen(false); window.scrollTo({ top: 0 })
+    setRecent(recordRecent(id))
+  }
+  const togglePin = (id: string) =>
+    setPinned((list) => savePinned(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]))
 
   // ---- page-local state ----
   const [pSearch, setPSearch] = useState(''); const [pFilter, setPFilter] = useState('all')
@@ -1263,7 +1166,9 @@ export default function App() {
   const [rosterWorker, setRosterWorker] = useState('all')
   const [rosterParticipant, setRosterParticipant] = useState('all')
   const [rosterStatus, setRosterStatus] = useState('all')
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ Dashboards: true, Today: true, People: true, Operations: true })
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ Home: true, Today: true, People: true, Operations: true })
+  const [pinned, setPinned] = useState<string[]>(() => loadPinned())
+  const [recent, setRecent] = useState<string[]>(() => loadRecent())
   const [followDone, setFollowDone] = useState<Record<string, boolean>>({})
   const [liveEco, setLiveEco] = useState<Record<string, any[]>>({})
   const [ecoWarning, setEcoWarning] = useState('')
@@ -1340,9 +1245,9 @@ export default function App() {
       return `Offline summary: ${openIncidents} incident(s) are open${sev ? ` (${sev} severity)` : ''}. Open Safety & Compliance → Incidents to review them.`
     }
     if (lower.includes('funding') || lower.includes('ndis') || lower.includes('plan'))
-      return 'Offline summary: funding tracking is on the rebuild roadmap (Money → Funding). Once connected, Forge AI will forecast plan burn-rate and flag overspend risk early.'
+      return 'Offline summary: funding tracking is on the roadmap (Money & Funding → Funding Tracker). Once connected, Forge AI will forecast plan burn-rate and flag overspend risk early.'
     if (lower.includes('compliance') || lower.includes('credential') || lower.includes('expir'))
-      return 'Offline summary: credential expiry tracking is on the roadmap (People → Credentials). Forge AI will alert you before WWVP and First Aid lapse.'
+      return 'Offline summary: credential expiry tracking is on the roadmap (Safety & Compliance → My Credentials). Forge AI will alert you before WWVP and First Aid lapse.'
     return `Offline summary: I can see ${participants.length} participants, ${upcomingShifts.length} upcoming shifts and ${openIncidents} open incidents in ${currentOrg?.name ?? 'your organisation'}. Live AI is unavailable right now, so this is a canned summary, not model reasoning.`
   }
 
@@ -1787,7 +1692,7 @@ export default function App() {
               </div>
               <div className="grid xl:grid-cols-3 gap-5">
                 <InfoCard title="Funding utilisation (top 5)">
-                  {fundingRows.length ? <HBars rows={fundingRows} /> : <p className="text-sm" style={{color:'var(--muted)'}}>Live funding plans in Money → Funding Tracker.</p>}
+                  {fundingRows.length ? <HBars rows={fundingRows} /> : <p className="text-sm" style={{color:'var(--muted)'}}>Live funding plans in Money & Funding → Funding Tracker.</p>}
                   <button className="btn-ghost mt-4" onClick={()=>go('FundingTracker')}>Funding Tracker <ArrowRight size={15}/></button>
                 </InfoCard>
                 <InfoCard title="Announcements">
@@ -2251,8 +2156,8 @@ export default function App() {
   function OrganisationsPage() {
     return (
       <div className="space-y-5">
-        <Hero gradient={HEROES.default} eyebrow="Admin" title="Organisations"
-          subtitle="Multi-organisation from day one — row-level security keeps every organisation’s data separate."
+        <Hero gradient={HEROES.default} eyebrow="Administration" title="Organisation Management"
+          subtitle="The one place to create an organisation. Multi-organisation from day one — row-level security keeps every organisation’s data separate."
           stats={[{ label: 'Organisations', value: myOrgs.length }]}
           cta={{ label: 'Create organisation', onClick: () => setModal('org') }} />
         <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -2284,6 +2189,58 @@ export default function App() {
             )
           })}
         </div>
+      </div>
+    )
+  }
+
+  function OrganisationSelectorPage() {
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.default} eyebrow="Administration" title="Organisation Selector"
+          subtitle="Switch between the organisations you belong to. Creating an organisation happens only in Organisation Management."
+          stats={[{ label: 'Organisations', value: myOrgs.length }]} />
+        <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {myOrgs.map((o) => {
+            const role = live ? memberships.find((m) => m.organisation_id === o.id)?.role ?? '' : 'org_admin'
+            return (
+              <div key={o.id} className="card card-top p-5">
+                <div className="flex items-start gap-3.5">
+                  <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-extrabold shrink-0"
+                    style={{ background: 'linear-gradient(135deg,#2563eb,#06b6d4)' }}>{initials(o.name)}</div>
+                  <div className="min-w-0">
+                    <div className="font-extrabold truncate">{o.name}</div>
+                    <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{sectorLabel(o.sector)} · {o.slug}</div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-4">
+                  <Badge text={cap(o.status)} tone={statusTone(o.status)} />
+                  <Badge text={`Your role: ${roleLabel(role)}`} tone="purple" />
+                  {o.id === currentOrg?.id && <Badge text="Selected" tone="blue" />}
+                </div>
+                {o.id !== currentOrg?.id && (
+                  <button className="btn-ghost w-full mt-4" disabled={readOnlyPreview}
+                    onClick={() => { setOrgId(o.id); toast('success', `Switched to ${o.name}.`) }}>
+                    Switch to {o.name}
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+        {(isAdmin || isPlatformOwner || demo) ? (
+          <div className="card p-5 flex flex-wrap items-center gap-3">
+            <p className="text-sm flex-1 min-w-[220px]" style={{ color: 'var(--muted)' }}>
+              Need another organisation? Organisation Management is the only place one can be created.
+            </p>
+            <button className="btn-primary" onClick={() => go('OrganizationManagement')}>
+              Open Organisation Management <ArrowRight size={16} />
+            </button>
+          </div>
+        ) : (
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>
+            Organisation creation is handled by an Org Admin in Organisation Management.
+          </p>
+        )}
       </div>
     )
   }
@@ -2332,7 +2289,7 @@ export default function App() {
     ]
     return (
       <div className="space-y-5">
-        <Hero gradient={HEROES.training} eyebrow="Hubs" title="Sector Hubs"
+        <Hero gradient={HEROES.training} eyebrow="Operations" title="Sector Hubs"
           subtitle="One platform, tuned per sector — NDIS, aged care, mental health, youth, family and security."
           stats={[{ label: 'Hubs', value: hubs.length }]} />
         <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -2341,7 +2298,7 @@ export default function App() {
               <span className="inline-flex rounded-2xl p-3" style={{ background: h.chip }}><h.icon size={24} color="#1e3a8a" /></span>
               <div className="font-extrabold text-lg mt-3.5">{h.name}</div>
               <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>{h.desc}</p>
-              <div className="mt-4"><Badge text="On the rebuild roadmap" tone="purple" /></div>
+              <div className="mt-4"><Badge text="On the roadmap" tone="purple" /></div>
             </div>
           ))}
         </div>
@@ -2373,7 +2330,7 @@ export default function App() {
       p === 'cloudflare' ? 'Cloudflare Workers AI' : p === 'groq' ? 'Groq' : p === 'gemini' ? 'Google Gemini' : p
     return (
       <div className="space-y-5">
-        <Hero gradient={HEROES.ai} eyebrow="AI" title="Forge AI"
+        <Hero gradient={HEROES.ai} eyebrow="Forge AI" title="Forge AI"
           subtitle="Your care-operations copilot, powered by free-tier AI providers with automatic fallback. No API keys in the browser — providers are connected server-side to this site."
           stats={[{ label: 'Mode', value: aiLive === null ? 'Checking…' : aiLive ? 'Live AI' : 'Offline demo' }]} />
         <div className="card p-4 flex gap-3 items-start" style={{ borderColor: aiLive ? '#22c55e' : '#f59e0b' }}>
@@ -2447,7 +2404,7 @@ export default function App() {
     ]
     return (
       <div className="space-y-5">
-        <Hero gradient={HEROES.ai} eyebrow="Developer" title="Design System"
+        <Hero gradient={HEROES.ai} eyebrow="Developer Tools" title="Design System"
           subtitle="Original ForgeSync identity, fixed: WCAG-safe primary, Inter, blueprint grid, gradient heroes, pastel icon chips."
           stats={[{ label: 'Theme', value: cap(theme) }]} />
         <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -2487,7 +2444,7 @@ export default function App() {
     ]
     return (
       <div className="space-y-5">
-        <Hero gradient={HEROES.ai} eyebrow="Developer" title="API Status"
+        <Hero gradient={HEROES.ai} eyebrow="Developer Tools" title="API Status"
           subtitle="Plain-English status — no raw JSON dumps of your data, ever."
           stats={[{ label: 'Mode', value: live ? 'Live' : 'Demo' }]} />
         <div className="card p-2 sm:p-3">
@@ -2604,7 +2561,7 @@ export default function App() {
     )
   }
 
-  // ---- Wave 1 detail pages ----
+  // ---- Detail pages ----
   function ParticipantDetailPage() {
     const [tab, setTab] = useState('overview')
     const p: any = participants.find((x) => x.id === selParticipant) ?? (isSupportWorker ? null : participants[0])
@@ -2722,7 +2679,7 @@ export default function App() {
                 <DetailRow label="Plan period" value={`${fmtDT(ecoP.plan_start)} → ${fmtDT(ecoP.plan_end)}`} />
                 <div className="mt-4"><ProgressBar value={util} tone={util>85?'red':util>65?'amber':'green'} showLabel /></div>
                 {util>85 && <p className="text-sm font-semibold text-red-600 mt-3">Burn-rate warning: over 85% used — review before plan end.</p>}</>
-              : <p className="text-sm" style={{color:'var(--muted)'}}>Live funding plans are in Money → Funding Tracker. No plan linked to this live record yet.</p>}
+              : <p className="text-sm" style={{color:'var(--muted)'}}>Live funding plans are in Money & Funding → Funding Tracker. No plan linked to this live record yet.</p>}
             </InfoCard>
             <InfoCard title="Utilisation">
               <Donut centreValue={budget?`${util}%`:'—'} centreLabel="used" segments={budget?[{label:'Used',value:used,color:'#2563eb'},{label:'Remaining',value:Math.max(0,budget-used),color:'#22c55e'}]:[]} />
@@ -2888,6 +2845,12 @@ export default function App() {
     if (inviteToken && (demo || live) && myOrgs.length === 0) {
       return <div className="space-y-5 py-6"><AcceptInviteCard /></div>
     }
+    if (live && myOrgs.length === 0 && isPlatformOwner &&
+        (page === 'OrganizationManagement' || page === 'organisations')) {
+      // Platform owner with zero memberships: Organisation Management (the
+      // sole creation place) must always be reachable.
+      return <OrganisationsPage />
+    }
     if (live && myOrgs.length === 0) {
       // No open access: account exists, but no owner has approved this user
       // for any organisation yet, so there is deliberately no data to show.
@@ -2943,31 +2906,42 @@ export default function App() {
               </div>
             </div>
             <div className="card card-top p-6">
-              <h2 className="font-extrabold text-lg">Start a new organisation</h2>
-              <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
-                New organisations are approved by the platform owner. If approved, you become its Org Admin and assign every other role yourself.
-              </p>
-              <div className="space-y-4 mt-5">
-                <Field label="Organisation name">
-                  <input className="input" placeholder="e.g. BroCare" value={orgName}
-                    onChange={(e) => setOrgName(e.target.value)} />
-                </Field>
-                <Field label="Sector">
-                  <select className="input" value={orgSector} onChange={(e) => setOrgSector(e.target.value)}>
-                    {SECTORS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                  </select>
-                </Field>
-                {isPlatformOwner ? (
-                  <button className="btn-primary w-full" disabled={busy} onClick={createOrganisation}>
-                    {busy ? 'Creating…' : 'Create organisation directly (platform owner)'}
+              {isPlatformOwner ? (
+                <>
+                  <h2 className="font-extrabold text-lg">You are the platform owner</h2>
+                  <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
+                    Organisations are created in one place only: Organisation Management.
+                    Head there to create the first organisation — you become its Org Admin.
+                  </p>
+                  <button className="btn-primary w-full mt-5" onClick={() => go('OrganizationManagement')}>
+                    Open Organisation Management <ArrowRight size={16} />
                   </button>
-                ) : (
-                  <button className="btn-primary w-full" disabled={busy}
-                    onClick={() => submitAccessRequest('create_org')}>
-                    {busy ? 'Sending…' : 'Request organisation'}
-                  </button>
-                )}
-              </div>
+                </>
+              ) : (
+                <>
+                  <h2 className="font-extrabold text-lg">Request a new organisation</h2>
+                  <p className="text-sm mt-1.5" style={{ color: 'var(--muted)' }}>
+                    This is a request, not a creation: the platform owner approves new
+                    organisations in Organisation Management. If approved, you become its
+                    Org Admin and assign every other role yourself.
+                  </p>
+                  <div className="space-y-4 mt-5">
+                    <Field label="Organisation name">
+                      <input className="input" placeholder="e.g. BroCare" value={orgName}
+                        onChange={(e) => setOrgName(e.target.value)} />
+                    </Field>
+                    <Field label="Sector">
+                      <select className="input" value={orgSector} onChange={(e) => setOrgSector(e.target.value)}>
+                        {SECTORS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                      </select>
+                    </Field>
+                    <button className="btn-primary w-full" disabled={busy}
+                      onClick={() => submitAccessRequest('create_org')}>
+                      {busy ? 'Sending…' : 'Request organisation approval'}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -3011,7 +2985,9 @@ export default function App() {
       billing: ['developer', 'org_admin'], pricing: ['developer', 'org_admin'],
     }
     const pageDef = pageById(page)
-    const baseAllowed = coreAllowed[page]
+    const ownerOrgBypass = isPlatformOwner && (page === 'organisations' || page === 'OrganizationManagement')
+    const baseAllowed = ownerOrgBypass ? true
+      : coreAllowed[page]
       ? coreAllowed[page].includes(myRole)
       : pageDef ? roleAllowed(pageDef.roles, pageDef.id)
       : ['ParticipantDetail', 'WorkerDetail', 'IncidentDetail'].includes(page)
@@ -3142,6 +3118,7 @@ export default function App() {
           if (alias === 'notifications') return <NotificationsPage />
           if (alias === 'audit') return <AuditTrailPage {...careCtx} />
           if (alias === 'organisations') return <OrganisationsPage />
+          if (alias === 'organisation-selector') return <OrganisationSelectorPage />
           if (alias === 'ai') return <AiPage />
           if (alias === 'design') return <DesignPage />
           if (alias === 'api') return <ApiPage />
@@ -3415,6 +3392,9 @@ export default function App() {
   // Default-deny for participant/family: only pages explicitly shared with
   // them (plus their home/notifications/accessibility) are visible or openable.
   const roleAllowed = (roles?: string[], id?: string) => {
+    // Platform owner can always reach Organisation Management (the sole
+    // creation place), even with zero memberships. No other page widens.
+    if (isPlatformOwner && id === 'OrganizationManagement') return true
     if (isSupportWorker) {
       return supportWorkerCanOpen(id ?? '') && (!roles || roles.includes(myRole))
     }
@@ -3425,17 +3405,8 @@ export default function App() {
     return !roles || roles.includes(myRole)
   }
   const visiblePages = PAGES.filter((d) => roleAllowed(d.roles, d.id))
-  const supportGroup = (id: string) =>
-    ['Home', 'WorkerDashboard', 'NotificationsCenter', 'Announcements', 'AlertsCentre'].includes(id) ? 'Today'
-    : ['MyShifts', 'ClockInOutPage', 'ShiftDetails', 'ShiftNotes', 'TaskManagement', 'Messages',
-       'VoiceNotes', 'CalendarSync', 'OfflineWorkerMode', 'OfflineSyncQueue', 'MobileWorkerApp'].includes(id) ? 'My work'
-    : ['WorkerParticipants', 'GoalsTracking', 'TransportBookings', 'PhysicalTagScan'].includes(id) ? 'People I support'
-    : ['WorkerIncidents', 'RiskAssessments', 'EmergencyPlans', 'MedicationManagement', 'MedicationEMAR',
-       'BehaviourSupportCentre', 'DuressAlarm', 'FirstAidHub', 'MedicationReference', 'Maintenance'].includes(id) ? 'Safety'
-    : ['Training', 'TrainingCertificates', 'WorkerInduction', 'WorkerCredentials'].includes(id) ? 'Learning'
-    : 'Account'
   const visibleNav = isSupportWorker
-    ? ['Today', 'My work', 'People I support', 'Safety', 'Learning', 'Account'].map((group) => ({
+    ? SUPPORT_GROUPS.map((group) => ({
         group,
         items: visiblePages.filter((d) => supportGroup(d.id) === group),
       })).filter((g) => g.items.length > 0)
@@ -3443,6 +3414,10 @@ export default function App() {
         group,
         items: visiblePages.filter((d) => d.group === group),
       })).filter((g) => g.items.length > 0)
+  // Owner with no organisation yet: menu is just the way to create one.
+  const shellNav = live && myOrgs.length === 0 && isPlatformOwner
+    ? [{ group: 'Administration', items: visiblePages.filter((d) => d.id === 'OrganizationManagement') }]
+    : visibleNav
   const pageTarget = (d: (typeof PAGES)[number]) => d.bespoke ?? d.id
   // Elite expansion panel: mounted under bespoke screens only (never under
   // GenericPage pages, which carry their own expansion, and never on Pricing).
@@ -3454,8 +3429,8 @@ export default function App() {
       ?? (['ParticipantDetail', 'WorkerDetail', 'IncidentDetail'].includes(page) ? pageById(page) : undefined)
   const showExpansion = !!expansionDef && !!currentOrg && myOrgs.length > 0
     && page !== 'Pricing' && page !== 'pricing'
-    && !(isSupportWorker && ['Money', 'Admin', 'Developer'].includes(expansionDef.group) && page !== 'mileage-expenses')
-    && !(['participant', 'family'].includes(myRole) && ['Money', 'Admin', 'Developer', 'System'].includes(expansionDef.group))
+    && !(isSupportWorker && ['Money & Funding', 'Administration', 'Developer Tools'].includes(expansionDef.group) && page !== 'mileage-expenses')
+    && !(['participant', 'family'].includes(myRole) && ['Money & Funding', 'Administration', 'Developer Tools'].includes(expansionDef.group))
   const isActivePage = (d: (typeof PAGES)[number]) => page === d.id || page === d.bespoke
   const paletteQueryLc = paletteQuery.toLowerCase()
   // Accept US/AU spelling variants (enrollment/enrolment, organization/organisation…)
@@ -3488,7 +3463,7 @@ export default function App() {
             <LogoMark />
             <div className="min-w-0">
               <div className="text-lg font-black leading-none">ForgeSync</div>
-              <div className="text-[11px] text-white/70 font-bold tracking-wider mt-1">REBUILD</div>
+              <div className="text-[11px] text-white/70 font-bold tracking-wider mt-1">CARE OPERATIONS</div>
             </div>
             <button className="ml-auto lg:hidden p-1.5" onClick={() => setSidebarOpen(false)} aria-label="Close menu"><X size={20} /></button>
           </div>
@@ -3531,7 +3506,36 @@ export default function App() {
             <Search size={18} className="shrink-0" /><span className="flex-1">Search everything…</span>
             <kbd className="text-[10px] font-bold bg-white/20 rounded px-1.5 py-0.5">Ctrl K</kbd>
           </button>
-          {visibleNav.map((g) => {
+          {(() => {
+            const byTarget = (t: string) => visiblePages.find((d) => pageTarget(d) === t || d.id === t)
+            const pinnedItems = pinned.map(byTarget).filter(Boolean) as typeof visiblePages
+            const recentItems = recent.map(byTarget).filter((d): d is (typeof visiblePages)[number] =>
+              !!d && !pinned.includes(pageTarget(d)) && !isActivePage(d)).slice(0, 4)
+            const quickRow = (item: (typeof visiblePages)[number]) => (
+              <div key={`quick-${item.id}`} className="nav-row">
+                <button onClick={() => go(pageTarget(item))}
+                  className={`nav-item ${isActivePage(item) ? 'nav-item-active' : ''}`}>
+                  <item.icon size={18} className="shrink-0" />
+                  <span className="flex-1">{item.label}</span>
+                </button>
+              </div>
+            )
+            return (<>
+              {pinnedItems.length > 0 && (
+                <div className="mt-3">
+                  <div className="px-2.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-white/55">Pinned</div>
+                  <div className="mt-1.5 space-y-0.5">{pinnedItems.map(quickRow)}</div>
+                </div>
+              )}
+              {recentItems.length > 0 && (
+                <div className="mt-3">
+                  <div className="px-2.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-white/55">Recent</div>
+                  <div className="mt-1.5 space-y-0.5">{recentItems.map(quickRow)}</div>
+                </div>
+              )}
+            </>)
+          })()}
+          {shellNav.map((g) => {
             const hasActive = g.items.some(isActivePage)
             const open = openGroups[g.group] ?? hasActive
             return (
@@ -3545,24 +3549,33 @@ export default function App() {
                 {open && (
                   <div className="mt-1.5 space-y-0.5">
                     {g.items.map((item) => (
-                      <button key={item.id} onClick={() => go(pageTarget(item))}
-                        className={`nav-item ${isActivePage(item) ? 'nav-item-active' : ''}`}>
-                        <item.icon size={18} className="shrink-0" />
-                        <span className="flex-1">{item.label}</span>
-                        {item.id === 'NotificationsCenter' && unread > 0 && (
-                          <span className="badge" style={{ background: '#f59e0b', color: '#451a03' }}>{unread}</span>
-                        )}
-                        {item.id === 'CoverNeededBoard' && shifts.some((x) => /cover/i.test(x.status)) && (
-                          <span className="badge" style={{ background: '#ef4444', color: '#fff' }}>{shifts.filter((x) => /cover/i.test(x.status)).length}</span>
-                        )}
-                      </button>
+                      <div key={item.id} className="nav-row">
+                        <button onClick={() => go(pageTarget(item))} aria-current={isActivePage(item) ? 'page' : undefined}
+                          className={`nav-item ${isActivePage(item) ? 'nav-item-active' : ''}`}>
+                          <item.icon size={18} className="shrink-0" />
+                          <span className="flex-1">{item.label}</span>
+                          {item.id === 'NotificationsCenter' && unread > 0 && (
+                            <span className="badge" style={{ background: '#f59e0b', color: '#451a03' }}>{unread}</span>
+                          )}
+                          {item.id === 'CoverNeededBoard' && shifts.some((x) => /cover/i.test(x.status)) && (
+                            <span className="badge" style={{ background: '#ef4444', color: '#fff' }}>{shifts.filter((x) => /cover/i.test(x.status)).length}</span>
+                          )}
+                        </button>
+                        <button className="nav-pin" onClick={() => togglePin(pageTarget(item))}
+                          aria-pressed={pinned.includes(pageTarget(item))}
+                          aria-label={`${pinned.includes(pageTarget(item)) ? 'Unpin' : 'Pin'} ${item.label}`}
+                          title={pinned.includes(pageTarget(item)) ? 'Unpin from sidebar' : 'Pin to sidebar'}>
+                          <Star size={15} fill={pinned.includes(pageTarget(item)) ? '#fbbf24' : 'none'}
+                            color={pinned.includes(pageTarget(item)) ? '#fbbf24' : 'rgba(255,255,255,.55)'} />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 )}
               </div>
             )
           })}
-          <div className="px-2.5 pt-4 text-[11px] text-white/45 font-semibold">{PAGES.length} pages · Wave 1 ecosystem</div>
+          <div className="px-2.5 pt-4 text-[11px] text-white/45 font-semibold">{PAGES.length} pages · organised by job · ★ pins a page here</div>
         </nav>
         <div className="p-4 border-t border-white/15">
           <div className="px-2 pb-2">
@@ -3591,9 +3604,16 @@ export default function App() {
               {currentOrg ? initials(currentOrg.name) : 'FS'}
             </div>
             <div className="min-w-0">
-              <div className="font-extrabold leading-tight truncate">{currentOrg?.name ?? 'ForgeSync Rebuild'}</div>
-              <div className="text-[12px] text-white/75 leading-tight truncate">
-                {currentOrg ? sectorLabel(currentOrg.sector) : 'Care operations'}{demo ? ' · Demo' : ''}
+              <div className="font-extrabold leading-tight truncate">{currentOrg?.name ?? 'ForgeSync'}</div>
+              <div className="text-[12px] text-white/75 leading-tight truncate" aria-label="Breadcrumb">
+                {(() => {
+                  const def = pageById(page) ?? PAGES.find((d) => d.bespoke === page)
+                  const core = CORE_PAGE_LABELS[page]
+                  const label = def?.label ?? core?.label ?? 'Home'
+                  const group = def?.group ?? core?.group ?? 'Home'
+                  return <>{group} <span aria-hidden>›</span> <span className="font-bold text-white">{label}</span>
+                    {currentOrg ? ` · ${sectorLabel(currentOrg.sector)}` : ''}{demo ? ' · Demo' : ''}</>
+                })()}
               </div>
             </div>
           </div>
@@ -3688,13 +3708,13 @@ export default function App() {
               role={myRole} readOnly={readOnlyPreview} onNavigate={go} toast={toast} />
           )}</Suspense>
           <footer className="text-center text-[13px] py-8" style={{ color: 'var(--muted)' }}>
-            ForgeSync Rebuild — free-stack edition · React + Supabase (Sydney) + Cloudflare Pages · Original Base44 app untouched
+            ForgeSync — care operations for Australian providers · Your organisation’s data stays separate from every other organisation
           </footer>
         </main>
       </div>
 
             {/* mobile bottom navigation: one-thumb access to daily work */}
-      <nav aria-label="Quick navigation" className={`lg:hidden fixed bottom-3 left-3 right-3 z-30 rounded-[22px] text-white px-2 py-2 grid ${['participant','family'].includes(myRole) ? 'grid-cols-4' : 'grid-cols-5'}`}
+      <nav aria-label="Quick navigation" className={`bottom-nav lg:hidden fixed bottom-3 left-3 right-3 z-30 rounded-[22px] text-white px-2 py-2 grid ${['participant','family'].includes(myRole) ? 'grid-cols-4' : 'grid-cols-5'}`}
         style={{ background: 'linear-gradient(90deg,#1d4ed8,#2563eb 45%,#0891b2)', boxShadow: '0 16px 36px rgba(37,99,235,.4)' }}>
         {(myRole === 'support_worker'
           ? [['dashboard', LayoutDashboard, 'Home'], ['my-shifts', Clock3, 'My shifts'],
@@ -3991,16 +4011,3 @@ export default function App() {
   )
 }
 
-function Toasts({ toasts }: { toasts: Toast[] }) {
-  return (
-    <div className="toast-stack fixed bottom-4 right-4 z-[60] space-y-2.5 w-[calc(100%-2rem)] max-w-sm" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.id} className="toast rounded-2xl py-3.5 px-4 text-sm font-semibold text-white flex gap-2.5 items-start"
-          style={{ background: t.kind === 'success' ? 'linear-gradient(90deg,#15803d,#16a34a)' : 'linear-gradient(90deg,#b91c1c,#dc2626)', boxShadow: '0 16px 36px rgba(0,0,0,.3)' }}>
-          {t.kind === 'success' ? <CheckCircle2 size={18} className="shrink-0 mt-0.5" /> : <TriangleAlert size={18} className="shrink-0 mt-0.5" />}
-          <span>{t.text}</span>
-        </div>
-      ))}
-    </div>
-  )
-}

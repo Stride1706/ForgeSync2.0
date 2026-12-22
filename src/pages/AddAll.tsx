@@ -1202,7 +1202,7 @@ export function ExpensesPage(ctx: AddCtx) {
 
 // ── 11. Onboarding wizard for new organisations ─────────────────────────────
 const ONBOARD_STEPS = [
-  { id: 'profile', title: 'Organisation profile', detail: 'Name, sector, ABN and contact details. Sector tailors modules and language.', target: 'organisations' },
+  { id: 'profile', title: 'Organisation profile', detail: 'Created in Organisation Management (the only creation place). Name, sector, ABN and contact details — sector tailors modules and language.', target: 'organisations' },
   { id: 'branding', title: 'Branding & terminology', detail: 'Logo, colours and the words your team uses (participant, client, resident…).', target: 'customisation-studio' },
   { id: 'locations', title: 'Locations & hubs', detail: 'Houses, hubs and service areas rosters and kits attach to.', target: 'customisation-studio' },
   { id: 'services', title: 'Services & pricing defaults', detail: 'Service catalogue with unit prices for quotes, claims and invoices.', target: 'customisation-studio' },
@@ -1232,7 +1232,7 @@ export function OnboardingWizardPage(ctx: AddCtx) {
   return (
     <div className="space-y-5">
       <Head ctx={ctx} title="Onboarding Wizard"
-        sub="Set a new organisation up properly, in order. Progress saves per organisation; every step links to the real screen that does the work." />
+        sub="Set your organisation up properly, in order. New organisations are created only in Organisation Management; this wizard configures one that already exists. Progress saves per organisation; every step links to the real screen that does the work." />
       <div className={card}>
         <div className="flex flex-wrap items-center gap-4">
           <div className="flex-1 min-w-[220px]">

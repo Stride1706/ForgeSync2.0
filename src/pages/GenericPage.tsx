@@ -1618,7 +1618,7 @@ function SettingsView({ ctx, rows, form }: { ctx: Ctx; rows: Row[]; form: boolea
   const isSecurity = /security|oauth|privacy|consent|data|access|account/i
     .test(`${ctx.def.id} ${ctx.def.label} ${ctx.def.hero ?? ''}`)
   const saveNote = savedMsg(ctx)
-  const formBlocked = ctx.readOnly || workerForbiddenDataset(ctx)
+  const formBlocked = ctx.readOnly || workerForbiddenDataset(ctx) || ctx.def.dataset === 'organisations' || ctx.expansion.canCreate === false
   const submitForm = async () => {
     const errs = validateValues(ctx.expansion.fields, values)
     setErrors(errs)
@@ -2522,7 +2522,10 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
   // incident reports, tasks, maintenance jobs) even though org-wide
   // canCreate is coordinator+. Never participants/workers/organisations.
   const SW_CREATE_PAGES = ['LeaveRequests', 'ShiftNotes', 'WorkerIncidents', 'TaskManagement', 'Maintenance']
+  // Organisations are created ONLY in Organisation Management — never from a
+  // generic page (Organisation Selector, Employers, hub/admin pages, …).
   const canCreateHere = !readOnly && !workerForbiddenDataset(partialCtx) &&
+    page.dataset !== 'organisations' && expansion.canCreate !== false &&
     (!!canCreate || (role === 'support_worker' && SW_CREATE_PAGES.includes(page.id)))
   const canEditRow = (r: Row) => !readOnly &&
     (!!canCreate || (!!effectiveUserId && str(r._created_by ?? '') === effectiveUserId))
