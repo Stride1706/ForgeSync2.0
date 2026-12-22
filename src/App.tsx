@@ -1148,8 +1148,11 @@ export default function App() {
   }
 
   const go = (id: string) => {
-    setPage(id); setSidebarOpen(false); setPaletteOpen(false); window.scrollTo({ top: 0 })
-    setRecent(recordRecent(id))
+    // Registry ids resolve to their bespoke screen key so every caller
+    // (nav, palette, in-page links) lands on the same route.
+    const target = pageById(id)?.bespoke ?? id
+    setPage(target); setSidebarOpen(false); setPaletteOpen(false); window.scrollTo({ top: 0 })
+    setRecent(recordRecent(target))
   }
   const togglePin = (id: string) =>
     setPinned((list) => savePinned(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]))
@@ -3064,6 +3067,7 @@ export default function App() {
       case 'incidents': return <IncidentsPage />
       case 'audit': return <AuditTrailPage {...careCtx} />
       case 'organisations': return <OrganisationsPage />
+      case 'organisation-selector': return <OrganisationSelectorPage />
       case 'hubs': return <HubsPage />
       case 'ai': return <AiPage />
       case 'design': return <DesignPage />
@@ -3428,17 +3432,24 @@ export default function App() {
     : PAGES.find((p) => p.bespoke === page)
       ?? (['ParticipantDetail', 'WorkerDetail', 'IncidentDetail'].includes(page) ? pageById(page) : undefined)
   const showExpansion = !!expansionDef && !!currentOrg && myOrgs.length > 0
-    && page !== 'Pricing' && page !== 'pricing'
+    && page !== 'Pricing' && page !== 'pricing' && page !== 'organisation-selector'
     && !(isSupportWorker && ['Money & Funding', 'Administration', 'Developer Tools'].includes(expansionDef.group) && page !== 'mileage-expenses')
     && !(['participant', 'family'].includes(myRole) && ['Money & Funding', 'Administration', 'Developer Tools'].includes(expansionDef.group))
-  const isActivePage = (d: (typeof PAGES)[number]) => page === d.id || page === d.bespoke
+  // Shared bespoke aliases (Home/Admin Dashboard → dashboard) highlight only
+  // their first registry page, never two nav rows at once.
+  const isActivePage = (d: (typeof PAGES)[number]) =>
+    page === d.id ||
+    (page === d.bespoke && PAGES.find((p) => p.bespoke === d.bespoke)?.id === d.id)
   const paletteQueryLc = paletteQuery.toLowerCase()
   // Accept US/AU spelling variants (enrollment/enrolment, organization/organisation…)
   const normSearch = (s: string) => s.toLowerCase()
     .replace(/enrollment/g, 'enrolment').replace(/organization/g, 'organisation')
     .replace(/center/g, 'centre').replace(/program(?!me)/g, 'programme')
-  const palettePages = visiblePages.filter((d) =>
-    normSearch(`${d.label} ${d.group} ${d.id} ${d.blurb ?? ''}`).includes(normSearch(paletteQueryLc))).slice(0, 12)
+  const palettePages = visiblePages.filter((d) => {
+    const haystack = normSearch(`${d.label} ${d.group} ${d.id} ${d.blurb ?? ''} ${(d.features ?? []).join(' ')}`)
+    const tokens = normSearch(paletteQueryLc).split(/\s+/).filter(Boolean)
+    return tokens.every((t) => haystack.includes(t) || haystack.includes(t.replace(/s$/, '')))
+  }).slice(0, 12)
   const paletteEntities = paletteQuery.trim().length < 2 ? [] : [
     ...participants.filter((x) => x.display_name.toLowerCase().includes(paletteQueryLc)).slice(0, 4)
       .map((x) => ({ key: `p-${x.id}`, label: x.display_name, sub: 'Participant', act: () => openParticipant(x.id) })),
@@ -3739,7 +3750,7 @@ export default function App() {
       </nav>
 
       {/* command palette */}
-      <Dialogue open={paletteOpen} title="Search ForgeSync" size="medium"
+      <Dialogue open={paletteOpen} title="Search ForgeSync" size="medium" dirty={false}
         onClose={() => setPaletteOpen(false)} initialFocus="first-field"
         footer={<button className="btn-ghost" onClick={() => setPaletteOpen(false)}>Close</button>}>
         <div className="flex items-center gap-3 pb-4 border-b" style={{ borderColor: 'var(--border)' }}>

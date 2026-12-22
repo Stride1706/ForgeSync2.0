@@ -125,6 +125,12 @@ check('Selector is bespoke switch/manage (no generic create modal)',
   pages.find((p) => p.id === 'OrganizationSelector')?.bespoke === 'organisation-selector')
 check('no REBUILD / Wave 1 labelling in shell',
   !/REBUILD|Wave 1/.test(app) && !/ForgeSync Rebuild/.test(read('index.html')))
+// Every bespoke screen key must have a top-level renderPage case, or nav
+// clicks fall through to the dashboard (Organisation Selector bug, 2026-12-23).
+const bespokeKeys = [...new Set(pages.map((p) => p.bespoke).filter(Boolean))]
+const missingCases = bespokeKeys.filter((b) => !app.includes(`case '${b}':`))
+check('every bespoke page has a renderPage case', missingCases.length === 0,
+  missingCases.length ? `missing: ${missingCases.join(',')}` : `${bespokeKeys.length} bespoke keys routed`)
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)
