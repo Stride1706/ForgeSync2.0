@@ -7,6 +7,10 @@
 // Providers without a binding/key are skipped. Keys live ONLY as encrypted
 // Cloudflare Pages environment variables — never in the frontend or repo.
 // See README "Forge AI" for setup, limits and privacy caveats.
+//
+// Hardening (2026-12-20, docs/SECURITY-LIVE-TEST-2026-12-20.md): security
+// headers + CSP on EVERY response, in-memory per-IP rate limits, fail-closed
+// push/calendar endpoints (no fake sends, no demo calendar data), /api/status.
 
 // Default models (free-tier friendly). Override per-deployment with the
 // CF_AI_MODEL / GROQ_MODEL / GEMINI_MODEL environment variables.
@@ -811,8 +815,286 @@ async function handleBillingWebhook(request, env) {
   }
 }
 
-export default {
-  async fetch(request, env) {
+// --- Security headers + CSP (applied to every response) -------------------
+// Allowlist is derived from what the app actually loads (checked 2026-12-20):
+// Inter from Google Fonts (index.html), Supabase REST/Auth/Realtime
+// (https + wss on *.supabase.co, plus env.SUPABASE_URL origin if set),
+// YouTube-nocookie embeds (First Aid), medication reference APIs
+// (RxNav / openFDA / DailyMed). Inline style attributes are used across the
+// React UI, so style-src needs 'unsafe-inline'; scripts do NOT (Vite emits
+// external modules only) and stay 'self'. img-src allows https: because
+// user-supplied preview/branding URLs and signed storage URLs are rendered
+// as <img>; scripts/frames/connect remain tightly scoped.
+function contentSecurityPolicy(env) {
+  const connect = ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co',
+    'https://rxnav.nlm.nih.gov', 'https://api.fda.gov', 'https://dailymed.nlm.nih.gov']
+  try {
+    const supa = new URL(envValue(env, 'SUPABASE_URL'))
+    if (supa.protocol === 'https:' && !connect.includes(supa.origin)) {
+      connect.push(supa.origin, `wss://${supa.host}`)
+    }
+  } catch { /* SUPABASE_URL unset/invalid: wildcard above still covers *.supabase.co */ }
+  return [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+    "script-src 'self'",
+    "worker-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https:",
+    "media-src 'self' blob: data:",
+    `connect-src ${connect.join(' ')}`,
+    "frame-src 'self' https://www.youtube-nocookie.com",
+    "manifest-src 'self'",
+    'upgrade-insecure-requests',
+  ].join('; ')
+}
+
+function withSecurityHeaders(response, request, env) {
+  const headers = new Headers(response.headers)
+  const url = new URL(request.url)
+  headers.set('content-security-policy', contentSecurityPolicy(env))
+  headers.set('x-content-type-options', 'nosniff')
+  headers.set('x-frame-options', 'DENY')
+  headers.set('cross-origin-opener-policy', 'same-origin-allow-popups')
+  headers.set('cross-origin-resource-policy', 'same-origin')
+  headers.set('permissions-policy',
+    'geolocation=(self), camera=(self), microphone=(), payment=(self), ' +
+    'usb=(), bluetooth=(), serial=(), hid=(), midi=(), magnetometer=(), ' +
+    'accelerometer=(), gyroscope=(), interest-cohort=()')
+  // API responses (incl. the calendar feed, whose URL carries a token) must
+  // never leak a Referer; pages keep origin-only referrers for external links.
+  headers.set('referrer-policy',
+    url.pathname.startsWith('/api/') ? 'no-referrer' : 'strict-origin-when-cross-origin')
+  if (url.protocol === 'https:') {
+    headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains')
+  }
+  if (!headers.has('x-request-id')) headers.set('x-request-id', crypto.randomUUID())
+  return new Response(response.body, {
+    status: response.status, statusText: response.statusText, headers,
+  })
+}
+
+// --- In-memory rate limiting ----------------------------------------------
+// Fixed-window per IP per bucket. This lives in the Worker isolate's memory:
+// it resets on cold start and is NOT shared across Cloudflare locations, so
+// it blunts bursts/abuse from one source but is not a hard global quota.
+// Durable quotas belong in ai_usage_events / ai_org_quotas (migration 0013)
+// enforced server-side; see docs/SECURITY-LIVE-TEST-2026-12-20.md.
+const RATE_LIMITS = {
+  ai: { limit: 30, windowMs: 60_000 },        // POST /api/ai
+  billing: { limit: 10, windowMs: 60_000 },   // checkout + portal (shared)
+  push: { limit: 10, windowMs: 60_000 },      // POST /api/push/send
+  calendar: { limit: 30, windowMs: 60_000 },  // GET /api/calendar/feed (token guessing)
+}
+const rateBuckets = new Map() // `${bucket}:${ip}` -> { count, resetAt }
+
+function clientIp(request) {
+  const cf = request.headers.get('cf-connecting-ip')
+  if (cf) return cf.trim()
+  const fwd = request.headers.get('x-forwarded-for')
+  if (fwd) return fwd.split(',')[0].trim()
+  return 'unknown' // shared bucket: fail-closed rather than unlimited
+}
+
+// Returns null when allowed, or a 429 Response when over the limit.
+function rateLimit(request, bucket) {
+  const { limit, windowMs } = RATE_LIMITS[bucket]
+  const now = Date.now()
+  if (rateBuckets.size > 10_000) { // bound memory: drop expired entries
+    for (const [key, entry] of rateBuckets) if (entry.resetAt <= now) rateBuckets.delete(key)
+  }
+  const key = `${bucket}:${clientIp(request)}`
+  let entry = rateBuckets.get(key)
+  if (!entry || entry.resetAt <= now) {
+    entry = { count: 0, resetAt: now + windowMs }
+    rateBuckets.set(key, entry)
+  }
+  entry.count += 1
+  if (entry.count <= limit) return null
+  const retryAfter = Math.max(1, Math.ceil((entry.resetAt - now) / 1000))
+  const res = json({
+    error: `Too many requests. Limit is ${limit} per minute for this endpoint; retry in ${retryAfter}s.`,
+    retryAfterSeconds: retryAfter,
+  }, 429)
+  const headers = new Headers(res.headers)
+  headers.set('retry-after', String(retryAfter))
+  headers.set('x-ratelimit-limit', String(limit))
+  headers.set('x-ratelimit-remaining', '0')
+  headers.set('x-ratelimit-reset', String(Math.ceil(entry.resetAt / 1000)))
+  return new Response(res.body, { status: 429, headers })
+}
+
+// --- Web push (fail-closed; sender NOT implemented yet) --------------------
+// Subscriptions live in public.push_subscriptions (migration 0009/0013) and
+// the service worker already handles push/notificationclick, but there is no
+// server-side sender: nothing is ever "sent" from here until a real VAPID
+// sender (RFC 8291 payload encryption + ES256 VAPID JWT) is implemented and
+// tested. Until then: missing keys -> 503 with setup steps; keys present ->
+// 501 sender-not-configured after auth/validation. Never a fake success.
+function pushConfig(env) {
+  const publicKey = envValue(env, 'VAPID_PUBLIC_KEY')
+  const privateKey = envValue(env, 'VAPID_PRIVATE_KEY')
+  const subject = envValue(env, 'VAPID_SUBJECT')
+  const missing = []
+  if (!/^[A-Za-z0-9_-]{80,}$/.test(publicKey)) missing.push('VAPID_PUBLIC_KEY')
+  if (!privateKey) missing.push('VAPID_PRIVATE_KEY')
+  if (!/^(mailto:[^@\s]+@[^@\s]+|https:\/\/\S+)$/.test(subject)) missing.push('VAPID_SUBJECT')
+  return { publicKey, subject, missing, configured: missing.length === 0 }
+}
+function pushSetupList(cfg) {
+  return [
+    'Generate a VAPID key pair (e.g. `npx web-push generate-vapid-keys`) — do not reuse keys from any other app.',
+    ...cfg.missing.map((name) =>
+      `Add ${name} as an encrypted Cloudflare Pages secret${name === 'VAPID_SUBJECT' ? ' (mailto:you@example.com or an https: URL)' : ''}.`),
+    'Apply migration 0013_ultimate_elite.sql so push_subscriptions/notification_preferences exist with RLS.',
+    'Implement + test the sender (see docs/SECURITY-LIVE-TEST-2026-12-20.md) — keys alone do not send anything; /api/push/send returns 501 until then.',
+  ]
+}
+
+function handlePushStatus(env) {
+  const cfg = pushConfig(env)
+  if (!cfg.configured) {
+    return json({
+      configured: false, senderReady: false, publicKey: null,
+      missing: cfg.missing, setup: pushSetupList(cfg),
+    }, 503)
+  }
+  return json({
+    configured: true, senderReady: false, publicKey: cfg.publicKey,
+    missing: [], setup: pushSetupList(cfg),
+    note: 'VAPID keys are set, but no push sender is implemented yet; /api/push/send returns 501 and delivers nothing.',
+  })
+}
+
+async function handlePushSend(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin requests are not allowed.' }, 403)
+  let body
+  try { body = await readJsonBody(request) } catch { return json({ error: 'Expected a JSON body.' }, 400) }
+  const organisationId = String(body.organisation_id || '')
+  const title = typeof body.title === 'string' ? body.title.trim() : ''
+  const text = typeof body.body === 'string' ? body.body.trim() : ''
+  const targetUrl = typeof body.url === 'string' && body.url ? body.url : '/'
+  const tag = typeof body.tag === 'string' ? body.tag.slice(0, 64) : undefined
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(organisationId)) {
+    return json({ error: 'organisation_id (uuid) is required.' }, 400)
+  }
+  if (!title || title.length > 120) return json({ error: 'title is required (max 120 characters).' }, 400)
+  if (text.length > 500) return json({ error: 'body is too long (max 500 characters).' }, 400)
+  // Same-origin path only: no open-redirect via notification click.
+  if (!targetUrl.startsWith('/') || targetUrl.startsWith('//') || targetUrl.includes('\\')) {
+    return json({ error: 'url must be a same-origin path starting with /.' }, 400)
+  }
+  if (/[\r\n]/.test(title) || /[\r\n]/.test(text)) {
+    return json({ error: 'title/body must be single-line.' }, 400)
+  }
+  void tag // validated for the future sender payload; unused until it exists
+  const cfg = pushConfig(env)
+  if (!cfg.configured) {
+    return json({
+      error: 'Web push is not configured. Nothing was sent.',
+      missing: cfg.missing, setup: pushSetupList(cfg),
+    }, 503)
+  }
+  const billing = billingConfig(env) // reuse SUPABASE_URL / SERVICE_ROLE config
+  if (!billing.supabaseUrl || !billing.serviceKey) {
+    return json({
+      error: 'Push sender cannot verify the caller: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are not set. Nothing was sent.',
+      setup: pushSetupList(cfg),
+    }, 503)
+  }
+  const auth = await requireBillingAdmin(request, billing, organisationId)
+  if (auth.error) return auth.error
+  return json({
+    error: 'Push sender is not implemented yet (VAPID keys alone do not deliver). Nothing was sent.',
+    senderReady: false, setup: pushSetupList(cfg),
+  }, 501)
+}
+
+// --- Calendar feed (fail-closed; empty calendar only) ----------------------
+// Honest scope: this is an operator-token feed returning an EMPTY calendar.
+// It does not read shifts and must not be sold as a personal roster feed.
+// Token = hex HMAC-SHA256(CALENDAR_FEED_SECRET, "forgesync-calendar-feed:v1")
+// so the secret itself never appears in a URL/log; rotating the secret
+// revokes the feed. Per-user feeds are the roadmap: look up
+// sha256(token) in public.calendar_feed_tokens (hashed, revocable, expiring)
+// via the service role, check active membership, then emit that worker's
+// shifts with de-identified titles. See docs/SECURITY-LIVE-TEST-2026-12-20.md.
+const CALENDAR_FEED_MESSAGE = 'forgesync-calendar-feed:v1'
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+async function calendarFeedToken(secret) {
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(CALENDAR_FEED_MESSAGE))
+  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+async function handleCalendarFeed(request, env, url) {
+  const secret = envValue(env, 'CALENDAR_FEED_SECRET')
+  if (secret.length < 32) {
+    return json({
+      error: 'Calendar feed is not configured.',
+      setup: [
+        'Add CALENDAR_FEED_SECRET (at least 32 random characters) as an encrypted Cloudflare Pages secret.',
+        'Derive the feed token: hex HMAC-SHA256 of "forgesync-calendar-feed:v1" keyed with the secret (command in docs/SECURITY-LIVE-TEST-2026-12-20.md).',
+        'Subscribe to /api/calendar/feed?token=<derived-token>. The feed is currently an empty calendar — personal shift feeds are not implemented yet.',
+      ],
+    }, 503)
+  }
+  const token = (url.searchParams.get('token') || '').trim().toLowerCase()
+  const expected = await calendarFeedToken(secret)
+  if (!token || !timingSafeEqual(token, expected)) {
+    return json({ error: 'Invalid calendar feed token.' }, 401)
+  }
+  const ics = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//ForgeSync//Calendar Feed//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'X-WR-CALNAME:ForgeSync',
+    'X-WR-CALDESC:ForgeSync calendar feed. No events yet — personal shift feeds are not implemented.',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n')
+  return new Response(ics, {
+    status: 200,
+    headers: {
+      'content-type': 'text/calendar; charset=utf-8',
+      'content-disposition': 'inline; filename="forgesync.ics"',
+      'cache-control': 'private, no-store',
+    },
+  })
+}
+
+// --- Health / status --------------------------------------------------------
+function handleStatus(env) {
+  const ai = providerConfig(env)
+  const billing = billingConfig(env)
+  const push = pushConfig(env)
+  return json({
+    ok: true,
+    service: 'forgesync',
+    time: new Date().toISOString(),
+    features: {
+      ai: ai.cloudflare.configured || ai.groq.configured || ai.gemini.configured,
+      billing: billing.connected,
+      push: { configured: push.configured, senderReady: false },
+      calendarFeed: { configured: envValue(env, 'CALENDAR_FEED_SECRET').length >= 32, events: 'none-yet' },
+    },
+  })
+}
+
+
+async function routeRequest(request, env) {
     const url = new URL(request.url)
 
     if (url.pathname === '/api/ai/health') {
@@ -836,7 +1118,7 @@ export default {
 
     if (url.pathname === '/api/ai') {
       if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
-      return handleAi(request, env)
+      return rateLimit(request, 'ai') || handleAi(request, env)
     }
 
 
@@ -846,11 +1128,11 @@ export default {
     }
     if (url.pathname === '/api/billing/checkout') {
       if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
-      return handleBillingCheckout(request, env)
+      return rateLimit(request, 'billing') || handleBillingCheckout(request, env)
     }
     if (url.pathname === '/api/billing/portal') {
       if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
-      return handleBillingPortal(request, env)
+      return rateLimit(request, 'billing') || handleBillingPortal(request, env)
     }
     if (url.pathname === '/api/billing/revenue') {
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405)
@@ -859,6 +1141,23 @@ export default {
     if (url.pathname === '/api/billing/webhook') {
       if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
       return handleBillingWebhook(request, env)
+    }
+
+    if (url.pathname === '/api/status') {
+      if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405)
+      return handleStatus(env)
+    }
+    if (url.pathname === '/api/push/status') {
+      if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405)
+      return handlePushStatus(env)
+    }
+    if (url.pathname === '/api/push/send') {
+      if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
+      return rateLimit(request, 'push') || handlePushSend(request, env)
+    }
+    if (url.pathname === '/api/calendar/feed') {
+      if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405)
+      return rateLimit(request, 'calendar') || handleCalendarFeed(request, env, url)
     }
 
     if (url.pathname.startsWith('/api/')) {
@@ -872,5 +1171,15 @@ export default {
     const looksLikeFile = /\.[a-z0-9]+$/i.test(url.pathname)
     if (looksLikeFile || !accept.includes('text/html')) return assetResponse
     return env.ASSETS.fetch(new Request(new URL('/index.html', url), request))
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      return withSecurityHeaders(await routeRequest(request, env), request, env)
+    } catch {
+      // No stack traces / internals to the client; headers still applied.
+      return withSecurityHeaders(json({ error: 'Internal error.' }, 500), request, env)
+    }
   },
 }

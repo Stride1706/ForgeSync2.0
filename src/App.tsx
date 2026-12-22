@@ -10,6 +10,7 @@ import {
   Trash2, Mail, ChevronDown, Megaphone, ArrowRight, Eye, EyeOff, type LucideIcon,
 } from 'lucide-react'
 import { supabase, isMockMode } from './lib/supabase'
+import { isPlatformOwnerEmail } from './lib/platformOwner'
 import {
   organisations as mockOrgs, audit as mockAudit,
   notifications as mockNotifications, invitations as mockInvitations,
@@ -25,6 +26,7 @@ import { PAGES, PAGE_GROUPS, pageById } from './pages/registry'
 // keeping the first paint (dashboard/roster) fast on phones.
 const GenericPage = lazy(() => import('./pages/GenericPage').then((m) => ({ default: m.GenericPage })))
 const FormLibraryPage = lazy(() => import('./pages/FormLibrary').then((m) => ({ default: m.FormLibraryPage })))
+const UltimateElitePage = lazy(() => import('./pages/UltimateElite').then((m) => ({ default: m.UltimateElitePage })))
 const RosterOptimiserPage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.RosterOptimiserPage })))
 const ClaimsCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.ClaimsCentrePage })))
 const PayrollCentrePage = lazy(() => import('./pages/CareCommand').then((m) => ({ default: m.PayrollCentrePage })))
@@ -342,6 +344,12 @@ export default function App() {
     ? (session!.user.user_metadata?.full_name as string) || session!.user.email?.split('@')[0] || 'User'
     : 'Michael (Demo)'
   const actualUserEmail = live ? session!.user.email ?? '' : 'michael@example.com'
+  // Platform owner (controls ForgeSync itself) is recognised by owner email
+  // allowlist OR a developer membership — not by org role. Michael is Org
+  // Admin of BroCare, so role-only checks locked him out of org creation.
+  // DB enforces the same rule in is_platform_owner() (migration 0014).
+  const isPlatformOwner = live && !readOnlyPreview && (isPlatformOwnerEmail(actualUserEmail) ||
+    memberships.some((m) => (m.status ?? 'active') === 'active' && m.role === 'developer'))
 
   const allParticipants = useMemo(
     () => (live ? liveParticipants : demoParticipants.filter((p) => p.organisation_id === currentOrg?.id)),
@@ -694,7 +702,9 @@ export default function App() {
             { p_name: orgName.trim(), p_sector: orgSector })
           if (error) throw new Error(/create_organisation|function/i.test(error.message)
             ? 'Organisation approval needs migration 0008 applied in the Supabase SQL Editor.'
-            : error.message)
+            : isPlatformOwner && /platform-owner approval/i.test(error.message)
+              ? 'The database does not recognise your owner email yet — apply migration 0014 (platform owner email) in the Supabase SQL Editor, then try again.'
+              : error.message)
           await loadMemberships(session)
           if (typeof data === 'string') setOrgId(data)
         }
@@ -713,7 +723,7 @@ export default function App() {
   const pendingQueue = (live ? accessRequests : demoAccessRequests)
     .filter((r) => r.status === 'pending' &&
       (demo ? true : r.kind === 'create_org'
-        ? myRole === 'developer'
+        ? isPlatformOwner
         : r.organisation_id === currentOrg?.id))
   async function submitAccessRequest(kind: 'join_org' | 'create_org') {
     setReqError('')
@@ -739,6 +749,7 @@ export default function App() {
           : error.message)
         await loadMemberships(session)
         setReqMessage('')
+        if (kind === 'create_org') { setOrgName(''); setModal(null) }
       }, kind === 'join_org'
         ? 'Access requested. You get in only when the owner approves and assigns your role.'
         : 'Organisation requested. The platform owner must approve it before it exists.')
@@ -2946,13 +2957,16 @@ export default function App() {
                     {SECTORS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                   </select>
                 </Field>
-                <button className="btn-primary w-full" disabled={busy}
-                  onClick={() => submitAccessRequest('create_org')}>
-                  {busy ? 'Sending…' : 'Request organisation'}
-                </button>
-                <button className="btn-ghost w-full" disabled={busy} onClick={createOrganisation}>
-                  I’m the platform owner — create directly
-                </button>
+                {isPlatformOwner ? (
+                  <button className="btn-primary w-full" disabled={busy} onClick={createOrganisation}>
+                    {busy ? 'Creating…' : 'Create organisation directly (platform owner)'}
+                  </button>
+                ) : (
+                  <button className="btn-primary w-full" disabled={busy}
+                    onClick={() => submitAccessRequest('create_org')}>
+                    {busy ? 'Sending…' : 'Request organisation'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -2982,7 +2996,7 @@ export default function App() {
       'onboarding-wizard': ['developer', 'org_admin'], 'customisation-studio': ['developer', 'org_admin'],
       'access-matrix': ['developer', 'org_admin'], 'first-aid-hub': [...APP_ROLES],
       'medication-reference': ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      'form-library': ['developer', 'org_admin', 'coordinator', 'support_worker'],
+      'form-library': ['developer', 'org_admin', 'coordinator', 'support_worker'], 'ultimate-elite': ['developer', 'org_admin', 'coordinator', 'support_worker'],
       'roster-optimiser': ['developer', 'org_admin', 'coordinator'],
       'claims-centre': ['developer', 'org_admin', 'coordinator'],
       'payroll-centre': ['developer', 'org_admin', 'coordinator'],
@@ -3093,6 +3107,7 @@ export default function App() {
       case 'alerts-centre': return <AlertsCentrePage {...careCtx} />
       case 'family-portal': return <FamilyPortalPage {...careCtx} />
       case 'form-library': return <FormLibraryPage {...careCtx} />
+      case 'ultimate-elite': return <UltimateElitePage orgId={currentOrg?.id} orgName={currentOrg?.name} role={myRole} demo={demo} readOnly={readOnlyPreview} />
       case 'voice-notes': return <VoiceNotesPage {...careCtx} />
       case 'uploads': return <UploadsPage {...careCtx} />
       case 'calendar-sync': return <CalendarSyncPage {...careCtx} />
@@ -3827,10 +3842,12 @@ export default function App() {
           </div>
         </Modal>
       )}
-      {modal === 'org' && isAdmin && !readOnlyPreview && (
-        <Modal title="Create organisation" onClose={() => setModal(null)} footer={<>
+      {modal === 'org' && (isAdmin || isPlatformOwner || demo) && !readOnlyPreview && (
+        <Modal title={demo || isPlatformOwner ? 'Create organisation' : 'Request organisation'} onClose={() => setModal(null)} footer={<>
           <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
-          <button className="btn-primary" disabled={busy} onClick={createOrganisation}>{busy ? 'Creating…' : 'Create organisation'}</button>
+          {demo || isPlatformOwner
+            ? <button className="btn-primary" disabled={busy} onClick={createOrganisation}>{busy ? 'Creating…' : 'Create organisation'}</button>
+            : <button className="btn-primary" disabled={busy} onClick={() => submitAccessRequest('create_org')}>{busy ? 'Sending…' : 'Submit request'}</button>}
         </>}>
           <div className="space-y-4">
             <Field label="Organisation name" error={orgError}>
@@ -3841,7 +3858,18 @@ export default function App() {
                 {SECTORS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
             </Field>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>Slug auto-generated: {slugify(orgName || 'organisation')}-xxxxxx · You become Org Admin.</p>
+            {demo || isPlatformOwner ? (
+              <p className="text-xs" style={{ color: 'var(--muted)' }}>Slug auto-generated: {slugify(orgName || 'organisation')}-xxxxxx · You become Org Admin.{isPlatformOwner ? ' Created directly — you are the platform owner.' : ''}</p>
+            ) : (
+              <>
+                <Field label="Message for the platform owner (optional)">
+                  <input className="input" placeholder="Who you are / why you need this organisation"
+                    value={reqMessage} onChange={(e) => setReqMessage(e.target.value)} />
+                </Field>
+                {reqError && <p className="text-sm text-red-600">{reqError}</p>}
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>New organisations need platform-owner approval. Submit this request and the owner approves it — if approved, you become its Org Admin.</p>
+              </>
+            )}
           </div>
         </Modal>
       )}

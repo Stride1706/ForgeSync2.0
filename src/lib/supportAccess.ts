@@ -32,7 +32,7 @@ export const SUPPORT_WORKER_CORE_PAGES = [
   'accessibility',
   'security-centre',
   'WorkerDetail',
-  'form-library',
+  'form-library', 'ultimate-elite',
 ] as const
 
 export const SUPPORT_WORKER_REGISTRY_PAGES = [
@@ -69,7 +69,7 @@ export const SUPPORT_WORKER_REGISTRY_PAGES = [
   'Forms',
   'Policies',
   'ResourceLibrary',
-  'OfflineWorkerMode',
+  'OfflineWorkerMode', 'UltimateElite',
   'OfflineSyncQueue',
   'AlertsCentre',
   'VoiceNotes',
