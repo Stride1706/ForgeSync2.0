@@ -489,11 +489,14 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
           <Check size={15} color="#16a34a" /> {savedNote}
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 items-center">
         {!readOnly && (
           <button type="button" className="btn-primary" disabled={saving} onClick={save}>
             {saving ? 'Saving…' : `Save appearance for ${orgName}`}
           </button>
+        )}
+        {!readOnly && JSON.stringify(draft) !== JSON.stringify(appearance) && (
+          <Badge text="Unsaved appearance changes — Save to keep them" tone="amber" />
         )}
         {!readOnly && (
           <button type="button" className="btn-ghost" disabled={saving}

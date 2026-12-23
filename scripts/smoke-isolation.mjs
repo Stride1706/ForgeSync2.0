@@ -217,5 +217,38 @@ check('personal colour override device-local per user+org',
 check('sign-out clears appearance caches',
   /fs-appearance:/.test(app) && /applyAppearance\(defaultAppearance\(\), false\)/.test(app))
 
+// Appearance persistence fix (2026-12-23 live retest): one save path,
+// no branding side-effects resetting saved appearance, reserved keys safe.
+const addAllPage = read('src/pages/AddAll.tsx')
+check('no applyBranding anywhere (appearance owns colours)',
+  !/applyBranding\(/.test(addAllPage + read('src/lib/addAll.ts')))
+check('no branding unmount reset to default',
+  !/defaultCustomisation\(\)\)/.test(addAllPage))
+check('Customisation Studio save strips reserved settings keys',
+  /appearance: _a, profile: _p, customCode: _c, layout: _l/.test(addAllPage))
+check('Appearance tab has single save path (studio save hidden there)',
+  /tab === 'Appearance' \? \(/.test(addAllPage)
+  && /one save path/.test(addAllPage)
+  && /Save appearance for/.test(appearanceUi))
+check('appearance draft preview clears on unmount to saved appearance',
+  /onPreview\(null\)/.test(appearanceUi)
+  && /effectiveAppearance = appearancePreview \?\?/.test(app))
+check('group symbols + logo persist inside settings.appearance',
+  /groupIcons/.test(appearanceLib) && /logoUrl/.test(appearanceLib)
+  && /appearance: saved/.test(app))
+
+// Participant archive/delete: org-scoped, role-gated, support workers excluded
+check('participant delete org-scoped (id + organisation_id) with row check',
+  /from\('participants'\)\.delete\(\)\s*\n?\s*\.eq\('id', participant\.id\)\.eq\('organisation_id', currentOrg\.id\)/.test(app)
+  && /No participant deleted/.test(app))
+check('participant archive org-scoped status update',
+  /update\(\{ status: nextStatus \}\)\.eq\('id', participant\.id\)/.test(app)
+  && /migration 0017/.test(app))
+check('participant delete/archive gated to canWrite (no support workers)',
+  /Only Org Admins and coordinators can delete participants/.test(app)
+  && /modal === 'delete-participant' && participantToDelete && canWrite/.test(app))
+check('migration 0017 adds participants.status idempotently',
+  /add column if not exists status/.test(read('supabase/migrations/0017_participant_status.sql')))
+
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)

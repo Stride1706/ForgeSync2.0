@@ -237,11 +237,9 @@ export function defaultCustomisation(orgName = 'ForgeSync'): OrgCustomisation {
   }
 }
 
-/** Apply branding to CSS variables (live preview + saved org theme). */
-export function applyBranding(c: Pick<OrgCustomisation, 'primary' | 'accent'>) {
-  document.documentElement.style.setProperty('--primary', c.primary)
-  document.documentElement.style.setProperty('--cyan', c.accent)
-}
+// Colours are owned by settings.appearance (src/lib/appearance.ts, applied
+// by App per organisation). The old branding helper here set --primary/--cyan
+// on mount and reset them on unmount, fighting the saved appearance — removed.
 
 export const money = (n: number) =>
   n.toLocaleString('en-AU', { style: 'currency', currency: 'AUD' })

@@ -158,7 +158,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteQuery, setPaletteQuery] = useState('')
-  const [modal, setModal] = useState<null | 'participant' | 'shift' | 'incident' | 'org' | 'invite' | 'remove-member'>(null)
+  const [modal, setModal] = useState<null | 'participant' | 'shift' | 'incident' | 'org' | 'invite' | 'remove-member' | 'delete-participant'>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
   // Invite token: captured from ?invite= on load, kept across sign-up/sign-in.
   const [inviteToken, setInviteToken] = useState<string>(() => {
@@ -1230,6 +1230,7 @@ export default function App() {
   const [invError, setInvError] = useState('')
   const [createdInvite, setCreatedInvite] = useState<Invitation | null>(null)
   const [memberToRemove, setMemberToRemove] = useState<Member | null>(null)
+  const [participantToDelete, setParticipantToDelete] = useState<Participant | null>(null)
   const [clockNotes, setClockNotes] = useState<Record<string, string>>({})
 
   async function copyText(text: string, label: string) {
@@ -1324,6 +1325,52 @@ export default function App() {
         }
         setMemberToRemove(null); setModal(null)
       }, `${member.name} removed from ${currentOrg?.name}.`)
+    } catch { /* toast shown */ }
+  }
+
+  // Participant archive/delete: Org Admin/coordinator/developer only
+  // (canWrite) — support workers can never delete. Org-scoped live writes
+  // (id + organisation_id); RLS participants_write enforces the same roles.
+  async function archiveParticipant(participant: Participant) {
+    if (!canWrite) { toast('error', 'Only Org Admins and coordinators can archive participants.'); return }
+    const nextStatus = participant.status === 'archived' ? 'active' : 'archived'
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoParticipants((list) => list.map((x) => x.id === participant.id ? { ...x, status: nextStatus } : x))
+        } else if (sb && currentOrg) {
+          const { data, error } = await sb.from('participants')
+            .update({ status: nextStatus }).eq('id', participant.id)
+            .eq('organisation_id', currentOrg.id).select('id')
+          if (error) throw new Error(/status|column|schema cache/i.test(error.message)
+            ? `Archive needs migration 0017 (participants.status) applied in Supabase. (${error.message})`
+            : `Archive failed: ${error.message}`)
+          if (!data?.length) throw new Error('No participant updated — row-level security blocked it for your role, or the record belongs to another organisation.')
+          try { await sb.rpc('log_audit', { p_organisation_id: currentOrg.id, p_action: nextStatus === 'archived' ? 'participant_archived' : 'participant_restored', p_entity: 'participants', p_entity_id: participant.id, p_detail: { name: participant.display_name }, p_summary: `${nextStatus === 'archived' ? 'Archived' : 'Restored'} participant ${participant.display_name}` }) } catch { /* audit best-effort */ }
+          await loadOrgData()
+        }
+      }, `${participant.display_name} ${nextStatus === 'archived' ? 'archived in' : 'restored in'} ${currentOrg?.name}${demo ? ' (demo, this device)' : ''}.`)
+    } catch { /* toast shown */ }
+  }
+
+  async function deleteParticipant(participant: Participant) {
+    if (!canWrite) { toast('error', 'Only Org Admins and coordinators can delete participants.'); return }
+    try {
+      await run(async () => {
+        if (demo) {
+          setDemoParticipants((list) => list.filter((x) => x.id !== participant.id))
+        } else if (sb && currentOrg) {
+          const { data, error } = await sb.from('participants').delete()
+            .eq('id', participant.id).eq('organisation_id', currentOrg.id).select('id')
+          if (error) throw new Error(/foreign key|violates/i.test(error.message)
+            ? `Delete blocked: ${participant.display_name} still has linked shifts/incidents/records in ${currentOrg.name}. Archive instead, or remove the linked records first. (${error.message})`
+            : `Delete failed: ${error.message}`)
+          if (!data?.length) throw new Error('No participant deleted — row-level security blocked it for your role, or the record belongs to another organisation.')
+          try { await sb.rpc('log_audit', { p_organisation_id: currentOrg.id, p_action: 'participant_deleted', p_entity: 'participants', p_entity_id: participant.id, p_detail: { name: participant.display_name }, p_summary: `Deleted participant ${participant.display_name}` }) } catch { /* audit best-effort */ }
+          await loadOrgData()
+        }
+        setParticipantToDelete(null); setModal(null); go('participants')
+      }, `${participant.display_name} deleted from ${currentOrg?.name}${demo ? ' (demo, this device)' : ''}. Other organisations are untouched.`)
     } catch { /* toast shown */ }
   }
 
@@ -2267,7 +2314,17 @@ export default function App() {
                       <b style={{ color: 'var(--text)' }}>Support needs:</b> {ecoP.support_needs?.join(', ') || 'See care plan'}
                       {ecoP.suburb ? ` · ${ecoP.suburb}` : ''}
                     </p>)}
-                  <div className="text-sm font-bold text-blue-600 mt-3">Open profile <ArrowRight size={14} className="inline" /></div>
+                  <div className="flex items-center gap-2 mt-3">
+                    <span className="text-sm font-bold text-blue-600">Open profile <ArrowRight size={14} className="inline" /></span>
+                    <span className="flex-1" />
+                    {canWrite && (
+                      <button className="btn-ghost !py-1.5 !px-2.5 text-[13px]" style={{ color: '#b91c1c' }}
+                        aria-label={`Delete ${p.display_name}`}
+                        onClick={(e) => { e.stopPropagation(); setParticipantToDelete(p); setModal('delete-participant') }}>
+                        <Trash2 size={14} />Delete
+                      </button>
+                    )}
+                  </div>
                 </div>
               )
             })}
@@ -3162,6 +3219,11 @@ export default function App() {
           {ecoP && <Badge text={ecoP.suburb} tone="slate" />}
           <span className="flex-1" />
           <button className="btn-ghost" onClick={()=>go('participants')}>Back to participants</button>
+          {canWrite && <button className="btn-ghost" disabled={busy} onClick={()=>archiveParticipant(p)}>
+            {p.status === 'archived' ? 'Restore participant' : 'Archive participant'}</button>}
+          {canWrite && <button className="btn-ghost" style={{ color: '#b91c1c' }}
+            onClick={()=>{setParticipantToDelete(p);setModal('delete-participant')}}>
+            <Trash2 size={16}/>Delete participant</button>}
           {canWrite && <button className="btn-primary" onClick={()=>{setSParticipant(p.id);setModal('shift')}}><Plus size={16}/>Add shift</button>}
         </div>
         <Tabs tabs={tabs} active={tab} onChange={setTab} ariaLabel="Participant sections" />
@@ -3317,7 +3379,13 @@ export default function App() {
         <div className="flex flex-wrap gap-2">
           <Badge text={roleLabel(m.role)} tone="purple" /><Badge text={cap(m.status)} tone={statusTone(m.status)} />
           {openClocks.some((c)=>c.worker_id===m.user_id) && <Badge text="Clocked in now" tone="green" />}
-          <span className="flex-1" />{!isSupportWorker && <button className="btn-ghost" onClick={()=>go('workers')}>Back to workers</button>}
+          <span className="flex-1" />
+          {isAdmin && m.user_id !== myUserId && (
+            <button className="btn-ghost" style={{ color: '#b91c1c' }}
+              onClick={()=>{setMemberToRemove(m);setModal('remove-member')}}>
+              <Trash2 size={16}/>Remove from {currentOrg?.name ?? 'organisation'}</button>
+          )}
+          {!isSupportWorker && <button className="btn-ghost" onClick={()=>go('workers')}>Back to workers</button>}
         </div>
         <Tabs tabs={tabs} active={tab} onChange={setTab} ariaLabel="Worker sections" />
         {tab==='overview' && <div className="grid lg:grid-cols-2 gap-5">
@@ -4697,6 +4765,28 @@ export default function App() {
             {memberToRemove.name} ({memberToRemove.email}) will lose access to {currentOrg?.name} immediately.
             Their account and history in other organisations are untouched, and you can re-invite them later.
             Shifts already assigned to them stay on the roster — reassign them in Rostering.
+          </p>
+        </Modal>
+      )}
+
+      {modal === 'delete-participant' && participantToDelete && canWrite && (
+        <Modal title={`Delete ${participantToDelete.display_name}?`} onClose={() => setModal(null)} footer={<>
+          <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+          <button className="btn-ghost" disabled={busy}
+            onClick={() => { void archiveParticipant(participantToDelete); setModal(null) }}>
+            Archive instead
+          </button>
+          <button className="btn-primary" disabled={busy} onClick={() => deleteParticipant(participantToDelete)}
+            style={{ background: 'linear-gradient(90deg,#b91c1c,#dc2626)' }}>
+            {busy ? 'Deleting…' : 'Delete participant'}
+          </button>
+        </>}>
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>
+            This permanently deletes <b>{participantToDelete.display_name}</b> from{' '}
+            <b>{currentOrg?.name}</b>{demo ? ' (demo data on this device)' : ''}. Records in other
+            organisations are untouched. Linked goals/plans cascade; if shifts or incidents still
+            reference this participant the delete is blocked and you will be told — Archive keeps the
+            record but marks it archived. This cannot be undone.
           </p>
         </Modal>
       )}

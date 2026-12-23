@@ -15,7 +15,7 @@ import {
 import { supabase } from '../lib/supabase'
 import {
   deriveAlerts, buildIcs, googleCalendarUrl, outlookCalendarUrl, downloadText,
-  loadOrg, saveOrg, defaultCustomisation, applyBranding, money,
+  loadOrg, saveOrg, defaultCustomisation, money,
   MODULE_CATALOGUE, WIDGET_CATALOGUE, TERMINOLOGY_KEYS, PERMISSION_ACTIONS,
   CUSTOM_ROLES, type OrgCustomisation, type ShiftLike,
 } from '../lib/addAll'
@@ -1319,19 +1319,21 @@ export function CustomisationStudioPage(ctx: AddCtx) {
     Permissions: 'KeyRound', 'Locations & Services': 'MapPin',
   }
 
-  useEffect(() => { applyBranding(custom) }, [custom.primary, custom.accent])
-  useEffect(() => () => applyBranding(defaultCustomisation()), [])
-
+  // Colours/symbols/logo are owned by the Appearance tab (settings.appearance,
+  // applied by App). No branding side-effects here: the old branding
+  // mount/unmount reset fought the saved appearance and reverted it to blue.
   async function save() {
     saveOrg(ctx.orgId, 'customisation', custom)
-    applyBranding(custom)
     let live = false
     if (!ctx.demo && supabase && ctx.orgId) {
-      // Merge, never clobber: organisation_settings also holds the org
-      // profile (settings.profile) saved from Organisation Management.
+      // Merge, never clobber: organisation_settings also holds profile,
+      // appearance, customCode and layout. Strip reserved keys from the
+      // customisation spread so this save can never overwrite them.
       const { data: existing } = await supabase.from('organisation_settings')
         .select('settings').eq('organisation_id', ctx.orgId).maybeSingle()
-      const merged = { ...((existing?.settings as Record<string, unknown>) ?? {}), ...custom }
+      const { appearance: _a, profile: _p, customCode: _c, layout: _l, ...rest } =
+        custom as unknown as Record<string, unknown>
+      const merged = { ...((existing?.settings as Record<string, unknown>) ?? {}), ...rest }
       const { error } = await supabase.from('organisation_settings')
         .upsert({ organisation_id: ctx.orgId, settings: merged, updated_by: ctx.userId }, { onConflict: 'organisation_id' })
       live = !error
@@ -1361,9 +1363,15 @@ export function CustomisationStudioPage(ctx: AddCtx) {
             className={`pill inline-flex items-center gap-1.5 ${tab === t ? 'pill-active' : ''}`}
             onClick={() => setTab(t)}><GroupIcon symbol={tabIcons[t] ?? 'LayoutGrid'} size={14} />{t}</button>
         ))}
-        <button className="btn-primary !py-2 ml-auto" disabled={readOnly} onClick={save}>
-          <Save size={15} /> Save for {ctx.orgName ?? 'my organisation'}{savedAt ? ` · ${savedAt}` : ''}
-        </button>
+        {tab === 'Appearance' ? (
+          <span className="text-[13px] font-bold ml-auto self-center" style={muted}>
+            Appearance saves with the “Save appearance” button below — one save path.
+          </span>
+        ) : (
+          <button className="btn-primary !py-2 ml-auto" disabled={readOnly} onClick={save}>
+            <Save size={15} /> Save for {ctx.orgName ?? 'my organisation'}{savedAt ? ` · ${savedAt}` : ''}
+          </button>
+        )}
       </div>
 
       {tab === 'Branding' && (
@@ -1377,16 +1385,6 @@ export function CustomisationStudioPage(ctx: AddCtx) {
                 <input className="input mt-1" maxLength={4} value={custom.logoText} onChange={(e) => patch({ logoText: e.target.value.toUpperCase() })} /></label>
               <label className="text-[13px] font-bold sm:col-span-2">Tagline
                 <input className="input mt-1" value={custom.tagline} onChange={(e) => patch({ tagline: e.target.value })} /></label>
-              <label className="text-[13px] font-bold">Primary colour
-                <span className="flex gap-2 mt-1">
-                  <input type="color" className="w-12 h-11 rounded-lg border" style={{ borderColor: 'var(--border)' }}
-                    value={custom.primary} onChange={(e) => patch({ primary: e.target.value })} aria-label="Primary colour" />
-                  <input className="input" value={custom.primary} onChange={(e) => patch({ primary: e.target.value })} /></span></label>
-              <label className="text-[13px] font-bold">Accent colour
-                <span className="flex gap-2 mt-1">
-                  <input type="color" className="w-12 h-11 rounded-lg border" style={{ borderColor: 'var(--border)' }}
-                    value={custom.accent} onChange={(e) => patch({ accent: e.target.value })} aria-label="Accent colour" />
-                  <input className="input" value={custom.accent} onChange={(e) => patch({ accent: e.target.value })} /></span></label>
               <label className="text-[13px] font-bold">Theme
                 <select className="input mt-1" value={custom.theme} onChange={(e) => patch({ theme: e.target.value as OrgCustomisation['theme'] })}>
                   <option value="light">Light</option><option value="dark">Dark</option><option value="system">Match device</option>
@@ -1396,20 +1394,12 @@ export function CustomisationStudioPage(ctx: AddCtx) {
                   <option value="rounded">Rounded</option><option value="soft">Soft</option><option value="sharp">Sharp</option>
                 </select></label>
             </div>
-            <div className="flex flex-wrap gap-2 mt-4">
-              {[['#2563eb', '#06b6d4', 'Forge blue'], ['#7c3aed', '#ec4899', 'Violet care'], ['#047857', '#84cc16', 'Bush green'],
-                ['#b45309', '#f59e0b', 'Warm amber'], ['#be123c', '#fb7185', 'Rose'], ['#0f172a', '#38bdf8', 'Midnight']]
-                .map(([p, a, l]) => (
-                  <button key={l} className="pill" onClick={() => patch({ primary: p, accent: a })}>
-                    <span className="inline-block w-3 h-3 rounded-full mr-1.5 align-middle" style={{ background: `linear-gradient(90deg,${p},${a})` }} />{l}
-                  </button>
-                ))}
-            </div>
-            <p className="text-xs mt-3" style={muted}>Sidebar/header colours, section symbols and logo upload live in the Appearance tab. Colours here set primary actions; Save to keep them for your organisation.</p>
+            <button className="btn-ghost mt-4" onClick={() => setTab('Appearance')}><Palette size={15} /> Open Appearance — colours, symbols, logo</button>
+            <p className="text-xs mt-3" style={muted}>Colours, section symbols and logo upload live in the Appearance tab — one place, one save button. This tab is name, tagline, theme and corner style.</p>
           </div>
           <div>
             <div className="text-[12px] font-black tracking-widest mb-2" style={muted}>LIVE PREVIEW</div>
-            <div className="rounded-[24px] text-white p-6" style={{ background: `linear-gradient(120deg,${custom.primary},${custom.accent})`, boxShadow: '0 18px 40px rgba(15,42,90,.22)' }}>
+            <div className="rounded-[24px] text-white p-6" style={{ background: `linear-gradient(120deg,${ctx.appearance?.sidebarFrom ?? custom.primary},${ctx.appearance?.accent ?? custom.accent})`, boxShadow: '0 18px 40px rgba(15,42,90,.22)' }}>
               <div className="flex items-center gap-3">
                 <span className="w-12 h-12 rounded-2xl flex items-center justify-center font-black text-lg" style={{ background: 'rgba(255,255,255,.2)' }}>{custom.logoText || 'FS'}</span>
                 <div><div className="text-xl font-black leading-none">{custom.displayName}</div>
@@ -1427,7 +1417,7 @@ export function CustomisationStudioPage(ctx: AddCtx) {
                 {custom.terminology.coordinator} view · {custom.terminology.shift}s this week · {custom.terminology.family} updates on.
                 Terminology and colours follow your organisation everywhere.
               </p>
-              <button className="btn-primary mt-3" style={{ background: `linear-gradient(90deg,${custom.primary},${custom.accent})` }} onClick={() => ctx.toast('success', 'Preview only — this shows your branding on a primary action.')}>Primary action (preview)</button>
+              <button className="btn-primary mt-3" style={{ background: `linear-gradient(90deg,${ctx.appearance?.sidebarFrom ?? custom.primary},${ctx.appearance?.accent ?? custom.accent})` }} onClick={() => ctx.toast('success', 'Preview only — this shows your branding on a primary action.')}>Primary action (preview)</button>
             </div>
           </div>
         </div>

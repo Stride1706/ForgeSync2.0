@@ -320,3 +320,50 @@ the 0015 list): `organisation_settings`, `user_preferences`, `profiles`,
 5. Open with `?safe-mode=1`: default blue, no custom logo/symbols.
 6. Clean up: remove test logo (Appearance → Remove → Save), reset colours,
    remove TEST participant/photo per parent decision. End on BroCare.
+
+## Fix 2026-12-23 (live retest): appearance persistence + participant delete/archive
+
+Root cause confirmed in code: Customisation Studio had TWO save buttons.
+The studio-level Save (toast "Customisation saved live…") saved only the
+customisation object and never the AppearancePanel draft, so Sunset previewed
+but was never written to settings.appearance. Separately, the old branding
+helper set --primary/--cyan on mount and reset them to defaults on unmount,
+fighting the saved appearance. Trading name persisted because profile save
+was a single path.
+
+Fixes:
+- Appearance tab: studio-level Save hidden; the one save path is
+  "Save appearance for <org>" (settings.appearance, read-merge). Unsaved-
+  changes badge on the panel. Preview clears on unmount to the SAVED
+  appearance, not default blue.
+- Branding primary/accent colour fields + preset row removed (duplicate of
+  Appearance — dedupe); preview gradient reads saved appearance. Branding
+  helper deleted entirely; no mount/unmount colour side-effects.
+- Studio save strips reserved keys (appearance/profile/customCode/layout)
+  from its spread so it can never clobber them.
+- Group symbols + logo live in the same settings.appearance object and
+  save/load through the same path (smoke-asserted).
+- Participant Record + Participants list: Archive/Restore + Delete,
+  Org Admin/coordinator/developer only (canWrite; support workers excluded,
+  RLS participants_write enforces the same). Confirm dialogue names the
+  participant + organisation, offers Archive instead, warns linked
+  shifts/incidents block delete (FK), goals/plans cascade. Live delete is
+  org-scoped (id + organisation_id) with row-count check and honest RLS/FK
+  errors; audit log best-effort; demo labelled device-only.
+- Archive needs participants.status — new migration
+  0017_participant_status.sql (idempotent, default 'active', check
+  active/review/archived). Apply before retesting Archive; Delete works
+  without it. Archive error message says so honestly if 0017 is missing.
+- Worker Record: "Remove from <organisation>" (admin, not self) reusing the
+  existing remove-member confirm/flow.
+
+Live retest (parent, after push + applying 0017):
+1. Test org → Customisation Studio → Appearance → Sunset → Save appearance
+   (toast "Appearance saved live for ForgeSync Test Organisation only").
+2. Navigate to Organisation Profile — sidebar stays sunset, preset shows Sunset.
+3. Switch to BroCare — blue. Back to Test org — sunset. Reload — sunset.
+4. Reset colours & symbols → Save → back to Forge blue; BroCare still blue.
+5. Test org → Participants → TEST Isolation Participant → Delete participant
+   → confirm names participant + ForgeSync Test Organisation → deleted;
+   list empty. BroCare participants still 0. (Archive check optional on a
+   fresh TEST record: Archive → badge Archived → Restore → Active.)
