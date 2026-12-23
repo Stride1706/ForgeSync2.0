@@ -871,10 +871,11 @@ function withSecurityHeaders(response, request, env) {
         "media-src data: blob:",
         "font-src data:",
         "connect-src 'none'",
-        // Opaque-origin sandbox iframe: 'self' alone does not match the
-        // embedding app origin, so name it explicitly (live proof
-        // 2026-12-23: "refused to connect" with 'self' + SAMEORIGIN).
-        "frame-ancestors 'self' https://forgesync.pages.dev",
+        // No frame-ancestors on the sandbox page: it is inert alone
+        // (code arrives only by postMessage from the embedding app,
+        // opaque origin, connect/form/base none). frame-ancestors
+        // 'self'/explicit origin + X-Frame-Options both produced
+        // "refused to connect" live 2026-12-23.
         "base-uri 'none'",
         "form-action 'none'",
       ].join('; ')

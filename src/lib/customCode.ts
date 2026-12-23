@@ -212,7 +212,7 @@ export function applyCustomCss(css: string, enabled: boolean) {
  *  The bridge exposes only window.FORGE = { orgName, sector, role, theme,
  *  navigate(pageId) -> fs-custom-navigate, toast(msg) -> fs-custom-toast },
  *  and errors come back as fs-custom-error. */
-export const SANDBOX_URL = '/sandbox.html'
+export const SANDBOX_URL = '/sandbox.html?v=3'
 
 /** Deep-merge a config template into the current App Config JSON.
  *  Template keys win, nested objects merge, arrays union without dupes.

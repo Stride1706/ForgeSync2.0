@@ -170,7 +170,7 @@ check('sandbox page bridge: FORGE navigate/toast + error reporting + ready hands
 check('worker serves /sandbox.html with its own CSP, app keeps script-src self',
   /isSandbox/.test(worker) && /script-src 'unsafe-inline' 'unsafe-eval'/.test(worker)
   && /"script-src 'self'"/.test(worker)
-  && /frame-ancestors 'self' https:\/\/forgesync\.pages\.dev/.test(worker)
+  && /No frame-ancestors on the sandbox page/.test(worker)
   && !/isSandbox \? 'SAMEORIGIN'/.test(worker))
 check('JS test template renders heading + toast + navigate buttons',
   /Custom JS works in/.test(customCode) && /Test toast/.test(customCode)
