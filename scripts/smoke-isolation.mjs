@@ -161,7 +161,7 @@ check('sandboxed iframe, no allow-same-origin',
   && !/sandbox="[^"]*allow-same-origin/.test(codeStudio + app + sandboxFrame))
 check('no srcDoc sandbox (app CSP script-src self blocks inline srcdoc scripts)',
   !/srcDoc=/.test(codeStudio + app + read('src/components/LayoutBoard.tsx'))
-  && /SANDBOX_URL = '\/sandbox\.html'/.test(customCode)
+  && /SANDBOX_URL = '\/sandbox/.test(customCode)
   && /src=\{SANDBOX_URL\}/.test(sandboxFrame))
 check('sandbox page bridge: FORGE navigate/toast + error reporting + ready handshake',
   /fs-sandbox-render/.test(sandboxHtml) && /fs-sandbox-ready/.test(sandboxHtml)

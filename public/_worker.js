@@ -861,7 +861,9 @@ function withSecurityHeaders(response, request, env) {
   // inline script/eval to run the organisation's custom JS — allowed ONLY
   // on this path, with no connect/form/base access. The app itself keeps
   // script-src 'self' (a srcdoc iframe would inherit that and never run).
-  const isSandbox = url.pathname === '/sandbox.html'
+  // Pages pretty-URL redirects /sandbox.html -> /sandbox (live proof
+  // 2026-12-23); match both or the sandbox gets app deny-framing headers.
+  const isSandbox = url.pathname === '/sandbox.html' || url.pathname === '/sandbox'
   headers.set('content-security-policy', isSandbox
     ? [
         "default-src 'none'",
