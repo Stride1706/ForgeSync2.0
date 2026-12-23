@@ -1641,6 +1641,10 @@ export function CustomisationStudioPage(ctx: AddCtx) {
           </div>
         </div>
       )}
+      {/* Appearance tab has its own single save path (Save appearance) —
+          the studio-level save is hidden there so there is never a second,
+          wrong save button (2026-12-23 persistence bug). */}
+      {tab !== 'Appearance' && (
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={readOnly} onClick={save}><Save size={15} /> Save customisation</button>
         <button className="btn-ghost" onClick={() => { setCustom(defaultCustomisation(ctx.orgName ?? 'ForgeSync')); ctx.toast('success', 'Reset to defaults — Save to keep.') }}>
@@ -1648,6 +1652,7 @@ export function CustomisationStudioPage(ctx: AddCtx) {
         </button>
         <span className="text-sm self-center" style={muted}><Sparkles size={14} className="inline" /> Tenant-scoped: organisation_settings + RLS (migration 0009).</span>
       </div>
+      )}
     </div>
   )
 }
