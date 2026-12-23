@@ -871,13 +871,19 @@ function withSecurityHeaders(response, request, env) {
         "media-src data: blob:",
         "font-src data:",
         "connect-src 'none'",
-        "frame-ancestors 'self'",
+        // Opaque-origin sandbox iframe: 'self' alone does not match the
+        // embedding app origin, so name it explicitly (live proof
+        // 2026-12-23: "refused to connect" with 'self' + SAMEORIGIN).
+        "frame-ancestors 'self' https://forgesync.pages.dev",
         "base-uri 'none'",
         "form-action 'none'",
       ].join('; ')
     : contentSecurityPolicy(env))
   headers.set('x-content-type-options', 'nosniff')
-  headers.set('x-frame-options', isSandbox ? 'SAMEORIGIN' : 'DENY')
+  // No X-Frame-Options on the sandbox page: SAMEORIGIN blocks the
+  // opaque-origin sandboxed iframe; frame-ancestors above is the gate.
+  if (!isSandbox) headers.set('x-frame-options', 'DENY')
+  else headers.delete('x-frame-options')
   if (!isSandbox) {
     headers.set('cross-origin-opener-policy', 'same-origin-allow-popups')
     headers.set('cross-origin-resource-policy', 'same-origin')
