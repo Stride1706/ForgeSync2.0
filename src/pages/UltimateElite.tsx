@@ -206,6 +206,18 @@ interface SecurityPrefs {
 const BACKUP_APP = 'forgesync-backup'
 const backupAllowKey = (key: string) =>
   key.startsWith('fs-') && !/secret|password|token|api[-_]?key/i.test(key)
+// Tenant isolation: a backup labelled for one organisation must not carry
+// another organisation's device data. Org-scoped keys embed the org id;
+// only this org's keys plus global device prefs are exported/restored.
+const GLOBAL_PREF_KEYS = new Set(['fs-theme', 'fs-text-scale', 'fs-reduced-motion',
+  'fs-high-contrast', 'fs-pinned-pages', 'fs-recent-pages', 'fs-demo-role'])
+const backupKeyForOrg = (key: string, orgId?: string) => {
+  if (!backupAllowKey(key)) return false
+  if (GLOBAL_PREF_KEYS.has(key)) return true
+  if (!orgId) return false
+  return key.includes(`:${orgId}:`) || key.includes(`:${orgId}`) ||
+    key.includes(`-${orgId}-`) || key.endsWith(`:${orgId}`)
+}
 
 function SecurityTab(ctx: TabCtx) {
   const online = useOnline()
@@ -233,12 +245,12 @@ function SecurityTab(ctx: TabCtx) {
     return () => { live = false }
   }, [probe])
 
-  const localEntries = useMemo(() => scanStorage(backupAllowKey), [probe]) // eslint-disable-line react-hooks/exhaustive-deps
+  const localEntries = useMemo(() => scanStorage((k) => backupKeyForOrg(k, ctx.orgId)), [probe, ctx.orgId]) // eslint-disable-line react-hooks/exhaustive-deps
   const reviewedCount = AUDIT_ROWS.filter((r) => prefs.auditReviewed[r.event]).length
   const patch = (p: Partial<SecurityPrefs>) => setPrefs((prev) => ({ ...prev, ...p }))
 
   const exportBackup = async () => {
-    const entries = scanStorage(backupAllowKey).map((e) => ({ key: e.key, value: e.raw }))
+    const entries = scanStorage((k) => backupKeyForOrg(k, ctx.orgId)).map((e) => ({ key: e.key, value: e.raw }))
     const payload = JSON.stringify(entries)
     const backup = {
       app: BACKUP_APP, version: 1, exportedAt: new Date().toISOString(),
@@ -266,7 +278,7 @@ function SecurityTab(ctx: TabCtx) {
     let rejected = 0
     for (const e of rawEntries) {
       const rec = e as { key?: unknown; value?: unknown }
-      if (typeof rec.key === 'string' && typeof rec.value === 'string' && backupAllowKey(rec.key)) entries.push({ key: rec.key, value: rec.value })
+      if (typeof rec.key === 'string' && typeof rec.value === 'string' && backupKeyForOrg(rec.key, ctx.orgId)) entries.push({ key: rec.key, value: rec.value })
       else rejected++
     }
     if (rejected) lines.push(`${rejected} entr${rejected === 1 ? 'y' : 'ies'} rejected (not an allowed ForgeSync device key, or looks like a secret).`)

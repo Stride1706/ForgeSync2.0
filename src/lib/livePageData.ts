@@ -69,11 +69,22 @@ export async function fetchLiveRows(
 export async function insertLiveRow(
   table: string,
   row: Row,
+  orgId?: string,
 ): Promise<{ row?: Row; error?: string }> {
   if (!supabase) return { error: NOT_CONFIGURED }
   if (!validTable(table)) return { error: `Invalid table name "${table}".` }
+  // Tenant isolation: generic inserts can never create organisations (only
+  // Organisation Management can) and can never write into another org.
+  if (table === 'organisations') {
+    return { error: 'Organisations are created only in Organisation Management.' }
+  }
+  if (!orgId) return { error: 'No organisation selected — refusing unscoped insert.' }
+  if (row.organisation_id && row.organisation_id !== orgId) {
+    return { error: 'Refusing insert: row belongs to a different organisation.' }
+  }
   const clean: Row = {}
   for (const [k, v] of Object.entries(row)) if (v !== undefined && v !== '') clean[k] = v
+  clean.organisation_id = orgId
   try {
     const { data, error } = await supabase.from(table).insert(clean).select('*').single()
     if (error) return { error: describeError(table, error.message) }
@@ -88,15 +99,24 @@ export async function updateLiveRow(
   table: string,
   id: string,
   patch: Row,
+  orgId?: string,
 ): Promise<{ error?: string }> {
   if (!supabase) return { error: NOT_CONFIGURED }
   if (!validTable(table)) return { error: `Invalid table name "${table}".` }
   if (!id) return { error: 'No row id supplied.' }
+  if (!orgId) return { error: 'No organisation selected — refusing unscoped update.' }
   const clean: Row = {}
-  for (const [k, v] of Object.entries(patch)) if (v !== undefined && k !== 'id') clean[k] = v
+  // id and organisation_id are immutable: a patch can never move a row
+  // between organisations.
+  for (const [k, v] of Object.entries(patch)) {
+    if (v !== undefined && k !== 'id' && k !== 'organisation_id') clean[k] = v
+  }
   if (!Object.keys(clean).length) return { error: 'Nothing to update.' }
   try {
-    const { data, error } = await supabase.from(table).update(clean).eq('id', id).select('id')
+    const scoped = table === 'organisations'
+      ? supabase.from(table).update(clean).eq('id', orgId)
+      : supabase.from(table).update(clean).eq('id', id).eq('organisation_id', orgId)
+    const { data, error } = await scoped.select('id')
     if (error) return { error: describeError(table, error.message) }
     if (!data || data.length === 0) {
       return { error: 'No row updated — it may not exist, or row-level security blocked the change for your role.' }

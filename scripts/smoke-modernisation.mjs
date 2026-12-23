@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ForgeSync modernisation smoke check (2026-12-23).
-// Asserts: 180 registry pages, unique ids/labels, every page in a declared
+// Asserts: 179 registry pages, unique ids/labels, every page in a declared
 // group, every group non-empty, role-nav sanity (support worker / family
 // default-deny preserved), and exactly ONE create-organisation entry point
 // (Organisation Management). Run: node scripts/smoke-modernisation.mjs
@@ -40,7 +40,7 @@ for (const line of registry.split('\n')) {
     bespoke: bespokeMatch?.[1], dataset: datasetMatch?.[1],
   })
 }
-check('180 registry pages', pages.length === 180, `${pages.length} found`)
+check('179 registry pages', pages.length === 179, `${pages.length} found`)
 check('unique page ids', new Set(pages.map((p) => p.id)).size === pages.length)
 check('unique page labels', new Set(pages.map((p) => p.label)).size === pages.length)
 check('every page in a declared group', pages.every((p) => PAGE_GROUPS.includes(p.group)),
@@ -68,7 +68,7 @@ for (const role of ['developer', 'org_admin', 'coordinator', 'support_worker', '
   counts[role] = pages.filter((p) => roleAllowed(role, p)).length
 }
 console.log('Role nav counts:', counts)
-check('org_admin sees all 180', counts.org_admin === 180)
+check('org_admin sees all 179', counts.org_admin === 179)
 check('coordinator sees fewer than org_admin', counts.coordinator < counts.org_admin)
 check('support_worker nav is a small allowlist', counts.support_worker > 20 && counts.support_worker < 60,
   `${counts.support_worker} pages`)
@@ -131,6 +131,21 @@ const bespokeKeys = [...new Set(pages.map((p) => p.bespoke).filter(Boolean))]
 const missingCases = bespokeKeys.filter((b) => !app.includes(`case '${b}':`))
 check('every bespoke page has a renderPage case', missingCases.length === 0,
   missingCases.length ? `missing: ${missingCases.join(',')}` : `${bespokeKeys.length} bespoke keys routed`)
+
+// Deduplication: merged duplicate ids must resolve via PAGE_ALIASES to a
+// live page, must not exist as registry pages, and must be unreferenced in
+// src outside the alias map itself.
+const registrySrc = read('src/pages/registry.ts')
+const aliasBlock = registrySrc.match(/PAGE_ALIASES[^=]*= \{([^}]*)\}/)?.[1] ?? ''
+const aliases = [...aliasBlock.matchAll(/(\w+): '(\w+)'/g)].map((m) => [m[1], m[2]])
+check('dedupe alias map present', aliases.length >= 8, `${aliases.length} aliases`)
+for (const [from, to] of aliases) {
+  check(`alias ${from} -> ${to} resolves`, pages.some((p) => p.id === to) && !pages.some((p) => p.id === from))
+  const refs = allSrc.filter(([f, src]) => f !== 'src/pages/registry.ts' && new RegExp(`\\b${from}\\b`).test(src))
+  check(`removed id ${from} unreferenced outside alias map`, refs.length === 0,
+    refs.map(([f]) => f).join(','))
+}
+check('App go() resolves aliases', /resolvePageId\(id\)/.test(app))
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)

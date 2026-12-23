@@ -44,7 +44,7 @@ const muted: CSSProperties = { color: 'var(--muted)' }
 /* Tabs                                                                */
 /* ------------------------------------------------------------------ */
 
-export type TabItem = { id: string; label: string; badge?: string | number }
+export type TabItem = { id: string; label: string; badge?: string | number; icon?: string }
 
 export function Tabs({ tabs, active, onChange, ariaLabel = 'Tabs' }: {
   tabs: TabItem[]; active: string; onChange: (id: string) => void; ariaLabel?: string
@@ -68,7 +68,7 @@ export function Tabs({ tabs, active, onChange, ariaLabel = 'Tabs' }: {
           <button key={t.id} type="button" role="tab" data-tab={t.id} aria-selected={isActive}
             tabIndex={isActive ? 0 : -1} onClick={() => onChange(t.id)}
             className={`pill inline-flex shrink-0 items-center gap-2 transition hover:border-blue-300 ${isActive ? 'pill-active' : ''}`}>
-            {t.label}
+            {t.icon && <span aria-hidden>{t.icon}</span>}{t.label}
             {t.badge !== undefined && t.badge !== '' && (
               <span className="badge !px-1.5 !py-0 text-[11px]"
                 style={isActive
@@ -738,14 +738,22 @@ const AVATAR_GRADIENTS: Record<Tone, string> = {
 }
 const AVATAR_TONES = Object.keys(AVATAR_GRADIENTS) as Tone[]
 
-export function Avatar({ name, size = 40, tone }: { name: string; size?: number; tone?: Tone }) {
+export function Avatar({ name, size = 40, tone, photoUrl, shape = 'circle' }: {
+  name: string; size?: number; tone?: Tone
+  photoUrl?: string | null; shape?: 'rounded' | 'square' | 'circle'
+}) {
+  const radius = shape === 'circle' ? '999px' : shape === 'square' ? '6px' : '16px'
+  if (photoUrl) {
+    return <img src={photoUrl} alt={`${name} photo`} draggable={false}
+      className="shrink-0 object-cover" style={{ width: size, height: size, borderRadius: radius }} />
+  }
   const initials = name.split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase() || 'FS'
   const hash = [...name].reduce((s, ch) => s + ch.charCodeAt(0), 0)
   const gradient = AVATAR_GRADIENTS[tone ?? AVATAR_TONES[hash % AVATAR_TONES.length]]
   return (
     <span role="img" aria-label={name} title={name}
-      className="inline-flex shrink-0 select-none items-center justify-center rounded-full font-extrabold text-white"
-      style={{ width: size, height: size, background: gradient, fontSize: Math.max(10, size * 0.36), boxShadow: '0 4px 12px rgba(15,42,90,.18)' }}>
+      className="inline-flex shrink-0 select-none items-center justify-center font-extrabold text-white"
+      style={{ width: size, height: size, borderRadius: radius, background: gradient, fontSize: Math.max(10, size * 0.36), boxShadow: '0 4px 12px rgba(15,42,90,.18)' }}>
       {initials}
     </span>
   )

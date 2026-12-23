@@ -21,10 +21,29 @@ import {
   demoIncidents as ecoIncidents, demoCredentials, demoAnnouncements, demoActivity,
   demoTasks, demoGoals, demoRisks, demoDocuments, demoMedications,
 } from './data/ecosystem'
-import { PAGES, PAGE_GROUPS, pageById } from './pages/registry'
+import { PAGES, PAGE_GROUPS, pageById, resolvePageId } from './pages/registry'
+import {
+  applyCustomCss, buildSandboxSrcdoc, customCodeFromSettings, emptyCustomCode,
+  isSafeMode, parseConfig, sanitiseHtml, type CustomCodeBundle,
+} from './lib/customCode'
+import { layoutsFromSettings, type LayoutWidget, type OrgLayouts } from './lib/layout'
+import { LayoutBoard } from './components/LayoutBoard'
+import {
+  OrgSummaryCard, OrgDetailSections, OrgProfileForm, emptyOrgProfile,
+  profileFromSettings, validAbn, orgCompleteness, ORG_SERVICES, type OrgProfile,
+} from './components/organisation'
 import { supportGroup, SUPPORT_GROUPS, CORE_PAGE_LABELS, loadPinned, loadRecent, savePinned, recordRecent } from './lib/navigation'
+import {
+  appearanceFromSettings, applyAppearance, defaultAppearance, groupIconFor,
+  type OrgAppearance,
+} from './lib/appearance'
+import {
+  AppearancePanel, GroupIcon, ImageUploadField, OrgLogo, PersonalColoursPanel,
+  ProfilePhotoPanel,
+} from './components/appearance'
 // Code-split: the 138 generic pages and Care Command centres load on demand,
 // keeping the first paint (dashboard/roster) fast on phones.
+const CodeStudioPage = lazy(() => import('./pages/CodeStudio').then((m) => ({ default: m.CodeStudioPage })))
 const GenericPage = lazy(() => import('./pages/GenericPage').then((m) => ({ default: m.GenericPage })))
 const FormLibraryPage = lazy(() => import('./pages/FormLibrary').then((m) => ({ default: m.FormLibraryPage })))
 const UltimateElitePage = lazy(() => import('./pages/UltimateElite').then((m) => ({ default: m.UltimateElitePage })))
@@ -77,7 +96,7 @@ const SECTORS = [
 const sectorLabel = (s?: string | null) => SECTORS.find(([v]) => v === s)?.[1] ?? s ?? '—'
 const roleLabel = (r: string) => r.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 
-type Org = { id: string; name: string; slug: string; sector: string; status: string; users?: number; participants?: number }
+type Org = { id: string; name: string; slug: string; sector: string; status: string; created_at?: string; users?: number; participants?: number }
 type Membership = { organisation_id: string; role: string; status?: string; organisations: Org | null }
 type AccessRequest = {
   id: string; kind: 'join_org' | 'create_org'; organisation_id: string | null
@@ -86,13 +105,13 @@ type AccessRequest = {
   assigned_role?: string | null; message?: string | null; status: string
   created_at: string
 }
-type Participant = { id: string; organisation_id?: string; display_name: string; sector: string | null; risk_level: string | null; notes: string | null; created_at: string; status?: string; goal?: string }
+type Participant = { id: string; organisation_id?: string; display_name: string; sector: string | null; risk_level: string | null; notes: string | null; created_at: string; status?: string; goal?: string; photo_url?: string | null }
 type Shift = { id: string; organisation_id?: string; participant_id: string | null; worker_id?: string | null; worker_name?: string; starts_at: string; ends_at: string; status: string; location: string | null }
 type Incident = { id: string; organisation_id?: string; title: string; description: string | null; severity: string; status: string; participant_id: string | null; created_at: string }
-type Notification = { id: string; title: string; body: string | null; read_at: string | null; created_at: string }
-type AuditRow = { id: string; actor?: string; actor_id?: string | null; action: string; entity: string | null; risk: string; created_at: string }
+type Notification = { id: string; organisation_id?: string | null; title: string; body: string | null; read_at: string | null; created_at: string }
+type AuditRow = { id: string; organisation_id?: string | null; actor?: string; actor_id?: string | null; action: string; entity: string | null; risk: string; created_at: string }
 type Worker = { id: string; name: string; role: string; status: string; credentials: string; hours: number }
-type Member = { id: string; user_id: string; organisation_id: string; role: string; name: string; email: string; status: string; credentials: string; hours: number }
+type Member = { id: string; user_id: string; organisation_id: string; role: string; name: string; email: string; status: string; credentials: string; hours: number; avatar_url?: string | null }
 type Invitation = { id: string; organisation_id: string; email: string; role: string; token: string; status: string; invited_by?: string | null; expires_at: string; created_at: string }
 type ShiftClock = { id: string; organisation_id: string; shift_id: string; worker_id: string; clock_in: string; clock_out: string | null; clock_in_note: string | null; clock_out_note: string | null; created_at: string; clock_in_latitude?: number | null; clock_in_longitude?: number | null; clock_in_accuracy_m?: number | null; clock_out_latitude?: number | null; clock_out_longitude?: number | null; clock_out_accuracy_m?: number | null }
 type InviteInfo = { organisation_name: string; role: string; email: string; status: string; expires_at: string }
@@ -250,27 +269,27 @@ export default function App() {
     memberships.some((m) => (m.status ?? 'active') === 'active' && m.role === 'developer'))
 
   const allParticipants = useMemo(
-    () => (live ? liveParticipants : demoParticipants.filter((p) => p.organisation_id === currentOrg?.id)),
+    () => (live ? liveParticipants.filter((r) => r.organisation_id === currentOrg?.id) : demoParticipants.filter((r) => r.organisation_id === currentOrg?.id)),
     [live, liveParticipants, demoParticipants, currentOrg?.id],
   )
   const allShifts = useMemo(
-    () => (live ? liveShifts : demoShifts.filter((s) => s.organisation_id === currentOrg?.id)),
+    () => (live ? liveShifts.filter((r) => r.organisation_id === currentOrg?.id) : demoShifts.filter((r) => r.organisation_id === currentOrg?.id)),
     [live, liveShifts, demoShifts, currentOrg?.id],
   )
   const allIncidents = useMemo(
-    () => (live ? liveIncidents : demoIncidents.filter((i) => i.organisation_id === currentOrg?.id)),
+    () => (live ? liveIncidents.filter((r) => r.organisation_id === currentOrg?.id) : demoIncidents.filter((r) => r.organisation_id === currentOrg?.id)),
     [live, liveIncidents, demoIncidents, currentOrg?.id],
   )
   const allMembers: Member[] = useMemo(
-    () => (live ? liveMembers : demoMembers.filter((m) => m.organisation_id === currentOrg?.id)),
+    () => (live ? liveMembers.filter((r) => r.organisation_id === currentOrg?.id) : demoMembers.filter((r) => r.organisation_id === currentOrg?.id)),
     [live, liveMembers, demoMembers, currentOrg?.id],
   )
   const allInvitations = useMemo(
-    () => (live ? liveInvitations : demoInvitations.filter((i) => i.organisation_id === currentOrg?.id)),
+    () => (live ? liveInvitations.filter((r) => r.organisation_id === currentOrg?.id) : demoInvitations.filter((r) => r.organisation_id === currentOrg?.id)),
     [live, liveInvitations, demoInvitations, currentOrg?.id],
   )
   const allClocks = useMemo(
-    () => (live ? liveClocks : demoClocks.filter((c) => c.organisation_id === currentOrg?.id)),
+    () => (live ? liveClocks.filter((r) => r.organisation_id === currentOrg?.id) : demoClocks.filter((r) => r.organisation_id === currentOrg?.id)),
     [live, liveClocks, demoClocks, currentOrg?.id],
   )
 
@@ -330,12 +349,13 @@ export default function App() {
     [isSupportWorker, allIncidents, assignedSet, effectiveUserId, userName],
   )
   const notifications = useMemo(() => {
-    const base = live ? liveNotifications : demoNotifications
+    const base = (live ? liveNotifications : demoNotifications)
+      .filter((n) => !n.organisation_id || n.organisation_id === currentOrg?.id)
     if (!isSupportWorker) return base
     return base.filter((n) => !/funding|invoice|claim|payroll|billing|subscription|approval queue|access request|cover needed|uncovered/i
       .test(`${n.title} ${n.body ?? ''}`))
-  }, [live, liveNotifications, demoNotifications, isSupportWorker])
-  const audit = isSupportWorker ? [] : [...previewAudit, ...(live ? liveAudit : (mockAudit as AuditRow[]))]
+  }, [live, liveNotifications, demoNotifications, isSupportWorker, currentOrg?.id])
+  const audit = isSupportWorker ? [] : [...previewAudit, ...(live ? liveAudit.filter((a) => !a.organisation_id || a.organisation_id === currentOrg?.id) : (mockAudit as AuditRow[]))]
   const unread = notifications.filter((n) => !n.read_at).length
   const members: Member[] = useMemo(
     () => isSupportWorker
@@ -424,8 +444,32 @@ export default function App() {
       entity: previewAs?.person ? `person:${previewAs.person}` : `role:${previewAs?.role}`, risk: 'normal', created_at: new Date().toISOString() }, ...a])
     setPreviewAs(null); setPage('access-matrix')
   }
+  // Sign-out must leave no organisation data on a shared device. Theme,
+  // pinned/recent pages and accessibility prefs are kept; every org-scoped
+  // overlay/queue/form cache and the selected-organisation pointer go.
+  const clearOrgScopedDeviceData = () => {
+    try {
+      const prefixes = ['forgesync:page:', 'fs-expansion-v1:', 'fs-addall:',
+        'forgesync-forms-', 'fs-offline-queue', 'fs-emar-demo:', 'fs-org-profile:',
+        'fs-integration-checklist:', 'fs-ultimate:', 'fs-custom-code:', 'fs-layout:', 'fs-layout-personal:',
+        'fs-appearance:', 'fs-appearance-personal:', 'fs-avatar:']
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i)
+        if (key && prefixes.some((pre) => key.startsWith(pre))) localStorage.removeItem(key)
+      }
+      localStorage.removeItem('fs-org')
+      localStorage.removeItem('fs-invite')
+    } catch { /* storage unavailable — in-memory state still clears below */ }
+    setLiveParticipants([]); setLiveShifts([]); setLiveIncidents([])
+    setLiveNotifications([]); setLiveAudit([]); setLiveMembers([])
+    setLiveInvitations([]); setLiveClocks([]); setMemberships([])
+    setAccessRequests([]); setLiveEco({}); setPreviewAudit([])
+    setOrgAppearance({}); setAppearancePreview(null); setPersonalAppearance(null); setMyAvatar('')
+    applyAppearance(defaultAppearance(), false)
+  }
   const signOut = async () => {
     setPreviewAs(null)
+    clearOrgScopedDeviceData()
     if (live && supabase) await supabase.auth.signOut()
     else setDemoMode(false)
   }
@@ -454,12 +498,12 @@ export default function App() {
     if (!sb) return
     await ensureProfile(s)
     let { data, error } = await sb.from('memberships')
-      .select('organisation_id, role, status, organisations(id, name, slug, sector, status)')
+      .select('organisation_id, role, status, organisations(id, name, slug, sector, status, created_at)')
       .eq('user_id', s.user.id)
     if (error && /status|column/i.test(error.message)) {
       // Migration 0008 not applied yet — fall back, all memberships treated active.
       ;({ data, error } = await sb.from('memberships')
-        .select('organisation_id, role, organisations(id, name, slug, sector, status)')
+        .select('organisation_id, role, organisations(id, name, slug, sector, status, created_at)')
         .eq('user_id', s.user.id) as any)
     }
     if (error) throw new Error(error.message)
@@ -480,6 +524,7 @@ export default function App() {
 
   const loadOrgData = useCallback(async () => {
     if (!sb || !currentOrg || !session) return
+    const forOrgId = currentOrg.id
     setLoadingData(true)
     try {
       const [p, sh, inc, notif, aud, mem, inv, clk] = await Promise.all([
@@ -492,6 +537,8 @@ export default function App() {
         sb.from('invitations').select('*').eq('organisation_id', currentOrg.id).order('created_at', { ascending: false }),
         sb.from('shift_clocks').select('*').eq('organisation_id', currentOrg.id).order('clock_in', { ascending: false }).limit(100),
       ])
+      // Org switched mid-flight: never paint the previous org's rows.
+      if (localStorage.getItem('fs-org') !== forOrgId) return
       const firstError = [p, sh, inc, notif, aud].find((r) => r.error)?.error
       if (firstError) toast('error', firstError.message)
       // Team/invite/clock tables arrive with migration 0003 — degrade with a
@@ -512,6 +559,12 @@ export default function App() {
         const { data: profiles } = await sb.from('profiles')
           .select('id, email, full_name')
           .in('id', memberRows.map((m) => m.user_id))
+        // Worker photos (profiles.avatar_url, migration 0016) — separate
+        // query so a pre-0016 database never breaks the team list.
+        const { data: avatars } = await sb.from('profiles')
+          .select('id, avatar_url')
+          .in('id', memberRows.map((m) => m.user_id))
+        const avatarById = new Map((avatars ?? []).map((a) => [a.id as string, a.avatar_url as string | null]))
         const byId = new Map((profiles ?? []).map((pr) => [pr.id as string, pr]))
         setLiveMembers(memberRows.map((m) => {
           const pr = byId.get(m.user_id)
@@ -520,6 +573,7 @@ export default function App() {
             name: (pr?.full_name as string) || (pr?.email as string)?.split('@')[0] || 'Team member',
             email: (pr?.email as string) || '',
             status: m.status ?? 'active', credentials: 'Credentials on roadmap', hours: 0,
+            avatar_url: avatarById.get(m.user_id) ?? null,
           }
         }))
       } else {
@@ -529,6 +583,338 @@ export default function App() {
   }, [sb, currentOrg, session, toast])
 
   useEffect(() => { if (live && currentOrg) loadOrgData() }, [live, currentOrg?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- organisation profiles (organisation_settings.settings.profile) ----
+  // Keyed by organisation id; a profile is only ever read/written for the
+  // organisation it belongs to. Customisation keys in the same settings
+  // object are preserved by merge-on-save.
+  const [orgProfiles, setOrgProfiles] = useState<Record<string, OrgProfile>>({})
+  const [orgCustomCode, setOrgCustomCode] = useState<Record<string, CustomCodeBundle>>({})
+  const [orgLayouts, setOrgLayouts] = useState<Record<string, OrgLayouts>>({})
+  const [orgAppearance, setOrgAppearance] = useState<Record<string, OrgAppearance>>({})
+  const [appearancePreview, setAppearancePreview] = useState<OrgAppearance | null>(null)
+  const [personalAppearance, setPersonalAppearance] = useState<OrgAppearance | null>(null)
+  const [myAvatar, setMyAvatar] = useState('')
+  const appearanceFor = (orgId?: string): OrgAppearance =>
+    (orgId && orgAppearance[orgId]) || defaultAppearance()
+  const safeMode = isSafeMode()
+  const customCodeFor = (orgId?: string): CustomCodeBundle =>
+    (orgId && orgCustomCode[orgId]) || emptyCustomCode()
+  const [orgProfileWarning, setOrgProfileWarning] = useState('')
+  const profileFor = (orgId?: string): OrgProfile =>
+    (orgId && orgProfiles[orgId]) || emptyOrgProfile()
+  useEffect(() => {
+    let cancelled = false
+    if (demo) {
+      const next: Record<string, OrgProfile> = {}
+      for (const o of demoOrgs) {
+        try {
+          const raw = localStorage.getItem(`fs-org-profile:${o.id}`)
+          next[o.id] = raw ? profileFromSettings({ profile: JSON.parse(raw) }) : emptyOrgProfile()
+        } catch { next[o.id] = emptyOrgProfile() }
+      }
+      setOrgProfiles(next); setOrgProfileWarning('')
+      const codeNext: Record<string, CustomCodeBundle> = {}
+      for (const o of demoOrgs) {
+        try {
+          const raw = localStorage.getItem(`fs-custom-code:${o.id}`)
+          codeNext[o.id] = raw ? customCodeFromSettings({ customCode: JSON.parse(raw) }) : emptyCustomCode()
+        } catch { codeNext[o.id] = emptyCustomCode() }
+      }
+      setOrgCustomCode(codeNext)
+      const layoutNext: Record<string, OrgLayouts> = {}
+      for (const o of demoOrgs) {
+        try {
+          const raw = localStorage.getItem(`fs-layout:${o.id}`)
+          layoutNext[o.id] = raw ? layoutsFromSettings({ layout: JSON.parse(raw) }) : {}
+        } catch { layoutNext[o.id] = {} }
+      }
+      setOrgLayouts(layoutNext)
+      const appearanceNext: Record<string, OrgAppearance> = {}
+      for (const o of demoOrgs) {
+        try {
+          const raw = localStorage.getItem(`fs-appearance:${o.id}`)
+          appearanceNext[o.id] = raw ? appearanceFromSettings({ appearance: JSON.parse(raw) }) : defaultAppearance()
+        } catch { appearanceNext[o.id] = defaultAppearance() }
+      }
+      setOrgAppearance(appearanceNext)
+      return
+    }
+    if (!live || !sb || !myOrgs.length) return
+    ;(async () => {
+      const { data, error } = await sb.from('organisation_settings')
+        .select('organisation_id, settings')
+        .in('organisation_id', myOrgs.map((o) => o.id))
+      if (cancelled) return
+      if (error) {
+        setOrgProfileWarning('Organisation profile details could not load live — organisation_settings may need Data API exposure in Supabase. Showing blank profile fields; saving will report honestly if blocked.')
+        return
+      }
+      setOrgProfileWarning('')
+      const next: Record<string, OrgProfile> = {}
+      const codeNext: Record<string, CustomCodeBundle> = {}
+      for (const row of data ?? []) {
+        next[row.organisation_id as string] = profileFromSettings(row.settings)
+        codeNext[row.organisation_id as string] = customCodeFromSettings(row.settings)
+      }
+      const layoutNext: Record<string, OrgLayouts> = {}
+      const appearanceNext: Record<string, OrgAppearance> = {}
+      for (const row of data ?? []) {
+        layoutNext[row.organisation_id as string] = layoutsFromSettings(row.settings)
+        appearanceNext[row.organisation_id as string] = appearanceFromSettings(row.settings)
+      }
+      setOrgProfiles(next); setOrgCustomCode(codeNext); setOrgLayouts(layoutNext)
+      setOrgAppearance(appearanceNext)
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, demo, myOrgs.map((o) => o.id).join(',')])
+
+  async function saveOrgProfile(
+    org: Org, orgPatch: { name: string; sector: string; status: string }, profile: OrgProfile,
+  ) {
+    if (readOnlyPreview) throw new Error('Read-only preview — exit preview to edit organisation details.')
+    if (demo) {
+      setDemoOrgs((list) => list.map((o) => o.id === org.id ? { ...o, ...orgPatch } : o))
+      try { localStorage.setItem(`fs-org-profile:${org.id}`, JSON.stringify(profile)) } catch { /* in-memory still applies */ }
+      setOrgProfiles((m) => ({ ...m, [org.id]: profile }))
+      toast('success', `Details saved for ${orgPatch.name} (demo, this device). Other organisations are unaffected.`)
+      return
+    }
+    if (!sb || !session) throw new Error('Sign in first.')
+    if (!actualIsAdmin && !isPlatformOwner) throw new Error('Only Org Admins can edit organisation details.')
+    const { error: orgError } = await sb.from('organisations')
+      .update(orgPatch).eq('id', org.id).select('id')
+    if (orgError) throw new Error(`Organisation update failed: ${orgError.message}`)
+    const { data: existing, error: readError } = await sb.from('organisation_settings')
+      .select('settings').eq('organisation_id', org.id).maybeSingle()
+    if (readError) {
+      throw new Error(`Name/sector/status saved, but profile details could not load existing settings (${readError.message}). Profile not saved — check Data API exposure for organisation_settings.`)
+    }
+    const merged = { ...((existing?.settings as Record<string, unknown>) ?? {}), profile }
+    const { error: settingsError } = await sb.from('organisation_settings')
+      .upsert({ organisation_id: org.id, settings: merged, updated_by: session.user.id },
+        { onConflict: 'organisation_id' })
+    if (settingsError) {
+      throw new Error(`Name/sector/status saved, but profile details failed: ${settingsError.message}. Check Data API exposure for organisation_settings.`)
+    }
+    setOrgProfiles((m) => ({ ...m, [org.id]: profile }))
+    await loadMemberships(session)
+    toast('success', `Details saved live for ${orgPatch.name} only.`)
+  }
+  async function saveCustomCode(bundle: CustomCodeBundle, note: string) {
+    if (!currentOrg) throw new Error('Select an organisation first.')
+    if (readOnlyPreview) throw new Error('Read-only preview — exit preview to save code.')
+    if (demo) {
+      try { localStorage.setItem(`fs-custom-code:${currentOrg.id}`, JSON.stringify(bundle)) } catch { /* in-memory */ }
+      setOrgCustomCode((m) => ({ ...m, [currentOrg.id]: bundle }))
+      toast('success', `Custom code saved for ${currentOrg.name} (demo, this device). Other organisations are unaffected.`)
+      return
+    }
+    if (!sb || !session) throw new Error('Sign in first.')
+    if (!actualIsAdmin && !isPlatformOwner) throw new Error('Only Org Admins / the platform owner can edit custom code.')
+    const { data: existing, error: readError } = await sb.from('organisation_settings')
+      .select('settings').eq('organisation_id', currentOrg.id).maybeSingle()
+    if (readError) throw new Error(`Custom code not saved — could not load settings (${readError.message}). Check Data API exposure for organisation_settings.`)
+    const merged = { ...((existing?.settings as Record<string, unknown>) ?? {}), customCode: bundle }
+    const { error } = await sb.from('organisation_settings')
+      .upsert({ organisation_id: currentOrg.id, settings: merged, updated_by: session.user.id },
+        { onConflict: 'organisation_id' })
+    if (error) throw new Error(`Custom code not saved: ${error.message}. Check Data API exposure for organisation_settings.`)
+    setOrgCustomCode((m) => ({ ...m, [currentOrg.id]: bundle }))
+    try { await sb.rpc('log_audit', { p_organisation_id: currentOrg.id, p_action: 'custom_code_saved', p_entity: 'organisation_settings', p_entity_id: currentOrg.id, p_detail: { note }, p_summary: `Code Studio: ${note}` }) } catch { /* audit best-effort */ }
+    toast('success', `Custom code saved live for ${currentOrg.name} only.`)
+  }
+  async function saveOrgLayout(pageKey: string, widgets: LayoutWidget[]) {
+    if (!currentOrg) throw new Error('Select an organisation first.')
+    if (readOnlyPreview) throw new Error('Read-only preview — exit preview to save layout.')
+    const nextLayouts: OrgLayouts = {
+      ...(orgLayouts[currentOrg.id] ?? {}),
+      [pageKey]: { ...((orgLayouts[currentOrg.id] ?? {})[pageKey] ?? {}), [myRole]: widgets },
+    }
+    if (demo) {
+      try { localStorage.setItem(`fs-layout:${currentOrg.id}`, JSON.stringify(nextLayouts)) } catch { /* in-memory */ }
+      setOrgLayouts((m) => ({ ...m, [currentOrg.id]: nextLayouts }))
+      toast('success', `Layout saved for ${currentOrg.name} (demo, this device). Other organisations keep their own layout.`)
+      return
+    }
+    if (!sb || !session) throw new Error('Sign in first.')
+    if (!actualIsAdmin && !isPlatformOwner) throw new Error('Only Org Admins / the platform owner can save the organisation layout.')
+    const { data: existing, error: readError } = await sb.from('organisation_settings')
+      .select('settings').eq('organisation_id', currentOrg.id).maybeSingle()
+    if (readError) throw new Error(`Layout not saved — could not load settings (${readError.message}). Check Data API exposure for organisation_settings.`)
+    const merged = { ...((existing?.settings as Record<string, unknown>) ?? {}), layout: nextLayouts }
+    const { error } = await sb.from('organisation_settings')
+      .upsert({ organisation_id: currentOrg.id, settings: merged, updated_by: session.user.id },
+        { onConflict: 'organisation_id' })
+    if (error) throw new Error(`Layout not saved: ${error.message}. Check Data API exposure for organisation_settings.`)
+    setOrgLayouts((m) => ({ ...m, [currentOrg.id]: nextLayouts }))
+    try { await sb.rpc('log_audit', { p_organisation_id: currentOrg.id, p_action: 'layout_saved', p_entity: 'organisation_settings', p_entity_id: currentOrg.id, p_detail: { pageKey, role: myRole }, p_summary: `Layout Builder: ${pageKey} (${myRole})` }) } catch { /* best-effort */ }
+    toast('success', `Layout saved live for ${currentOrg.name} (${roleLabel(myRole)}). Other organisations are unaffected.`)
+  }
+  async function saveAppearance(
+    org: Org, appearance: OrgAppearance, logoBlob: Blob | null,
+  ): Promise<OrgAppearance> {
+    if (readOnlyPreview) throw new Error('Read-only preview — exit preview to change appearance.')
+    let saved: OrgAppearance = { ...appearance }
+    if (demo) {
+      try { localStorage.setItem(`fs-appearance:${org.id}`, JSON.stringify(saved)) } catch { /* in-memory */ }
+      setOrgAppearance((m) => ({ ...m, [org.id]: saved }))
+      toast('success', `Appearance saved for ${org.name} (demo, this device). Other organisations keep their own look.`)
+      return saved
+    }
+    if (!sb || !session) throw new Error('Sign in first.')
+    if (!actualIsAdmin && !isPlatformOwner) throw new Error('Only Org Admins / the platform owner can change appearance.')
+    // Logo: org-branding bucket first (org-scoped path, admin-write policy
+    // from migration 0009); compressed data URL in settings as fallback.
+    if (logoBlob) {
+      const path = `${org.id}/logo.png`
+      const { error: uploadError } = await sb.storage.from('org-branding')
+        .upload(path, logoBlob, { upsert: true, contentType: 'image/png' })
+      if (!uploadError) {
+        const { data: pub } = sb.storage.from('org-branding').getPublicUrl(path)
+        saved = { ...saved, logoUrl: `${pub.publicUrl}?v=${Date.now()}`, logoSource: 'storage' }
+      } else {
+        saved = { ...saved, logoSource: 'data' } // logoUrl already the data URL
+      }
+    }
+    if (!saved.logoUrl) saved = { ...saved, logoSource: '' }
+    const { data: existing, error: readError } = await sb.from('organisation_settings')
+      .select('settings').eq('organisation_id', org.id).maybeSingle()
+    if (readError) throw new Error(`Appearance not saved — could not load settings (${readError.message}). Check Data API exposure for organisation_settings.`)
+    const merged = { ...((existing?.settings as Record<string, unknown>) ?? {}), appearance: saved }
+    const { error } = await sb.from('organisation_settings')
+      .upsert({ organisation_id: org.id, settings: merged, updated_by: session.user.id },
+        { onConflict: 'organisation_id' })
+    if (error) throw new Error(`Appearance not saved: ${error.message}. Check Data API exposure for organisation_settings.`)
+    setOrgAppearance((m) => ({ ...m, [org.id]: saved }))
+    try { await sb.rpc('log_audit', { p_organisation_id: org.id, p_action: 'appearance_saved', p_entity: 'organisation_settings', p_entity_id: org.id, p_detail: { preset: saved.preset, logoSource: saved.logoSource }, p_summary: `Appearance: ${saved.preset}${saved.logoUrl ? `, logo (${saved.logoSource})` : ''}` }) } catch { /* audit best-effort */ }
+    toast('success', `Appearance saved live for ${org.name} only.`)
+    return saved
+  }
+  // Personal colour override: device-local, per user + organisation.
+  const personalKey = currentOrg && (session?.user.id || demo)
+    ? `fs-appearance-personal:${session?.user.id ?? 'demo'}:${currentOrg.id}` : ''
+  useEffect(() => {
+    if (!personalKey) { setPersonalAppearance(null); return }
+    try {
+      const raw = localStorage.getItem(personalKey)
+      setPersonalAppearance(raw ? appearanceFromSettings({ appearance: JSON.parse(raw) }) : null)
+    } catch { setPersonalAppearance(null) }
+  }, [personalKey])
+  const savePersonalAppearance = (a: OrgAppearance | null) => {
+    try {
+      if (a && personalKey) localStorage.setItem(personalKey, JSON.stringify(a))
+      else if (personalKey) localStorage.removeItem(personalKey)
+    } catch { /* in-memory still applies */ }
+    setPersonalAppearance(a)
+    toast('success', a
+      ? `Your colours are on for ${currentOrg?.name ?? 'this organisation'} (this device only).`
+      : `Back to ${currentOrg?.name ?? 'organisation'} colours.`)
+  }
+  // Own profile picture: user_preferences (own-row) + profiles.avatar_url
+  // when migration 0016 is applied; demo = device.
+  useEffect(() => {
+    let cancelled = false
+    if (demo) {
+      try { setMyAvatar(localStorage.getItem('fs-avatar:demo') ?? '') } catch { setMyAvatar('') }
+      return
+    }
+    if (!live || !sb || !session) { setMyAvatar(''); return }
+    ;(async () => {
+      const { data } = await sb.from('user_preferences')
+        .select('preferences').eq('user_id', session.user.id).maybeSingle()
+      const fromPrefs = (data?.preferences as Record<string, unknown> | undefined)?.avatar
+      if (!cancelled && typeof fromPrefs === 'string') { setMyAvatar(fromPrefs); return }
+      const { data: prof } = await sb.from('profiles')
+        .select('avatar_url').eq('id', session.user.id).maybeSingle()
+      if (!cancelled && typeof prof?.avatar_url === 'string') setMyAvatar(prof.avatar_url)
+    })()
+    return () => { cancelled = true }
+  }, [live, demo, session?.user.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  async function saveMyAvatar(dataUrl: string | null) {
+    if (readOnlyPreview) throw new Error('Read-only preview — exit preview to change your picture.')
+    if (demo) {
+      try {
+        if (dataUrl) localStorage.setItem('fs-avatar:demo', dataUrl)
+        else localStorage.removeItem('fs-avatar:demo')
+      } catch { /* in-memory */ }
+      setMyAvatar(dataUrl ?? '')
+      toast('success', dataUrl ? 'Profile picture saved (demo, this device).' : 'Profile picture removed.')
+      return
+    }
+    if (!sb || !session) throw new Error('Sign in first.')
+    const { data: existing } = await sb.from('user_preferences')
+      .select('preferences').eq('user_id', session.user.id).maybeSingle()
+    const prefs = { ...((existing?.preferences as Record<string, unknown>) ?? {}) }
+    if (dataUrl) prefs.avatar = dataUrl; else delete prefs.avatar
+    const { error } = await sb.from('user_preferences')
+      .upsert({ user_id: session.user.id, preferences: prefs }, { onConflict: 'user_id' })
+    if (error) throw new Error(`Profile picture not saved: ${error.message}. Check Data API exposure for user_preferences.`)
+    // Best-effort mirror to profiles.avatar_url (migration 0016).
+    try { await sb.from('profiles').update({ avatar_url: dataUrl } as never).eq('id', session.user.id) } catch { /* pre-0016 */ }
+    setMyAvatar(dataUrl ?? '')
+    toast('success', dataUrl ? 'Profile picture saved.' : 'Profile picture removed.')
+  }
+  const layoutBoard = (pageKey: string) => currentOrg ? (
+    <LayoutBoard pageKey={pageKey} role={myRole} safeMode={safeMode}
+      canEditOrg={(actualIsAdmin || isPlatformOwner) && !readOnlyPreview}
+      orgLayout={(orgLayouts[currentOrg.id] ?? {})[pageKey]?.[myRole]}
+      data={{
+        orgName: currentOrg.name, sector: sectorLabel(currentOrg.sector),
+        participants: participants.length, workers: workers.length,
+        clockedIn: openClocks.length, upcomingShifts: upcomingShifts.length,
+        coverNeeded: shifts.filter((x) => /cover/i.test(x.status)).length,
+        openIncidents,
+        completenessPct: orgCompleteness(currentOrg, profileFor(currentOrg.id), orgCounts(currentOrg), appearanceFor(currentOrg.id)).pct,
+        complianceDue: [profileFor(currentOrg.id).insuranceExpiry && `Insurance ${profileFor(currentOrg.id).insuranceExpiry}`,
+          profileFor(currentOrg.id).policyReviewDate && `Policy review ${profileFor(currentOrg.id).policyReviewDate}`].filter(Boolean) as string[],
+        recentIncidents: incidents.slice(0, 5).map((i) => `${i.title} · ${cap(i.severity)} · ${cap(i.status)}`),
+        upcomingShiftLines: upcomingShifts.slice(0, 5).map((x) => `${participantName(x.participant_id)} · ${fmtDT(x.starts_at)}`),
+        demo, customJs: customCodeFor(currentOrg.id).js,
+      }}
+      onSaveOrg={(widgets) => saveOrgLayout(pageKey, widgets)}
+      onNavigate={go} toast={toast} />
+  ) : null
+  const orgCounts = (o: Org) => o.id === currentOrg?.id
+    ? {
+        members: members.length, participants: participants.length,
+        shifts: shifts.length, incidents: incidents.length,
+        forms: undefined, invites: pendingInvitations.length,
+      }
+    : {
+        members: demo ? demoMembers.filter((m) => m.organisation_id === o.id).length : undefined,
+        participants: demo ? demoParticipants.filter((x) => x.organisation_id === o.id).length : undefined,
+      }
+  const currentCustomCode = customCodeFor(currentOrg?.id)
+  const appConfig = parseConfig(safeMode ? '{}' : currentCustomCode.configJson).config
+  useEffect(() => {
+    applyCustomCss(currentCustomCode.css, !!currentOrg && !safeMode)
+    return () => applyCustomCss('', false)
+  }, [currentOrg?.id, currentCustomCode.css, safeMode]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Appearance: preview draft wins, then personal override, then org look.
+  // Safe mode / no organisation removes every variable (default blue).
+  const currentAppearance = appearanceFor(currentOrg?.id)
+  // Personal override recolours only — logo/symbols always follow the org.
+  const effectiveAppearance = appearancePreview ?? (personalAppearance
+    ? { ...currentAppearance, preset: personalAppearance.preset,
+        sidebarFrom: personalAppearance.sidebarFrom, sidebarTo: personalAppearance.sidebarTo,
+        headerFrom: personalAppearance.headerFrom, headerTo: personalAppearance.headerTo,
+        accent: personalAppearance.accent }
+    : currentAppearance)
+  useEffect(() => {
+    applyAppearance(effectiveAppearance, !!currentOrg && !safeMode)
+    return () => applyAppearance(defaultAppearance(), false)
+  }, [currentOrg?.id, effectiveAppearance, safeMode]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      const d = e.data as { type?: string; pageId?: string; message?: string }
+      if (d?.type === 'fs-custom-navigate' && d.pageId) go(d.pageId)
+      if (d?.type === 'fs-custom-toast' && d.message) toast('success', d.message)
+    }
+    window.addEventListener('message', onMsg)
+    return () => window.removeEventListener('message', onMsg)
+  }) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!openClocks.length) return
     const t = setInterval(() => setNowMs(Date.now()), 30000)
@@ -583,14 +969,23 @@ export default function App() {
   const [orgName, setOrgName] = useState('')
   const [orgSector, setOrgSector] = useState('disability')
   const [orgError, setOrgError] = useState('')
+  const [orgDraft, setOrgDraft] = useState({ abn: '', contactEmail: '', contactPhone: '', suburb: '', state: 'TAS', services: [] as string[] })
   async function createOrganisation() {
     if (orgName.trim().length < 2) { setOrgError('Organisation name needs at least 2 characters.'); return }
+    if (!validAbn(orgDraft.abn)) { setOrgError('That ABN does not pass the ATO checksum — check the 11 digits or leave it blank.'); return }
     setOrgError('')
+    const draftProfile: OrgProfile = {
+      ...emptyOrgProfile(), abn: orgDraft.abn, contactEmail: orgDraft.contactEmail,
+      contactPhone: orgDraft.contactPhone, suburb: orgDraft.suburb,
+      state: orgDraft.state, services: orgDraft.services,
+    }
     try {
       await run(async () => {
         if (demo) {
           const org: Org = { id: `org-${Date.now()}`, name: orgName.trim(), slug: slugify(orgName), sector: orgSector, status: 'active', users: 1, participants: 0 }
           setDemoOrgs((o) => [...o, org]); setOrgId(org.id)
+          try { localStorage.setItem(`fs-org-profile:${org.id}`, JSON.stringify(draftProfile)) } catch { /* in-memory below */ }
+          setOrgProfiles((m) => ({ ...m, [org.id]: draftProfile }))
         } else if (sb && session) {
           await ensureProfile(session)
           // Owner-approved tenancy (migration 0008): direct creation only for
@@ -604,9 +999,22 @@ export default function App() {
               ? 'The database does not recognise your owner email yet — apply migration 0014 (platform owner email) in the Supabase SQL Editor, then try again.'
               : error.message)
           await loadMemberships(session)
-          if (typeof data === 'string') setOrgId(data)
+          if (typeof data === 'string') {
+            setOrgId(data)
+            // Profile details save into the NEW organisation's settings only.
+            // Partial failure is reported, never silently rolled back.
+            const { error: profileError } = await sb.from('organisation_settings')
+              .upsert({ organisation_id: data, settings: { profile: draftProfile }, updated_by: session.user.id },
+                { onConflict: 'organisation_id' })
+            if (profileError) {
+              toast('error', `Organisation created, but profile details did not save (${profileError.message}). Add them in Organisation Management.`)
+            } else {
+              setOrgProfiles((m) => ({ ...m, [data]: draftProfile }))
+            }
+          }
         }
-        setOrgName(''); setModal(null); setPage('dashboard')
+        setOrgName(''); setOrgDraft({ abn: '', contactEmail: '', contactPhone: '', suburb: '', state: 'TAS', services: [] })
+        setModal(null); setPage('organisations')
       }, 'Organisation created — you are its Org Admin.')
     } catch { /* toast already shown; keep modal open */ }
   }
@@ -689,7 +1097,7 @@ export default function App() {
           return
         }
         if (!sb) throw new Error('Not connected.')
-        const { error } = await sb.from('memberships').update({ status }).eq('id', member.id)
+        const { error } = await sb.from('memberships').update({ status }).eq('id', member.id).eq('organisation_id', currentOrg!.id)
         if (error) throw new Error(error.message)
         await loadOrgData()
       }, status === 'suspended'
@@ -700,6 +1108,25 @@ export default function App() {
 
   // ---- add participant / shift / incident ----
   const [pName, setPName] = useState(''); const [pRisk, setPRisk] = useState('low'); const [pNotes, setPNotes] = useState(''); const [pError, setPError] = useState('')
+  const [pPhoto, setPPhoto] = useState('')
+  async function saveParticipantPhoto(participantId: string, dataUrl: string | null) {
+    if (readOnlyPreview) throw new Error('Read-only preview — exit preview to change photos.')
+    if (demo) {
+      setDemoParticipants((list) => list.map((x) => x.id === participantId ? { ...x, photo_url: dataUrl } : x))
+      toast('success', dataUrl ? 'Participant photo saved (demo, this device).' : 'Participant photo removed.')
+      return
+    }
+    if (!sb || !currentOrg) throw new Error('Sign in first.')
+    const { data, error } = await sb.from('participants')
+      .update({ photo_url: dataUrl } as never).eq('id', participantId)
+      .eq('organisation_id', currentOrg.id).select('id')
+    if (error) throw new Error(/photo_url|column/i.test(error.message)
+      ? 'Photo not saved — migration 0016 (participants.photo_url) has not been applied yet.'
+      : `Photo not saved: ${error.message}`)
+    if (!data?.length) throw new Error('Photo not saved — row-level security blocked the change for your role.')
+    await loadOrgData()
+    toast('success', dataUrl ? 'Participant photo saved.' : 'Participant photo removed.')
+  }
   async function addParticipant() {
     if (pName.trim().length < 2) { setPError('Enter the participant’s name (at least 2 characters).'); return }
     setPError('')
@@ -710,16 +1137,24 @@ export default function App() {
             id: `p-${Date.now()}`, organisation_id: currentOrg!.id, display_name: pName.trim(),
             sector: currentOrg!.sector, risk_level: pRisk, notes: pNotes.trim() || null,
             status: 'active', goal: 'Goals to be set', created_at: new Date().toISOString(),
+            photo_url: pPhoto || null,
           }])
         } else if (sb && currentOrg) {
-          const { error } = await sb.from('participants').insert({
+          const row = {
             organisation_id: currentOrg.id, display_name: pName.trim(), sector: currentOrg.sector,
             risk_level: pRisk, notes: pNotes.trim() || null,
-          })
+          }
+          let { error } = await sb.from('participants')
+            .insert((pPhoto ? { ...row, photo_url: pPhoto } : row) as never)
+          if (error && pPhoto && /photo_url|column/i.test(error.message)) {
+            // Pre-0016 database: save the participant, report the photo honestly.
+            ;({ error } = await sb.from('participants').insert(row))
+            if (!error) toast('error', 'Participant saved, but the photo needs migration 0016 (participants.photo_url). Add it from their profile after it is applied.')
+          }
           if (error) throw new Error(error.message)
           await loadOrgData()
         }
-        setPName(''); setPNotes(''); setModal(null)
+        setPName(''); setPNotes(''); setPPhoto(''); setModal(null)
       }, demo ? 'Participant added to the demo.' : 'Participant added.')
     } catch { /* keep modal open */ }
   }
@@ -784,7 +1219,7 @@ export default function App() {
       return
     }
     if (!sb) return
-    const { error } = await sb.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', n.id)
+    const { error } = await sb.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', n.id).eq('user_id', session!.user.id)
     if (error) toast('error', error.message); else loadOrgData()
   }
 
@@ -846,7 +1281,7 @@ export default function App() {
         if (demo) {
           setDemoInvitations((list) => list.map((i) => (i.id === inv.id ? { ...i, status: 'revoked' } : i)))
         } else if (sb) {
-          const { error } = await sb.from('invitations').update({ status: 'revoked' }).eq('id', inv.id)
+          const { error } = await sb.from('invitations').update({ status: 'revoked' }).eq('id', inv.id).eq('organisation_id', currentOrg!.id)
           if (error) throw new Error(error.message)
           await loadOrgData()
         }
@@ -865,7 +1300,7 @@ export default function App() {
         if (demo) {
           setDemoMembers((list) => list.map((m) => (m.id === member.id ? { ...m, role } : m)))
         } else if (sb) {
-          const { error } = await sb.from('memberships').update({ role }).eq('id', member.id)
+          const { error } = await sb.from('memberships').update({ role }).eq('id', member.id).eq('organisation_id', currentOrg!.id)
           if (error) throw new Error(error.message)
           await loadOrgData()
         }
@@ -883,7 +1318,7 @@ export default function App() {
         if (demo) {
           setDemoMembers((list) => list.filter((m) => m.id !== member.id))
         } else if (sb) {
-          const { error } = await sb.from('memberships').delete().eq('id', member.id)
+          const { error } = await sb.from('memberships').delete().eq('id', member.id).eq('organisation_id', currentOrg!.id)
           if (error) throw new Error(error.message)
           await loadOrgData()
         }
@@ -1007,7 +1442,7 @@ export default function App() {
             ;({ error } = await sb.from('shift_clocks').insert(base))
           }
           if (error) throw new Error(error.message)
-          const { error: statusErr } = await sb.from('shifts').update({ status: 'in_progress' }).eq('id', shift.id)
+          const { error: statusErr } = await sb.from('shifts').update({ status: 'in_progress' }).eq('id', shift.id).eq('organisation_id', currentOrg!.id)
           if (statusErr) throw new Error(`Clocked in, but shift status did not update: ${statusErr.message}`)
           await loadOrgData()
         }
@@ -1044,12 +1479,12 @@ export default function App() {
             clock_out_longitude: gps?.longitude ?? null,
             clock_out_accuracy_m: gps?.accuracyMetres ?? null,
             clock_out_gps_at: gps?.capturedAt ?? null,
-          }).eq('id', open.id)
+          }).eq('id', open.id).eq('organisation_id', currentOrg!.id)
           if (error && /clock_out_latitude|clock_out_gps|column|schema cache/i.test(error.message)) {
-            ;({ error } = await sb.from('shift_clocks').update(base).eq('id', open.id))
+            ;({ error } = await sb.from('shift_clocks').update(base).eq('id', open.id).eq('organisation_id', currentOrg!.id))
           }
           if (error) throw new Error(error.message)
-          const { error: statusErr } = await sb.from('shifts').update({ status: 'completed' }).eq('id', shift.id)
+          const { error: statusErr } = await sb.from('shifts').update({ status: 'completed' }).eq('id', shift.id).eq('organisation_id', currentOrg!.id)
           if (statusErr) throw new Error(`Clocked out, but shift status did not update: ${statusErr.message}`)
           await loadOrgData()
         }
@@ -1150,7 +1585,8 @@ export default function App() {
   const go = (id: string) => {
     // Registry ids resolve to their bespoke screen key so every caller
     // (nav, palette, in-page links) lands on the same route.
-    const target = pageById(id)?.bespoke ?? id
+    const resolved = resolvePageId(id)
+    const target = pageById(resolved)?.bespoke ?? resolved
     setPage(target); setSidebarOpen(false); setPaletteOpen(false); window.scrollTo({ top: 0 })
     setRecent(recordRecent(target))
   }
@@ -1193,6 +1629,26 @@ export default function App() {
     })()
     return () => { cancelled = true }
   }, [live, currentOrg?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Tenant isolation on org switch: nothing selected, searched, previewed or
+  // loaded under the previous organisation may render under the new one.
+  const prevOrgIdRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const id = currentOrg?.id
+    if (prevOrgIdRef.current === undefined) { prevOrgIdRef.current = id; return }
+    if (prevOrgIdRef.current === id) return
+    prevOrgIdRef.current = id
+    resetOrgScopedState()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentOrg?.id])
+  function resetOrgScopedState() {
+    setSelParticipant(''); setSelWorker(''); setSelIncident('')
+    setPSearch(''); setWSearch(''); setPaletteQuery(''); setPaletteOpen(false)
+    setDrawerShift(null); setModal(null); setPreviewAs(null)
+    setLiveEco({}); setEcoWarning(''); setFollowDone({})
+    setLiveParticipants([]); setLiveShifts([]); setLiveIncidents([])
+    setLiveAudit([]); setLiveMembers([]); setLiveInvitations([]); setLiveClocks([])
+    setAiChat([]); setAiInput('')
+  }
   const openParticipant = (id: string) => { setSelParticipant(id); go('ParticipantDetail') }
   const openWorker = (id: string) => { setSelWorker(id); go('WorkerDetail') }
   const openIncident = (id: string) => { setSelIncident(id); go('IncidentDetail') }
@@ -1559,6 +2015,37 @@ export default function App() {
             <Kpi icon={CalendarClock} chip="#fef3c7" label="Upcoming shifts" value={upcomingShifts.length} sub={`${shifts.filter((s) => /cover/i.test(s.status)).length} need cover`} />
           </div>
         )}
+        {layoutBoard('dashboard')}
+        {currentOrg && (() => {
+          const profile = profileFor(currentOrg.id)
+          const { pct, missing } = orgCompleteness(currentOrg, profile, orgCounts(currentOrg))
+          const due = [
+            profile.insuranceExpiry && `Insurance expires ${profile.insuranceExpiry}`,
+            profile.policyReviewDate && `Policy review ${profile.policyReviewDate}`,
+          ].filter(Boolean) as string[]
+          return (
+            <section className="card card-top p-5" aria-label={`Organisation snapshot for ${currentOrg.name}`}>
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="font-extrabold text-lg">{currentOrg.name} snapshot</h2>
+                <Badge text={sectorLabel(currentOrg.sector)} tone="blue" />
+                <Badge text={`${pct}% set up`} tone={pct >= 80 ? 'green' : 'amber'} />
+                <button className="btn-ghost ml-auto !py-2" onClick={() => go('organisation-profile')}>
+                  Organisation Profile <ArrowRight size={15} />
+                </button>
+              </div>
+              <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-4 text-sm">
+                <div><div className="font-bold">Workforce</div>
+                  <div style={{ color: 'var(--muted)' }}>{members.length} members · {openClocks.length} clocked in · {pendingInvitations.length} pending invites</div></div>
+                <div><div className="font-bold">Quality &amp; safety</div>
+                  <div style={{ color: 'var(--muted)' }}>{openIncidents} open incidents · {participants.length} participants</div></div>
+                <div><div className="font-bold">Compliance due</div>
+                  <div style={{ color: 'var(--muted)' }}>{due.length ? due.join(' · ') : 'No insurance/policy dates recorded yet'}</div></div>
+                <div><div className="font-bold">Services</div>
+                  <div style={{ color: 'var(--muted)' }}>{profile.services.length ? profile.services.slice(0, 3).join(', ') : 'Not recorded yet'}{missing.length ? ` · Missing: ${missing[0]}` : ''}</div></div>
+              </div>
+            </section>
+          )
+        })()}
         {canWrite && <ClockedInNow />}
         {(() => {
           const myToday = shifts
@@ -1758,8 +2245,7 @@ export default function App() {
                   onClick={() => openParticipant(p.id)} onKeyDown={(e) => { if (e.key === 'Enter') openParticipant(p.id) }}
                   aria-label={`Open ${p.display_name}`}>
                   <div className="flex items-start gap-3.5">
-                    <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-extrabold shrink-0"
-                      style={{ background: 'linear-gradient(135deg,#2563eb,#06b6d4)' }}>{initials(p.display_name)}</div>
+                    <Avatar name={p.display_name} photoUrl={p.photo_url} size={48} shape="rounded" tone="blue" />
                     <div className="min-w-0">
                       <div className="font-extrabold truncate">{p.display_name}</div>
                       <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{sectorLabel(p.sector)}</div>
@@ -1862,8 +2348,7 @@ export default function App() {
               return (
                 <div key={m.id} className="card card-top p-5">
                   <div className="flex items-start gap-3.5">
-                    <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-extrabold shrink-0"
-                      style={{ background: 'linear-gradient(135deg,#7c3aed,#4f46e5)' }}>{initials(m.name)}</div>
+                    <Avatar name={m.name} photoUrl={m.user_id === session?.user.id && myAvatar ? myAvatar : m.avatar_url} size={48} shape="rounded" tone="purple" />
                     <div className="min-w-0">
                       <div className="font-extrabold truncate">{m.name}{isSelf ? ' (you)' : ''}</div>
                       <div className="text-[13px] truncate" style={{ color: 'var(--muted)' }}>{m.email || roleLabel(m.role)}</div>
@@ -2113,6 +2598,7 @@ export default function App() {
                 const { error } = await sb.from('notifications')
                   .update({ read_at: new Date().toISOString() })
                   .in('id', unreadList.map((n) => n.id))
+                  .eq('user_id', session!.user.id)
                 if (error) toast('error', error.message)
                 else { toast('success', `Marked ${unreadList.length} notifications read.`); loadOrgData() }
               }
@@ -2160,38 +2646,65 @@ export default function App() {
     return (
       <div className="space-y-5">
         <Hero gradient={HEROES.default} eyebrow="Administration" title="Organisation Management"
-          subtitle="The one place to create an organisation. Multi-organisation from day one — row-level security keeps every organisation’s data separate."
+          subtitle="The one place to create an organisation. Every organisation has its own profile, people and data — nothing crosses between them."
           stats={[{ label: 'Organisations', value: myOrgs.length }]}
           cta={{ label: 'Create organisation', onClick: () => setModal('org') }} />
+        {orgProfileWarning && (
+          <div className="card p-4 text-sm font-semibold" role="status" style={{ borderColor: '#f59e0b' }}>
+            {orgProfileWarning}
+          </div>
+        )}
         <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
-          {myOrgs.map((o) => {
-            const role = live ? memberships.find((m) => m.organisation_id === o.id)?.role ?? '' : 'org_admin'
-            const pCount = live ? (o.id === currentOrg?.id ? participants.length : '—') : demoParticipants.filter((p) => p.organisation_id === o.id).length
-            return (
-              <div key={o.id} className="card card-top p-5">
-                <div className="flex items-start gap-3.5">
-                  <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-extrabold shrink-0"
-                    style={{ background: 'linear-gradient(135deg,#2563eb,#06b6d4)' }}>{initials(o.name)}</div>
-                  <div className="min-w-0">
-                    <div className="font-extrabold truncate">{o.name}</div>
-                    <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{sectorLabel(o.sector)} · {o.slug}</div>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-1.5 mt-4">
-                  <Badge text={cap(o.status)} tone={statusTone(o.status)} />
-                  <Badge text={`Your role: ${roleLabel(role)}`} tone="purple" />
-                  {o.id === currentOrg?.id && <Badge text="Selected" tone="blue" />}
-                </div>
-                <p className="text-sm mt-3" style={{ color: 'var(--muted)' }}>
-                  {o.users ? `${o.users} users · ` : ''}{pCount} participants
-                </p>
-                {o.id !== currentOrg?.id && (
-                  <button className="btn-ghost w-full mt-4" onClick={() => { setOrgId(o.id); toast('success', `Switched to ${o.name}.`) }}>Switch to {o.name}</button>
-                )}
-              </div>
-            )
-          })}
+          {myOrgs.map((o) => (
+            <OrgSummaryCard key={o.id} org={o}
+              role={roleLabel(live ? memberships.find((m) => m.organisation_id === o.id)?.role ?? 'member' : 'org_admin')}
+              profile={profileFor(o.id)} counts={orgCounts(o)} appearance={appearanceFor(o.id)}
+              selected={o.id === currentOrg?.id} sectorLabel={sectorLabel(o.sector)}
+              onSwitch={o.id !== currentOrg?.id
+                ? () => { setOrgId(o.id); toast('success', `Switched to ${o.name}.`) } : undefined}
+              onManage={() => { setOrgId(o.id); go('organisation-profile') }} />
+          ))}
         </div>
+        {currentOrg && (
+          <>
+            <OrgDetailSections org={currentOrg} profile={profileFor(currentOrg.id)}
+              counts={orgCounts(currentOrg)} appearance={appearanceFor(currentOrg.id)} sectorLabel={sectorLabel(currentOrg.sector)}
+              planLabel={billingSubscription ? `${billingSubscription.plan} · ${billingSubscription.status}` : demo ? 'Demo' : 'Not connected'}
+              audit={audit.map((a) => ({ id: a.id, action: a.action, actor: a.actor, created_at: a.created_at }))} />
+            <div className="grid lg:grid-cols-2 gap-5 items-start">
+              <div className="card p-5">
+                <h3 className="font-extrabold">Members &amp; roles — {currentOrg.name}</h3>
+                {members.length ? members.slice(0, 10).map((m) => (
+                  <div key={m.id} className="flex items-center gap-3 py-2 border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+                    <span className="flex-1 min-w-0"><span className="block font-bold truncate">{m.name}</span>
+                      <span className="block text-[13px] truncate" style={{ color: 'var(--muted)' }}>{m.email}</span></span>
+                    <Badge text={roleLabel(m.role)} tone="purple" />
+                    <Badge text={cap(m.status)} tone={statusTone(m.status)} />
+                  </div>
+                )) : <p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>No members loaded for this organisation yet.</p>}
+                <button className="btn-ghost mt-4" onClick={() => go('workers')}>Open team management <ArrowRight size={15} /></button>
+              </div>
+              <div className="card p-5">
+                <h3 className="font-extrabold">Invites &amp; access — {currentOrg.name}</h3>
+                <p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>
+                  {pendingInvitations.length} pending invite{pendingInvitations.length === 1 ? '' : 's'} for this organisation.
+                  Nobody joins without owner approval and an assigned role.
+                </p>
+                {pendingInvitations.slice(0, 5).map((i) => (
+                  <div key={i.id} className="flex items-center gap-3 py-2 border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+                    <span className="flex-1 truncate font-semibold">{i.email}</span>
+                    <Badge text={roleLabel(i.role)} tone="blue" />
+                  </div>
+                ))}
+                <button className="btn-ghost mt-4" onClick={() => go('access-matrix')}>Open access matrix <ArrowRight size={15} /></button>
+              </div>
+            </div>
+            <OrgProfileForm org={currentOrg} profile={profileFor(currentOrg.id)} sectors={SECTORS}
+              readOnly={readOnlyPreview || (!actualIsAdmin && !isPlatformOwner && live)} demo={demo}
+              onSave={(patch, profile) => saveOrgProfile(currentOrg, patch, profile)} />
+            {layoutBoard('organisation-management')}
+          </>
+        )}
       </div>
     )
   }
@@ -2200,36 +2713,20 @@ export default function App() {
     return (
       <div className="space-y-5">
         <Hero gradient={HEROES.default} eyebrow="Administration" title="Organisation Selector"
-          subtitle="Switch between the organisations you belong to. Creating an organisation happens only in Organisation Management."
+          subtitle="Switch between the organisations you belong to. Each one keeps its own people, records and settings. Creating an organisation happens only in Organisation Management."
           stats={[{ label: 'Organisations', value: myOrgs.length }]} />
         <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
-          {myOrgs.map((o) => {
-            const role = live ? memberships.find((m) => m.organisation_id === o.id)?.role ?? '' : 'org_admin'
-            return (
-              <div key={o.id} className="card card-top p-5">
-                <div className="flex items-start gap-3.5">
-                  <div className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-extrabold shrink-0"
-                    style={{ background: 'linear-gradient(135deg,#2563eb,#06b6d4)' }}>{initials(o.name)}</div>
-                  <div className="min-w-0">
-                    <div className="font-extrabold truncate">{o.name}</div>
-                    <div className="text-[13px]" style={{ color: 'var(--muted)' }}>{sectorLabel(o.sector)} · {o.slug}</div>
-                  </div>
-                </div>
-                <div className="flex flex-wrap gap-1.5 mt-4">
-                  <Badge text={cap(o.status)} tone={statusTone(o.status)} />
-                  <Badge text={`Your role: ${roleLabel(role)}`} tone="purple" />
-                  {o.id === currentOrg?.id && <Badge text="Selected" tone="blue" />}
-                </div>
-                {o.id !== currentOrg?.id && (
-                  <button className="btn-ghost w-full mt-4" disabled={readOnlyPreview}
-                    onClick={() => { setOrgId(o.id); toast('success', `Switched to ${o.name}.`) }}>
-                    Switch to {o.name}
-                  </button>
-                )}
-              </div>
-            )
-          })}
+          {myOrgs.map((o) => (
+            <OrgSummaryCard key={o.id} org={o}
+              role={roleLabel(live ? memberships.find((m) => m.organisation_id === o.id)?.role ?? 'member' : 'org_admin')}
+              profile={profileFor(o.id)} counts={orgCounts(o)} appearance={appearanceFor(o.id)}
+              selected={o.id === currentOrg?.id} sectorLabel={sectorLabel(o.sector)}
+              onSwitch={o.id !== currentOrg?.id && !readOnlyPreview
+                ? () => { setOrgId(o.id); toast('success', `Switched to ${o.name}.`) } : undefined}
+              onManage={() => { setOrgId(o.id); go('organisation-profile') }} />
+          ))}
         </div>
+        {layoutBoard('organisation-selector')}
         {(isAdmin || isPlatformOwner || demo) ? (
           <div className="card p-5 flex flex-wrap items-center gap-3">
             <p className="text-sm flex-1 min-w-[220px]" style={{ color: 'var(--muted)' }}>
@@ -2244,6 +2741,68 @@ export default function App() {
             Organisation creation is handled by an Org Admin in Organisation Management.
           </p>
         )}
+      </div>
+    )
+  }
+
+  function OrganisationProfilePage() {
+    if (!currentOrg) return <Empty title="No organisation selected" sub="Choose an organisation first — its profile lives with that organisation only." />
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.default} eyebrow="Administration" title="Organisation Profile"
+          subtitle={`Everything about ${currentOrg.name} in one place — profile, contact, compliance, services and setup completeness.`}
+          stats={[{ label: 'Members', value: members.length }, { label: 'Participants', value: participants.length }]} />
+        {orgProfileWarning && (
+          <div className="card p-4 text-sm font-semibold" role="status" style={{ borderColor: '#f59e0b' }}>{orgProfileWarning}</div>
+        )}
+        <OrgDetailSections org={currentOrg} profile={profileFor(currentOrg.id)}
+          counts={orgCounts(currentOrg)} appearance={appearanceFor(currentOrg.id)} sectorLabel={sectorLabel(currentOrg.sector)}
+          planLabel={billingSubscription ? `${billingSubscription.plan} · ${billingSubscription.status}` : demo ? 'Demo' : 'Not connected'}
+          audit={audit.map((a) => ({ id: a.id, action: a.action, actor: a.actor, created_at: a.created_at }))} />
+        <OrgProfileForm org={currentOrg} profile={profileFor(currentOrg.id)} sectors={SECTORS}
+          readOnly={readOnlyPreview || (!actualIsAdmin && !isPlatformOwner && live)} demo={demo}
+          onSave={(patch, profile) => saveOrgProfile(currentOrg, patch, profile)} />
+        <AppearancePanel key={currentOrg.id} orgName={currentOrg.name}
+          appearance={appearanceFor(currentOrg.id)} groups={PAGE_GROUPS}
+          readOnly={readOnlyPreview || (!actualIsAdmin && !isPlatformOwner && live)} demo={demo}
+          onPreview={setAppearancePreview}
+          onSave={(a, blob) => saveAppearance(currentOrg, a, blob)} />
+      </div>
+    )
+  }
+
+  function OrganisationSettingsPage() {
+    if (!currentOrg) return <Empty title="No organisation selected" sub="Choose an organisation first — settings apply to that organisation only." />
+    return (
+      <div className="space-y-5">
+        <Hero gradient={HEROES.default} eyebrow="Administration" title="Organisation Settings"
+          subtitle={`Defaults, modules and profile for ${currentOrg.name} only. Other organisations keep their own settings.`}
+          stats={[{ label: 'Timezone', value: profileFor(currentOrg.id).timezone }]} />
+        {orgProfileWarning && (
+          <div className="card p-4 text-sm font-semibold" role="status" style={{ borderColor: '#f59e0b' }}>{orgProfileWarning}</div>
+        )}
+        <div className="card p-5 flex flex-wrap items-center gap-3">
+          <p className="text-sm flex-1 min-w-[220px]" style={{ color: 'var(--muted)' }}>
+            Branding, terminology and per-team customisation live in the Customisation Studio and save into the same per-organisation settings — neither form overwrites the other.
+          </p>
+          <button className="btn-primary" onClick={() => go('customisation-studio')}>
+            Open Customisation Studio <ArrowRight size={16} />
+          </button>
+          <button className="btn-ghost" onClick={() => go('organisation-profile')}>
+            Organisation Profile <ArrowRight size={16} />
+          </button>
+        </div>
+        <OrgProfileForm org={currentOrg} profile={profileFor(currentOrg.id)} sectors={SECTORS}
+          readOnly={readOnlyPreview || (!actualIsAdmin && !isPlatformOwner && live)} demo={demo}
+          onSave={(patch, profile) => saveOrgProfile(currentOrg, patch, profile)} />
+        <AppearancePanel key={currentOrg.id} orgName={currentOrg.name}
+          appearance={appearanceFor(currentOrg.id)} groups={PAGE_GROUPS}
+          readOnly={readOnlyPreview || (!actualIsAdmin && !isPlatformOwner && live)} demo={demo}
+          onPreview={setAppearancePreview}
+          onSave={(a, blob) => saveAppearance(currentOrg, a, blob)} />
+        <PersonalColoursPanel orgName={currentOrg.name}
+          orgAppearance={appearanceFor(currentOrg.id)} personal={personalAppearance}
+          onSavePersonal={savePersonalAppearance} />
       </div>
     )
   }
@@ -2580,15 +3139,15 @@ export default function App() {
     const budget = ecoP?.funding_budget ?? 0, used = ecoP?.funding_used ?? 0
     const util = budget ? Math.round((used / budget) * 100) : 0
     const tabs = isSupportWorker ? [
-      { id:'overview',label:'Care & Support' },{ id:'goals',label:'Goals',badge:goals.length },
-      { id:'risks',label:'Risks & Behaviour',badge:risks.length },{ id:'shifts',label:'My Shifts',badge:pShifts.length },
-      { id:'incidents',label:'Incidents',badge:pIncidents.length },
-      { id:'documents',label:'Plans & Documents',badge:docs.length },
+      { id:'overview',label:'Care & Support',icon:'🤝' },{ id:'goals',label:'Goals',badge:goals.length,icon:'🎯' },
+      { id:'risks',label:'Risks & Behaviour',badge:risks.length,icon:'🛡️' },{ id:'shifts',label:'My Shifts',badge:pShifts.length,icon:'📅' },
+      { id:'incidents',label:'Incidents',badge:pIncidents.length,icon:'🚨' },
+      { id:'documents',label:'Plans & Documents',badge:docs.length,icon:'📄' },
     ] : [
-      { id:'overview',label:'Overview' },{ id:'goals',label:'Goals & Plan',badge:goals.length },
-      { id:'risks',label:'Risks & Safety',badge:risks.length },{ id:'shifts',label:'Shifts',badge:pShifts.length },
-      { id:'incidents',label:'Incidents',badge:pIncidents.length },{ id:'funding',label:'Funding' },
-      { id:'documents',label:'Documents',badge:docs.length },{ id:'family',label:'Family' },
+      { id:'overview',label:'Overview',icon:'👁️' },{ id:'goals',label:'Goals & Plan',badge:goals.length,icon:'🎯' },
+      { id:'risks',label:'Risks & Safety',badge:risks.length,icon:'🛡️' },{ id:'shifts',label:'Shifts',badge:pShifts.length,icon:'📅' },
+      { id:'incidents',label:'Incidents',badge:pIncidents.length,icon:'🚨' },{ id:'funding',label:'Funding',icon:'💰' },
+      { id:'documents',label:'Documents',badge:docs.length,icon:'📄' },{ id:'family',label:'Family',icon:'❤️' },
     ]
     return (
       <div className="space-y-5">
@@ -2609,6 +3168,26 @@ export default function App() {
         {tab==='overview' && (
           <div className="grid lg:grid-cols-3 gap-5">
             <InfoCard title="About" className="lg:col-span-2">
+              <div className="flex items-center gap-4 pb-3">
+                <Avatar name={p.display_name} photoUrl={p.photo_url} size={72} shape="rounded" tone="blue" />
+                <div>
+                  <div className="font-extrabold text-lg">{p.display_name}</div>
+                  <div className="text-sm" style={{ color: 'var(--muted)' }}>
+                    {p.photo_url ? 'Photo on record — visible to this organisation only.' : 'No photo yet — initials show on cards.'}
+                    {demo ? ' Demo data.' : ''}
+                  </div>
+                </div>
+              </div>
+              {canWrite && (
+                <div className="pb-3">
+                  <ImageUploadField label="Participant photo"
+                    hint="Upload or replace this participant's photo. It stays inside this organisation."
+                    currentUrl={p.photo_url ?? ''} maxDim={512} format="jpeg"
+                    preview={<Avatar name={p.display_name} photoUrl={p.photo_url} size={56} shape="rounded" tone="blue" />}
+                    onImage={(img) => { void saveParticipantPhoto(p.id, img.dataUrl).catch((e) => toast('error', e instanceof Error ? e.message : String(e))) }}
+                    onRemove={() => { void saveParticipantPhoto(p.id, null).catch((e) => toast('error', e instanceof Error ? e.message : String(e))) }} />
+                </div>
+              )}
               <DetailRow label="Goal" value={p.goal ?? '—'} />
               <DetailRow label="Notes" value={p.notes ?? 'No notes recorded.'} />
               <DetailRow label="Coordinator" value={ecoP?.coordinator ?? (live?'See Workers':'—')} />
@@ -2723,12 +3302,12 @@ export default function App() {
     const wShifts = shifts.filter((x) => x.worker_id === m.user_id).sort((a,b)=>b.starts_at.localeCompare(a.starts_at))
     const wClocks = clocks.filter((c) => c.worker_id === m.user_id)
     const tabs = isSupportWorker
-      ? [{id:'overview',label:'My Profile'},{id:'credentials',label:'My Credentials',badge:creds.length},
-        {id:'availability',label:'Availability'},{id:'training',label:'Training'},
-        {id:'shifts',label:'My Shifts & Timesheets',badge:wShifts.length}]
-      : [{id:'overview',label:'Overview'},{id:'credentials',label:'Credentials',badge:creds.length},
-        {id:'availability',label:'Availability'},{id:'training',label:'Training'},
-        {id:'shifts',label:'Shifts & Clock',badge:wShifts.length},{id:'appraisals',label:'Appraisals'}]
+      ? [{id:'overview',label:'My Profile',icon:'👁️'},{id:'credentials',label:'My Credentials',badge:creds.length,icon:'🎓'},
+        {id:'availability',label:'Availability',icon:'📅'},{id:'training',label:'Training',icon:'📚'},
+        {id:'shifts',label:'My Shifts & Timesheets',badge:wShifts.length,icon:'⏰'}]
+      : [{id:'overview',label:'Overview',icon:'👁️'},{id:'credentials',label:'Credentials',badge:creds.length,icon:'🎓'},
+        {id:'availability',label:'Availability',icon:'📅'},{id:'training',label:'Training',icon:'📚'},
+        {id:'shifts',label:'Shifts & Clock',badge:wShifts.length,icon:'⏰'},{id:'appraisals',label:'Appraisals',icon:'⭐'}]
     return (
       <div className="space-y-5">
         <Breadcrumbs items={[{label:'People',onClick:()=>go('workers')},{label:'Workers',onClick:()=>go('workers')},{label:m.name}]} />
@@ -2743,6 +3322,20 @@ export default function App() {
         <Tabs tabs={tabs} active={tab} onChange={setTab} ariaLabel="Worker sections" />
         {tab==='overview' && <div className="grid lg:grid-cols-2 gap-5">
           <InfoCard title="Profile">
+            <div className="flex items-center gap-4 pb-3">
+              <Avatar name={m.name} photoUrl={m.user_id === session?.user.id && myAvatar ? myAvatar : m.avatar_url} size={72} shape="rounded" tone="purple" />
+              <div>
+                <div className="font-extrabold text-lg">{m.name}</div>
+                <div className="text-sm" style={{ color: 'var(--muted)' }}>
+                  {m.user_id === session?.user.id
+                    ? 'Your photo — change it in Account & Security → My profile picture.'
+                    : 'Workers set their own profile picture in Account & Security.'}
+                </div>
+                {m.user_id === session?.user.id && (
+                  <button className="btn-ghost !py-2 mt-2" onClick={() => go('security-centre')}>Change my picture</button>
+                )}
+              </div>
+            </div>
             <DetailRow label="Email" value={m.email || '—'} /><DetailRow label="Role" value={roleLabel(m.role)} />
             <DetailRow label="Job title" value={ecoW?.role ?? roleLabel(m.role)} />
             <DetailRow label="Suburb" value={ecoW?.suburb ?? '—'} />
@@ -2808,7 +3401,7 @@ export default function App() {
     async function setStatus(status: string) {
       if (demo) { setDemoIncidents((list)=>list.map((x)=>x.id===i.id?{...x,status}:x)); toast('success',`Incident marked ${status} (demo).`); return }
       if (!sb) return
-      const { error } = await sb.from('incidents').update({ status }).eq('id', i.id)
+      const { error } = await sb.from('incidents').update({ status }).eq('id', i.id).eq('organisation_id', currentOrg!.id)
       if (error) toast('error', error.message); else { toast('success',`Incident marked ${status}.`); loadOrgData() }
     }
     return (
@@ -2961,6 +3554,9 @@ export default function App() {
       incidents: ['developer', 'org_admin', 'coordinator', 'support_worker'],
       audit: ['developer', 'org_admin'],
       organisations: ['developer', 'org_admin'],
+      'organisation-selector': ['developer', 'org_admin', 'coordinator'],
+      'organisation-profile': ['developer', 'org_admin', 'coordinator'],
+      'organisation-settings': ['developer', 'org_admin'], 'code-studio': ['developer', 'org_admin'],
       hubs: ['developer', 'org_admin', 'coordinator'],
       ai: ['developer', 'org_admin', 'coordinator'],
       design: ['developer', 'org_admin'], api: ['developer', 'org_admin'],
@@ -3042,6 +3638,12 @@ export default function App() {
       notifications, audit, incidents,
       orgs: myOrgs.map((o) => ({ id: o.id, name: o.name })),
       members: members.map((m) => ({ id: m.id, user_id: m.user_id, name: m.name, email: m.email, role: m.role, status: m.status })),
+      appearance: currentOrg ? appearanceFor(currentOrg.id) : undefined,
+      appearanceGroups: PAGE_GROUPS,
+      onPreviewAppearance: setAppearancePreview,
+      onSaveAppearance: currentOrg
+        ? (a: OrgAppearance, blob: Blob | null) => saveAppearance(currentOrg, a, blob)
+        : undefined,
       onSwitchOrg: (id: string) => { if (readOnlyPreview) { toast('error', 'Exit preview before switching organisation.'); return } setOrgId(id); toast('success', 'Organisation switched — data is fully isolated per organisation.') },
       onSignOut: signOut,
       onPreviewAs: startPreview,
@@ -3068,6 +3670,14 @@ export default function App() {
       case 'audit': return <AuditTrailPage {...careCtx} />
       case 'organisations': return <OrganisationsPage />
       case 'organisation-selector': return <OrganisationSelectorPage />
+      case 'organisation-profile': return <OrganisationProfilePage />
+      case 'organisation-settings': return <OrganisationSettingsPage />
+      case 'code-studio': return currentOrg ? (
+        <CodeStudioPage orgId={currentOrg.id} orgName={currentOrg.name} sector={currentOrg.sector}
+          role={myRole} demo={demo} readOnly={readOnlyPreview} isPlatformOwner={isPlatformOwner}
+          bundle={customCodeFor(currentOrg.id)} pageCount={PAGES.length}
+          onSave={saveCustomCode} onNavigate={go} toast={toast} />
+      ) : <div className="card p-5">Select an organisation first — code applies per organisation.</div>
       case 'hubs': return <HubsPage />
       case 'ai': return <AiPage />
       case 'design': return <DesignPage />
@@ -3091,7 +3701,17 @@ export default function App() {
       case 'voice-notes': return <VoiceNotesPage {...careCtx} />
       case 'uploads': return <UploadsPage {...careCtx} />
       case 'calendar-sync': return <CalendarSyncPage {...careCtx} />
-      case 'security-centre': return <SecurityCentrePage {...careCtx} />
+      case 'security-centre': return (
+        <div className="space-y-5">
+          <SecurityCentrePage {...careCtx} />
+          <ProfilePhotoPanel name={userName} photoUrl={myAvatar} demo={demo} onSave={saveMyAvatar} />
+          {currentOrg && (
+            <PersonalColoursPanel orgName={currentOrg.name}
+              orgAppearance={appearanceFor(currentOrg.id)} personal={personalAppearance}
+              onSavePersonal={savePersonalAppearance} />
+          )}
+        </div>
+      )
       case 'printable-reports': return <PrintablePage {...careCtx} />
       case 'availability-swaps': return <AvailabilityPage {...careCtx} />
       case 'mileage-expenses': return <ExpensesPage {...careCtx} />
@@ -3110,6 +3730,19 @@ export default function App() {
       case 'WorkerDetail': return <WorkerDetailPage />
       case 'IncidentDetail': return <IncidentDetailPage />
       default: {
+        if (page.startsWith('custom:') && currentOrg && !safeMode) {
+          const cp = customCodeFor(currentOrg.id).customPages
+            .find((x) => `custom:${x.id}` === page && x.enabled && x.roles.includes(myRole))
+          if (cp) return (
+            <div className="space-y-4">
+              <h1 className="text-2xl font-black">{cp.title}</h1>
+              <p className="text-sm" style={{ color: 'var(--muted)' }}>Custom page for {currentOrg.name} · sandboxed</p>
+              <iframe title={cp.title} sandbox="allow-scripts" className="w-full min-h-[70vh] rounded-3xl border bg-white"
+                style={{ borderColor: 'var(--border)' }}
+                srcDoc={buildSandboxSrcdoc({ html: cp.html, css: cp.css, js: cp.js, orgName: currentOrg.name, sector: currentOrg.sector, role: myRole, theme })} />
+            </div>
+          )
+        }
         const def = pageById(page)
         if (def?.bespoke && def.bespoke !== page) {
           // Registry alias for a hand-built screen (e.g. AdminDashboard → dashboard).
@@ -3408,7 +4041,18 @@ export default function App() {
     }
     return !roles || roles.includes(myRole)
   }
-  const visiblePages = PAGES.filter((d) => roleAllowed(d.roles, d.id))
+  const visiblePages = PAGES
+    .filter((d) => roleAllowed(d.roles, d.id))
+    .filter((d) => safeMode || !appConfig.hidePages.includes(d.id)
+      || ['CodeStudio', 'OrganizationManagement'].includes(d.id))
+    .map((d) => (!safeMode && appConfig.navLabels[d.id]) ? { ...d, label: appConfig.navLabels[d.id] } : d)
+  const customNavPages = (safeMode || !currentOrg) ? [] : customCodeFor(currentOrg.id).customPages
+    .filter((cp) => cp.enabled && cp.roles.includes(myRole))
+    .map((cp) => ({
+      id: `custom:${cp.id}`, label: cp.title, group: cp.group, icon: Sparkles,
+      kind: 'centre' as const, hero: 'default' as const, blurb: 'Custom page',
+      dataset: 'organisations', features: [] as string[], roles: cp.roles,
+    }))
   const visibleNav = isSupportWorker
     ? SUPPORT_GROUPS.map((group) => ({
         group,
@@ -3416,7 +4060,8 @@ export default function App() {
       })).filter((g) => g.items.length > 0)
     : PAGE_GROUPS.map((group) => ({
         group,
-        items: visiblePages.filter((d) => d.group === group),
+        items: [...visiblePages.filter((d) => d.group === group),
+          ...customNavPages.filter((d) => d.group === group)],
       })).filter((g) => g.items.length > 0)
   // Owner with no organisation yet: menu is just the way to create one.
   const shellNav = live && myOrgs.length === 0 && isPlatformOwner
@@ -3467,14 +4112,19 @@ export default function App() {
       {sidebarOpen && <button aria-label="Close menu" className="fixed inset-0 bg-slate-950/50 z-30 lg:hidden" onClick={() => setSidebarOpen(false)} />}
 
       {/* floating sidebar */}
-      <aside className={`fixed z-40 top-3 bottom-3 left-3 w-[264px] rounded-[26px] text-white flex flex-col overflow-hidden transition-transform duration-300 lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-[calc(100%+16px)]'}`}
-        style={{ background: 'linear-gradient(175deg,#1e3a8a,#2563eb 45%,#0891b2)', boxShadow: '0 24px 50px rgba(15,42,90,.35)' }}>
+      <aside className={`fixed z-40 top-3 bottom-3 left-3 w-[264px] rounded-[26px] flex flex-col overflow-hidden transition-transform duration-300 lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-[calc(100%+16px)]'}`}
+        style={{
+          background: 'linear-gradient(175deg,var(--fs-sidebar-from),var(--fs-sidebar-to))',
+          color: 'var(--fs-sidebar-text)', boxShadow: '0 24px 50px rgba(15,42,90,.35)',
+        }}>
         <div className="p-5 pb-4">
           <div className="flex items-center gap-3">
-            <LogoMark />
+            {currentOrg && effectiveAppearance.logoUrl && !safeMode
+              ? <OrgLogo orgName={currentOrg.name} appearance={effectiveAppearance} />
+              : <LogoMark />}
             <div className="min-w-0">
-              <div className="text-lg font-black leading-none">ForgeSync</div>
-              <div className="text-[11px] text-white/70 font-bold tracking-wider mt-1">CARE OPERATIONS</div>
+              <div className="text-lg font-black leading-none truncate">{currentOrg?.name ?? 'ForgeSync'}</div>
+              <div className="text-[11px] opacity-70 font-bold tracking-wider mt-1">FORGESYNC · CARE OPERATIONS</div>
             </div>
             <button className="ml-auto lg:hidden p-1.5" onClick={() => setSidebarOpen(false)} aria-label="Close menu"><X size={20} /></button>
           </div>
@@ -3534,13 +4184,13 @@ export default function App() {
             return (<>
               {pinnedItems.length > 0 && (
                 <div className="mt-3">
-                  <div className="px-2.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-white/55">Pinned</div>
+                  <div className="px-2.5 text-[11px] font-extrabold uppercase tracking-[0.14em] opacity-60 flex items-center gap-1.5"><GroupIcon symbol={groupIconFor(effectiveAppearance, 'Pinned')} size={13} />Pinned</div>
                   <div className="mt-1.5 space-y-0.5">{pinnedItems.map(quickRow)}</div>
                 </div>
               )}
               {recentItems.length > 0 && (
                 <div className="mt-3">
-                  <div className="px-2.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-white/55">Recent</div>
+                  <div className="px-2.5 text-[11px] font-extrabold uppercase tracking-[0.14em] opacity-60 flex items-center gap-1.5"><GroupIcon symbol={groupIconFor(effectiveAppearance, 'Recent')} size={13} />Recent</div>
                   <div className="mt-1.5 space-y-0.5">{recentItems.map(quickRow)}</div>
                 </div>
               )}
@@ -3551,10 +4201,11 @@ export default function App() {
             const open = openGroups[g.group] ?? hasActive
             return (
               <div key={g.group} className="mt-3.5 first:mt-1">
-                <button className="w-full flex items-center gap-1.5 px-2.5 text-[11px] font-extrabold uppercase tracking-[0.14em] text-white/55 hover:text-white"
+                <button className="w-full flex items-center gap-1.5 px-2.5 text-[11px] font-extrabold uppercase tracking-[0.14em] opacity-70 hover:opacity-100"
                   onClick={() => setOpenGroups((o) => ({ ...o, [g.group]: !open }))} aria-expanded={open}>
+                  <GroupIcon symbol={groupIconFor(effectiveAppearance, g.group)} size={14} />
                   <span className="flex-1 text-left">{g.group}</span>
-                  <span className="text-white/40 normal-case tracking-normal font-bold">{g.items.length}</span>
+                  <span className="opacity-60 normal-case tracking-normal font-bold">{g.items.length}</span>
                   <ChevronDown size={14} style={{ transform: open ? 'none' : 'rotate(-90deg)', transition: 'transform .2s' }} />
                 </button>
                 {open && (
@@ -3607,13 +4258,18 @@ export default function App() {
 
       <div className="lg:pl-[288px]">
         {/* gradient header */}
-        <header className="sticky top-3 z-20 mx-3 mt-3 rounded-[22px] text-white px-4 sm:px-5 py-3 flex items-center gap-3"
-          style={{ background: 'linear-gradient(90deg,#1d4ed8,#2563eb 45%,#06b6d4)', boxShadow: '0 16px 36px rgba(37,99,235,.32)' }}>
+        <header className="sticky top-3 z-20 mx-3 mt-3 rounded-[22px] px-4 sm:px-5 py-3 flex items-center gap-3"
+          style={{
+            background: 'linear-gradient(90deg,var(--fs-header-from),var(--fs-header-to))',
+            color: 'var(--fs-header-text)', boxShadow: '0 16px 36px rgba(37,99,235,.32)',
+          }}>
           <button className="lg:hidden p-2 -ml-1 shrink-0" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={22} /></button>
           <div className="flex items-center gap-3 min-w-0">
-            <div className="hidden sm:flex w-10 h-10 rounded-2xl bg-white/18 items-center justify-center font-extrabold shrink-0" style={{ background: 'rgba(255,255,255,.18)' }}>
-              {currentOrg ? initials(currentOrg.name) : 'FS'}
-            </div>
+            <span className="hidden sm:inline-flex shrink-0">
+              {currentOrg
+                ? <OrgLogo orgName={currentOrg.name} appearance={safeMode ? undefined : effectiveAppearance} size={40} logoText={profileFor(currentOrg.id).logoText} />
+                : <span className="w-10 h-10 rounded-2xl flex items-center justify-center font-extrabold" style={{ background: 'rgba(255,255,255,.18)' }}>FS</span>}
+            </span>
             <div className="min-w-0">
               <div className="font-extrabold leading-tight truncate">{currentOrg?.name ?? 'ForgeSync'}</div>
               <div className="text-[12px] text-white/75 leading-tight truncate" aria-label="Breadcrumb">
@@ -3647,8 +4303,7 @@ export default function App() {
             {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
           </button>
           <div className="flex items-center gap-2.5 shrink-0">
-            <div className="w-10 h-10 rounded-full flex items-center justify-center font-extrabold text-sm"
-              style={{ background: 'linear-gradient(135deg,#f59e0b,#f97316)' }}>{initials(userName)}</div>
+            <Avatar name={userName} photoUrl={myAvatar || null} size={40} shape="circle" tone="amber" />
             <button className="text-left leading-tight" onClick={() => go('security-centre')}
               aria-label="Account, security and two-factor">
               <div className="font-bold text-sm max-w-[110px] sm:max-w-[170px] truncate">{userName}</div>
@@ -3707,6 +4362,25 @@ export default function App() {
               toast('error', 'Read-only preview — actions as this person/role are blocked. Exit preview to act as yourself.')
             }
           }}>
+{!safeMode && appConfig.maintenance.on && (
+            <div className="mb-5 rounded-2xl px-4 py-3 font-bold" role="alert"
+              style={{ background: '#fef3c7', color: '#92400e' }}>
+              Maintenance: {appConfig.maintenance.text || 'Scheduled maintenance in progress.'}
+            </div>
+          )}
+          {!safeMode && appConfig.announcement.on && appConfig.announcement.text && (
+            <div className="mb-5 rounded-2xl px-4 py-3 font-semibold" role="status"
+              style={{ background: '#dbeafe', color: '#1e40af' }}>{appConfig.announcement.text}</div>
+          )}
+          {!safeMode && currentOrg && currentCustomCode.htmlBanner.trim() && (
+            <div className="mb-5" dangerouslySetInnerHTML={{ __html: sanitiseHtml(currentCustomCode.htmlBanner) }} />
+          )}
+          {safeMode && (
+            <div className="mb-5 rounded-2xl px-4 py-3 font-bold" role="status"
+              style={{ background: '#fee2e2', color: '#991b1b' }}>
+              Safe mode: custom code, custom layouts and organisation appearance are disabled for this visit. Remove ?safe-mode=1 from the URL to re-enable.
+            </div>
+          )}
           {!!inviteToken && myOrgs.length > 0 && <div className="mb-5"><AcceptInviteCard /></div>}
           {live && ecoWarning && <div className="card p-4 mb-5 text-sm font-medium" style={{ borderColor: '#f59e0b' }}>{ecoWarning}</div>}
           <Suspense fallback={(
@@ -3718,6 +4392,9 @@ export default function App() {
               def={expansionDef} orgId={currentOrg?.id} orgName={currentOrg?.name} demo={demo}
               role={myRole} readOnly={readOnlyPreview} onNavigate={go} toast={toast} />
           )}</Suspense>
+{!safeMode && currentOrg && currentCustomCode.htmlFooter.trim() && (
+            <div className="pt-6" dangerouslySetInnerHTML={{ __html: sanitiseHtml(currentCustomCode.htmlFooter) }} />
+          )}
           <footer className="text-center text-[13px] py-8" style={{ color: 'var(--muted)' }}>
             ForgeSync — care operations for Australian providers · Your organisation’s data stays separate from every other organisation
           </footer>
@@ -3726,7 +4403,10 @@ export default function App() {
 
             {/* mobile bottom navigation: one-thumb access to daily work */}
       <nav aria-label="Quick navigation" className={`bottom-nav lg:hidden fixed bottom-3 left-3 right-3 z-30 rounded-[22px] text-white px-2 py-2 grid ${['participant','family'].includes(myRole) ? 'grid-cols-4' : 'grid-cols-5'}`}
-        style={{ background: 'linear-gradient(90deg,#1d4ed8,#2563eb 45%,#0891b2)', boxShadow: '0 16px 36px rgba(37,99,235,.4)' }}>
+        style={{
+          background: 'linear-gradient(90deg,var(--fs-header-from),var(--fs-header-to))',
+          color: 'var(--fs-header-text)', boxShadow: '0 16px 36px rgba(37,99,235,.4)',
+        }}>
         {(myRole === 'support_worker'
           ? [['dashboard', LayoutDashboard, 'Home'], ['my-shifts', Clock3, 'My shifts'],
              ['participants', Users, 'Participants'],
@@ -3804,6 +4484,11 @@ export default function App() {
             <Field label="Notes (optional)">
               <textarea className="input" rows={3} placeholder="Preferences, goals, anything the team should know…" value={pNotes} onChange={(e) => setPNotes(e.target.value)} />
             </Field>
+            <ImageUploadField label="Participant photo (optional)"
+              hint="Helps the team recognise the right person. Stored on this participant's record in this organisation only."
+              currentUrl={pPhoto} maxDim={512} format="jpeg"
+              preview={<Avatar name={pName || 'New participant'} photoUrl={pPhoto || null} size={64} shape="rounded" />}
+              onImage={(img) => setPPhoto(img.dataUrl)} onRemove={() => setPPhoto('')} />
             <p className="text-xs" style={{ color: 'var(--muted)' }}>Keep phone, address and NDIS numbers out of notes — they belong in the secure record, not on cards.</p>
           </div>
         </Modal>
@@ -3890,7 +4575,48 @@ export default function App() {
               </select>
             </Field>
             {demo || isPlatformOwner ? (
-              <p className="text-xs" style={{ color: 'var(--muted)' }}>Slug auto-generated: {slugify(orgName || 'organisation')}-xxxxxx · You become Org Admin.{isPlatformOwner ? ' Created directly — you are the platform owner.' : ''}</p>
+              <>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <Field label="ABN (optional)">
+                    <input className="input" inputMode="numeric" placeholder="51 824 753 556" value={orgDraft.abn}
+                      onChange={(e) => setOrgDraft((d) => ({ ...d, abn: e.target.value }))} />
+                  </Field>
+                  <Field label="Contact email (optional)">
+                    <input className="input" type="email" value={orgDraft.contactEmail}
+                      onChange={(e) => setOrgDraft((d) => ({ ...d, contactEmail: e.target.value }))} />
+                  </Field>
+                  <Field label="Contact phone (optional)">
+                    <input className="input" type="tel" value={orgDraft.contactPhone}
+                      onChange={(e) => setOrgDraft((d) => ({ ...d, contactPhone: e.target.value }))} />
+                  </Field>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Suburb">
+                      <input className="input" value={orgDraft.suburb}
+                        onChange={(e) => setOrgDraft((d) => ({ ...d, suburb: e.target.value }))} />
+                    </Field>
+                    <Field label="State">
+                      <select className="input" value={orgDraft.state}
+                        onChange={(e) => setOrgDraft((d) => ({ ...d, state: e.target.value }))}>
+                        {['TAS', 'VIC', 'NSW', 'QLD', 'SA', 'WA', 'NT', 'ACT'].map((x) => <option key={x}>{x}</option>)}
+                      </select>
+                    </Field>
+                  </div>
+                </div>
+                <Field label="Services offered (optional)">
+                  <div className="flex flex-wrap gap-2">
+                    {ORG_SERVICES.map((svc) => (
+                      <button key={svc} type="button" aria-pressed={orgDraft.services.includes(svc)}
+                        className={`pill ${orgDraft.services.includes(svc) ? 'pill-active' : ''}`}
+                        onClick={() => setOrgDraft((d) => ({
+                          ...d,
+                          services: d.services.includes(svc)
+                            ? d.services.filter((x) => x !== svc) : [...d.services, svc],
+                        }))}>{svc}</button>
+                    ))}
+                  </div>
+                </Field>
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>Slug auto-generated: {slugify(orgName || 'organisation')}-xxxxxx · You become Org Admin.{isPlatformOwner ? ' Created directly — you are the platform owner.' : ''} Profile details save into this organisation only.</p>
+              </>
             ) : (
               <>
                 <Field label="Message for the platform owner (optional)">

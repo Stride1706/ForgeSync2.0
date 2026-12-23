@@ -647,7 +647,7 @@ export function PipelinePage({ kind, ...ctx }: { kind: PipeKind } & CareCtx) {
     if (item.live) {
       setBusy(item.id)
       try {
-        await updateStage(cfg.table, item.id, { [cfg.stageField]: cfg.dbStages[nextIdx] })
+        await updateStage(cfg.table, item.id, { [cfg.stageField]: cfg.dbStages[nextIdx] }, ctx.orgId)
         ctx.toast('success', `“${item.title}” moved to ${cfg.stages[nextIdx]}.`)
         reload()
       } catch (e) { ctx.toast('error', errText(e)) } finally { setBusy('') }
@@ -848,9 +848,12 @@ export function AccessibilityCentrePage(ctx: CareCtx) {
 
 // ── Integrations Centre ──────────────────────────────────────────────────────
 export function IntegrationsCentrePage(ctx: CareCtx) {
-  const [checked, setChecked] = useState<Record<string, boolean>>(() => {
-    try { return JSON.parse(localStorage.getItem('fs-integration-checklist') ?? '{}') } catch { return {} }
-  })
+  // Org-scoped: one organisation's integration readiness never shows in another.
+  const checklistKey = `fs-integration-checklist:${ctx.orgId ?? 'no-org'}`
+  const [checked, setChecked] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    try { setChecked(JSON.parse(localStorage.getItem(checklistKey) ?? '{}')) } catch { setChecked({}) }
+  }, [checklistKey])
   const integrations: [string, string, string][] = [
     ['Xero / MYOB / QuickBooks', 'Invoices, payments, chart of accounts', 'Export ready'],
     ['Employment Hero / KeyPay', 'Timesheets and payroll interpretation', 'CSV ready'],
@@ -863,7 +866,7 @@ export function IntegrationsCentrePage(ctx: CareCtx) {
   ]
   const toggleCheck = (name: string) => {
     const next = { ...checked, [name]: !checked[name] }
-    setChecked(next); localStorage.setItem('fs-integration-checklist', JSON.stringify(next))
+    setChecked(next); localStorage.setItem(checklistKey, JSON.stringify(next))
   }
   const readyCount = integrations.filter(([n]) => checked[n]).length
   return <div className="space-y-5">

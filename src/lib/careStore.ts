@@ -37,7 +37,7 @@ function isMissingTable(message: string) {
 export async function fetchCareData(orgId: string): Promise<CareData> {
   const tables: CareData['tables'] = {}
   const missing: CareTable[] = []
-  if (!supabase) return { tables, missing: [...CARE_TABLES], loadedAt: new Date().toISOString() }
+  if (!supabase || !orgId) return { tables, missing: [...CARE_TABLES], loadedAt: new Date().toISOString() }
   await Promise.all(CARE_TABLES.map(async (t) => {
     const { data, error } = await supabase!
       .from(t).select('*').eq('organisation_id', orgId)
@@ -58,11 +58,20 @@ async function mutate<T>(fn: () => PromiseLike<{ data: T; error: { message: stri
 
 /** Advance a pipeline record (referral / candidate / complaint) one stage. */
 export async function updateStage(table: 'referrals' | 'recruitment_candidates' | 'complaints',
-  id: string, patch: Row): Promise<void> {
-  await mutate(() => supabase!.from(table).update(patch).eq('id', id).select('id'))
+  id: string, patch: Row, orgId?: string): Promise<void> {
+  if (!orgId) throw new Error('No organisation selected — refusing unscoped update.')
+  const clean: Row = {}
+  for (const [k, v] of Object.entries(patch)) {
+    if (k !== 'id' && k !== 'organisation_id') clean[k] = v
+  }
+  await mutate(() => supabase!.from(table).update(clean)
+    .eq('id', id).eq('organisation_id', orgId).select('id'))
 }
 
 export async function insertRecord(table: CareTable | 'form_submissions', row: Row): Promise<Row> {
+  if (!row.organisation_id) {
+    throw new Error('Refusing insert without organisation_id — every record belongs to one organisation.')
+  }
   const data = await mutate(() => supabase!.from(table).insert(row).select('*').single())
   return data as Row
 }

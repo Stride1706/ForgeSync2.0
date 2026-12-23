@@ -212,7 +212,7 @@ export function planAllowsPage(plan: BillingPlanId, pageId: string): boolean {
   const scalePages = new Set([
     'crm', 'CRMReferrals', 'recruitment', 'RecruitmentPipeline', 'quality',
     'QualitySafeguarding', 'audit', 'AuditLogs', 'access-matrix', 'AccessMatrix',
-    'integrations', 'IntegrationsCentre', 'IntegrationsHub',
+    'integrations', 'IntegrationsCentre',
   ])
   if (scalePages.has(pageId)) return plan === 'scale'
   if (growthPages.has(pageId)) return plan === 'growth' || plan === 'scale'

@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  AlertTriangle, ArrowRight, Bell, Calendar, CheckCircle2, ChevronRight, Clock,
+  AlertTriangle, ArrowRight, Bell, Building2, Calendar, CheckCircle2, ChevronRight, Clock,
   Download, FileText, Info, LayoutGrid, List, Lock, MessageSquare, Paperclip, Pin,
   Plus, Printer, RefreshCw, Save, Search, Send, Settings, ShieldCheck, Sparkles,
   Table2, Trash2, TrendingUp, Users, Zap,
@@ -466,7 +466,7 @@ function csvObjects(ctx: Ctx, rows: Row[]): Record<string, string | number>[] {
 }
 function exportRows(ctx: Ctx, rows: Row[], label: string) {
   if (!rows.length) { ctx.toast('error', 'Nothing to export yet.'); return }
-  downloadCSV(`forgesync-${ctx.def.id}-${label}.csv`, csvObjects(ctx, rows))
+  downloadCSV(`forgesync-${(ctx.orgName ?? 'organisation').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${ctx.def.id}-${label}.csv`, csvObjects(ctx, rows))
   ctx.toast('success', `Exported ${rows.length} record${rows.length === 1 ? '' : 's'} to CSV` +
     `${ctx.demo ? ' (demo data labelled in the file)' : ctx.liveActive ? ' (live records)' : ' (preview data labelled in the file)'}.`)
 }
@@ -2572,7 +2572,7 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
         clean[k] = v
     })
     if (!Object.keys(clean).length) return null
-    const { error } = await updateLiveRow(expansion.liveTable, rowId(r), clean)
+    const { error } = await updateLiveRow(expansion.liveTable, rowId(r), clean, orgId)
     if (error) { toast('error', `Live update failed (${error}) — change saved on this device only.`); return false }
     setLive((l) => ({ ...l, rows: l.rows.map((x) => rowId(x) === rowId(r) ? { ...x, ...clean } : x) }))
     return true
@@ -2598,7 +2598,7 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
       if (stage && expansion.liveInsertFields.includes(statusField) && insert[statusField] === undefined &&
           (!statusOptions || statusOptions.includes(stage)))
         insert[statusField] = stage
-      const { row: inserted, error } = await insertLiveRow(expansion.liveTable, insert)
+      const { row: inserted, error } = await insertLiveRow(expansion.liveTable, insert, orgId)
       if (!error) {
         const liveRow = inserted ?? { ...insert, id: `live-${Date.now()}` }
         setLive((l) => ({ ...l, rows: [liveRow, ...l.rows] }))
@@ -2852,6 +2852,11 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
         .print-summary { position: absolute !important; top: 0; left: 0; width: 100%; }` : ''}
       }`}</style>
       <Hero ctx={ctx} rows={rows} greeting={kind === 'dashboard' || kind === 'home'} />
+      <Banner tone="blue" icon={<Building2 size={17} />}>
+        Organisation context: <strong>{orgName ?? 'No organisation selected'}</strong>
+        {demo ? ' (demo data)' : ''} — records on this page belong to this organisation only.
+        Switching organisation reloads every list; nothing carries across.
+      </Banner>
       {liveLoading && (
         <div className="space-y-3">
           <Banner tone="blue" icon={<RefreshCw size={17} className="animate-spin" />}>

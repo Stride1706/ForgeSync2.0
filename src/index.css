@@ -304,3 +304,18 @@ header{padding-top:env(safe-area-inset-top)}
   .card{border-radius:18px}
   .hero-stat{min-width:92px}
 }
+
+/* ── Appearance 2026-12-23: per-organisation colours ──────────────────────
+   Defaults = ForgeSync blue. lib/appearance.ts applyAppearance() overrides
+   these variables for the selected organisation only; safe mode / sign-out
+   removes them and the shell falls back here. */
+:root{
+  --fs-sidebar-from:#1e3a8a; --fs-sidebar-to:#0891b2;
+  --fs-header-from:#1d4ed8; --fs-header-to:#06b6d4;
+  --fs-accent:#22d3ee; --fs-accent-text:#082f49;
+  --fs-sidebar-text:#ffffff; --fs-header-text:#ffffff;
+}
+.nav-item{color:color-mix(in srgb,var(--fs-sidebar-text) 88%,transparent)}
+.nav-item:hover{background:color-mix(in srgb,var(--fs-sidebar-text) 14%,transparent);color:var(--fs-sidebar-text)}
+.nav-item-active{background:linear-gradient(90deg,var(--fs-accent),color-mix(in srgb,var(--fs-accent) 72%,#ffffff));color:var(--fs-accent-text)}
+.nav-item-active:hover{background:linear-gradient(90deg,var(--fs-accent),color-mix(in srgb,var(--fs-accent) 72%,#ffffff));color:var(--fs-accent-text)}

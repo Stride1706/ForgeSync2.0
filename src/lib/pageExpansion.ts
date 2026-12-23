@@ -1,5 +1,5 @@
 // ForgeSync page expansion — deep, domain-specific scaffolding for every
-// registry page (src/pages/registry.ts, 180 pages).
+// registry page (src/pages/registry.ts, 179 pages).
 //
 // expansionFor(def) returns the workflow stages, create/edit form fields,
 // readiness checklist, insight prompts, KPI labels, bulk actions and
@@ -806,6 +806,11 @@ const MODULES: Record<string, ModuleSpec> = {
       tx('contractor', 'Contractor / landlord contact'),
       dt('due_date', 'Due / lease date', { help: 'Safety-critical jobs (hot water, locks, alarms) jump the queue.' }),
       num('cost_estimate', 'Cost estimate ($)'),
+      tx('site_lead', 'Site lead', { placeholder: 'Named person accountable for this site' }),
+      tx('opening_hours', 'Opening hours', { placeholder: 'e.g. Mon–Fri 8:30am–5pm; 24/7 for SIL houses' }),
+      ta('accessibility', 'Accessibility & transport', { placeholder: 'Step-free entry, accessible bathroom, parking, nearest bus stop…' }),
+      ta('services_offered', 'Services delivered here', { placeholder: 'Programs, clinics or supports run from this site…' }),
+      sel('site_status', 'Site status', ['active', 'opening_soon', 'temporarily_closed', 'closed'], { help: 'Closed sites leave rosters and pickers — archive, do not delete, so history stays intact.' }),
     ],
     checklist: [
       'Safety-critical faults triaged same day',
@@ -828,9 +833,9 @@ const MODULES: Record<string, ModuleSpec> = {
     bulkActions: ['Assign contractor', 'Export property register', 'Schedule compliance checks', 'Notify residents'],
     liveTable: 'locations', liveTitleField: 'name', liveStatusField: 'kind',
     liveInsertFields: ['name', 'kind', 'address_line', 'suburb', 'state', 'postcode', 'capacity'],
-    emptyTitle: 'No properties yet',
-    emptySub: 'SIL houses, offices and hubs with leases, compliance checks and maintenance in one register.',
-    createLabel: 'Add property',
+    emptyTitle: 'No sites or properties yet',
+    emptySub: 'Hubs, offices, SIL houses and program sites for this organisation — address, capacity, leases, compliance and maintenance in one register.',
+    createLabel: 'Add site / property',
   },
 
   fleet: {
@@ -871,6 +876,177 @@ const MODULES: Record<string, ModuleSpec> = {
     emptyTitle: 'No vehicles yet',
     emptySub: 'Vehicles, servicing, registration and driver compliance — matched to transport bookings.',
     createLabel: 'Add vehicle',
+  },
+
+
+  assets: {
+    workflow: ['Requested / approved', 'Purchased & tagged', 'In service (located & custodian named)', 'Servicing / repair', 'Returned / reallocated', 'Written off / disposed'],
+    fields: [
+      tx('name', 'Asset name', { required: true, placeholder: 'e.g. Ceiling hoist — Banksia house, iPad (roster), wheelchair (participant-owned)' }),
+      sel('category', 'Category', ['assistive_technology', 'medical_equipment', 'it_device', 'furniture', 'appliance', 'vehicle_equipment', 'safety_equipment', 'other'], { required: true }),
+      tx('serial_number', 'Serial / asset number', { help: 'From the manufacturer plate or your own asset tag — needed for warranty and insurance claims.' }),
+      tx('location_site', 'Location / site', { placeholder: 'House, hub or office where it lives' }),
+      tx('custodian', 'Custodian', { placeholder: 'Named person responsible for this item' }),
+      sel('ownership', 'Ownership', ['organisation', 'participant', 'leased', 'donated'], { help: 'Participant-owned equipment must never be treated as an organisation asset.' }),
+      dt('purchase_date', 'Purchase date'),
+      dt('warranty_expiry', 'Warranty expiry'),
+      dt('service_due', 'Service / test-and-tag due', { help: 'Hoists, beds, AEDs and electrical items — overdue servicing is a safety and audit risk.' }),
+      num('purchase_cost', 'Purchase cost ($)'),
+      sel('status', 'Status', ['in_service', 'in_storage', 'under_repair', 'missing', 'written_off', 'disposed']),
+      ta('notes', 'Notes', { placeholder: 'Condition, accessories, manuals, supplier contact…' }),
+    ],
+    checklist: [
+      'Every asset tagged with a serial or asset number and photographed',
+      'Location and named custodian recorded — no orphan equipment',
+      'Service, calibration and test-and-tag dates diarised with reminders',
+      'Participant-owned equipment clearly separated from organisation assets',
+      'Warranty and supplier details filed before the first breakdown',
+      'Transfers between houses logged, not just carried over',
+      'Write-offs and disposals approved and recorded for insurance/audit',
+    ],
+    insights: [
+      'Servicing or test-and-tag overdue — which items, at which sites?',
+      'Assets with no custodian or last seen months ago (shrinkage risk)?',
+      'Repair costs vs replacement value — what should be retired?',
+      'Warranties expiring this quarter while faults are open?',
+      'Equipment idle in storage while another house hires the same item?',
+      'Total asset value by site for insurance renewal?',
+    ],
+    kpiLabels: ['Assets in service', 'Service overdue', 'Under repair', 'Missing / unlocated', 'Warranty expiring ≤90d', 'Register value ($)'],
+    bulkActions: ['Export asset register', 'Assign custodian', 'Schedule servicing', 'Print asset labels', 'Write off selected'],
+    // No live table: there is no generic assets/equipment table in the
+    // migrations (first_aid_assets covers kits/AEDs only). Rows stay
+    // device/demo-labelled and scoped to the active organisation until an
+    // org-scoped assets table (organisation_id + RLS) is migrated.
+    emptyTitle: 'No assets recorded yet',
+    emptySub: 'Record this organisation’s equipment, assistive technology and IT devices with location, custodian and service dates. Device/demo rows are labelled until a live asset register table exists.',
+    createLabel: 'Add asset',
+  },
+
+  providers: {
+    workflow: ['Identified', 'Credentials & insurance checked', 'Referral pathway agreed', 'Active referrals', 'Performance reviewed', 'Inactive / removed'],
+    fields: [
+      tx('name', 'Provider / practice name', { required: true, placeholder: 'e.g. North West Occupational Therapy' }),
+      sel('discipline', 'Discipline / type', ['occupational_therapy', 'physiotherapy', 'speech_pathology', 'psychology', 'behaviour_support', 'gp_medical', 'pharmacy', 'hospital', 'dental', 'dietetics', 'social_work', 'community_service', 'other'], { required: true }),
+      tx('contact_person', 'Contact person'),
+      em('email', 'Email', { help: 'Referrals and reports — confirm this inbox is monitored before sending participant information.' }),
+      tel('phone', 'Phone'),
+      tx('suburb', 'Suburb / service area', { placeholder: 'Where they practise, and whether they travel or do telehealth' }),
+      ta('referral_pathway', 'Referral pathway', { placeholder: 'Referral form, intake email, required documents, NDIS registration status…' }),
+      tx('wait_time', 'Typical wait time', { placeholder: 'e.g. 6–8 weeks; urgent slots for existing clients' }),
+      ta('fees', 'Fees & billing', { placeholder: 'NDIS price-guide rates, bulk-billing, gap fees, cancellation policy…' }),
+      sel('consent_sharing', 'Information-sharing consent', ['consent_on_file', 'consent_per_referral', 'no_sharing'], { help: 'Participant consent governs what can be shared — never assume blanket consent.' }),
+      sel('preferred', 'Preferred provider?', ['preferred', 'approved', 'use_with_caution', 'do_not_use']),
+      ta('notes', 'Notes', { placeholder: 'Report quality, turnaround, cultural or language strengths…' }),
+    ],
+    checklist: [
+      'Registration, qualifications and insurance verified for clinical providers',
+      'Referral pathway and required documents recorded before first referral',
+      'Participant consent confirmed before any information is shared',
+      'Fees checked against the NDIS price guide where plan-funded',
+      'Report turnaround expectations agreed in writing',
+      'Do-not-use providers flagged with reason so staff do not re-refer',
+      'Directory reviewed at least annually — contacts and wait times go stale',
+    ],
+    insights: [
+      'Which disciplines have the longest waits — where are participants stuck?',
+      'Report turnaround by provider — who delays plan reviews?',
+      'Referrals concentrated on one provider (continuity risk)?',
+      'Providers never used since listing — directory clutter or hidden capacity?',
+      'Regional gaps: suburbs or disciplines with no approved provider?',
+    ],
+    kpiLabels: ['Approved providers', 'Preferred providers', 'Avg wait (weeks)', 'Referrals this quarter', 'Reports overdue', 'Do-not-use flags'],
+    bulkActions: ['Export provider directory', 'Email selected providers', 'Mark preferred', 'Archive inactive providers'],
+    // No live table: there is no external-providers/contacts table in the
+    // migrations. Rows stay device/demo-labelled and scoped to the active
+    // organisation until an org-scoped providers table is migrated.
+    emptyTitle: 'No external providers yet',
+    emptySub: 'Build this organisation’s directory of allied health, GPs, pharmacies and community services, with referral pathways and consent arrangements. Device/demo rows are labelled until a live providers table exists.',
+    createLabel: 'Add provider',
+  },
+
+  services: {
+    workflow: ['Draft service', 'Priced & capacity set', 'Published to catalogue', 'Open for referrals', 'Waitlist / paused', 'Retired'],
+    fields: [
+      tx('name', 'Service name', { required: true, placeholder: 'e.g. Community access 1:1, SIL — shared living, Group day program' }),
+      sel('category', 'Support category', ['core_daily_living', 'core_social_community', 'capacity_building_daily', 'capacity_building_social', 'therapy', 'behaviour_support', 'support_coordination', 'plan_management', 'aged_home_care', 'youth_mentoring', 'security_services', 'other'], { required: true, help: 'Map to the funder category so quotes, agreements and claims line up.' }),
+      tx('line_item', 'NDIS line item / code', { placeholder: 'Support item number, if claiming through the NDIS' }),
+      sel('unit', 'Unit', ['hour', 'session', 'day', 'week', 'km', 'item', 'each'], { required: true }),
+      num('price', 'Price per unit ($)', { help: 'Check against the current price-guide cap before publishing. If this organisation is not GST-registered, do not add GST.' }),
+      num('capacity', 'Capacity (places)', { help: 'Places available across all delivery sites.' }),
+      num('waitlist', 'Current waitlist (people)'),
+      tx('delivery_sites', 'Delivery sites', { placeholder: 'Hubs/houses/regions where this service runs' }),
+      sel('intake_status', 'Intake status', ['open', 'waitlist_only', 'closed', 'coming_soon'], { help: 'Keep this honest — families plan around it.' }),
+      ta('description', 'Plain-English description', { placeholder: 'What the service is, who it suits, what a typical session looks like…' }),
+      ta('eligibility', 'Eligibility & requirements', { placeholder: 'Funding type, assessments, ratios, transport, what participants bring…' }),
+    ],
+    checklist: [
+      'Price checked against the current NDIS price guide (or funder schedule)',
+      'GST treatment correct for this organisation’s registration status',
+      'Capacity and waitlist numbers match rostering reality',
+      'Delivery sites named and staffed before intake opens',
+      'Description written in plain English families can act on',
+      'Quotes and service agreements pull from this catalogue, not old files',
+      'Retired services archived so they cannot be quoted or claimed',
+    ],
+    insights: [
+      'Which services run waitlists while others sit under capacity?',
+      'Margin by service after labour cost — what subsidises what?',
+      'Prices near or above price-guide caps after the latest update?',
+      'Enquiries for services this organisation does not offer (growth signal)?',
+      'Capacity by region vs referral demand?',
+    ],
+    kpiLabels: ['Services offered', 'Open for intake', 'Total capacity', 'Total waitlist', 'Avg utilisation %', 'Prices to review'],
+    bulkActions: ['Export catalogue', 'Publish selected', 'Pause intake', 'Review prices'],
+    // No live catalogue table: services/pricing defaults currently live in
+    // organisation_settings.settings.services (jsonb, migration 0009, edited
+    // in Customisation Studio). Rows here stay device/demo-labelled and
+    // scoped to the active organisation until a services table is migrated.
+    emptyTitle: 'No services in the catalogue yet',
+    emptySub: 'List the supports this organisation offers, with pricing, capacity and delivery sites, so quotes and agreements stay consistent. Device/demo rows are labelled until a live services table exists.',
+    createLabel: 'Add service',
+  },
+
+  grants: {
+    workflow: ['Opportunity identified', 'Application submitted', 'Awarded & agreement signed', 'Delivering (milestones)', 'Reporting / acquittal', 'Closed / renewed'],
+    fields: [
+      tx('name', 'Grant / contract name', { required: true, placeholder: 'e.g. Community Participation Grant 2026–27' }),
+      tx('funder', 'Funder', { required: true, placeholder: 'Government department, council, philanthropic trust…' }),
+      tx('contract_number', 'Agreement / contract number'),
+      num('value', 'Total value ($)', { help: 'Whole-of-agreement value; note GST treatment in the obligations field.' }),
+      dt('starts_at', 'Start date'),
+      dt('ends_at', 'End date', { help: 'Renewal conversations should start 6 months before this date.' }),
+      dt('reporting_due', 'Next report due'),
+      dt('acquittal_due', 'Acquittal due', { help: 'Missing an acquittal can block future funding — diarise with an owner.' }),
+      tx('owner', 'Owner', { placeholder: 'Named person accountable for delivery and reporting' }),
+      sel('status', 'Status', ['prospect', 'applied', 'active', 'reporting', 'acquitting', 'closed', 'unsuccessful']),
+      ta('obligations', 'Milestones & obligations', { placeholder: 'Outputs, KPIs, data collections (e.g. DEX), insurance, acknowledgement requirements…' }),
+      ta('renewal_notes', 'Renewal / variation notes', { placeholder: 'Extension options, variation history, funder relationship notes…' }),
+    ],
+    checklist: [
+      'Signed agreement filed with value, dates and obligations extracted',
+      'Every milestone, report and acquittal diarised with a named owner',
+      'Budget tracked against actuals so underspends surface early',
+      'Data collection (DEX, outputs, outcomes) running from day one, not reconstructed',
+      'Variations approved in writing before scope or spend changes',
+      'Acknowledgement/logo requirements met on public materials',
+      'Renewal or exit plan started 6 months before the end date',
+    ],
+    insights: [
+      'Reports and acquittals due in the next 90 days — owners ready?',
+      'Funding expiring in 12 months with no renewal pipeline?',
+      'Spend vs milestone progress — any grant at clawback risk?',
+      'Revenue concentration: how much depends on one funder?',
+      'Application success rate by funder and program area?',
+    ],
+    kpiLabels: ['Active agreements', 'Total value ($)', 'Reports due ≤90d', 'Acquittals outstanding', 'Expiring ≤12 months', 'Pipeline value ($)'],
+    bulkActions: ['Export contract register', 'Assign owner', 'Set reporting reminders', 'Archive closed agreements'],
+    // No live table: there is no grants/contracts table in the migrations.
+    // Rows stay device/demo-labelled and scoped to the active organisation
+    // until an org-scoped grants table (organisation_id + RLS) is migrated.
+    emptyTitle: 'No grants or contracts yet',
+    emptySub: 'Register this organisation’s grant funding and service contracts with milestones, acquittal dates and owners. Device/demo rows are labelled until a live grants table exists.',
+    createLabel: 'Add grant / contract',
   },
 
   messages: {
@@ -1432,8 +1608,6 @@ const ID_OVERRIDES: Record<string, Patch> = {
   // Pages whose dataset table would mislead — no live rows.
   MedicationReference: { liveTable: null, liveInsertFields: null },
   ForgeAI: { liveTable: null, liveInsertFields: null },
-  MyForgeAI: { liveTable: null, liveInsertFields: null },
-  AgentChat: { liveTable: null, liveInsertFields: null },
   Telehealth: { liveTable: null, liveInsertFields: null },
   Employers: { liveTable: null, liveInsertFields: null },
   GlobalSearch: { liveTable: null, liveInsertFields: null },
@@ -1642,7 +1816,19 @@ export function expansionFor(def: {
     ...(module.liveInsertFields ?? []),
     ...(idPatch?.liveInsertFields ?? []),
   ])
-  const fields = mergeFields(patchFields, module.fields, protect)
+  // Depth pass (2026-12-23): every page gets accountable-owner, review,
+  // next-action, evidence and sector-context fields on top of its domain
+  // fields, so no area is a shallow title/status list. Sector context keeps
+  // shared components from hard-coding NDIS-only assumptions.
+  const DEPTH_FIELDS: ExpansionField[] = [
+    tx('owner', 'Accountable owner', { placeholder: 'Named person responsible for the next step' }),
+    dt('review_date', 'Review / due date', { help: 'Drives compliance-due and expiry strips.' }),
+    ta('next_action', 'Next action', { placeholder: 'What happens next, by whom, by when…' }),
+    tx('evidence_link', 'Evidence / document link', { placeholder: 'Where the evidence lives (document vault reference)' }),
+    sel('sector_context', 'Sector context', SECTORS, { help: 'Terminology and workflow adapt to the organisation sector.' }),
+    ta('notes', 'Notes / comments', { placeholder: 'Dated notes stay with this record and this organisation.' }),
+  ]
+  const fields = mergeFields(patchFields, [...module.fields, ...DEPTH_FIELDS], protect)
 
   const workflow =
     patches.find((p) => p.workflow)?.workflow ??
@@ -1653,12 +1839,26 @@ export function expansionFor(def: {
     : def.kind === 'chart' ? ['Date range and filters stated on every export']
     : def.kind === 'dashboard' ? ['Exceptions have owners, not just red numbers']
     : []
+  const GROUP_DEPTH: Record<string, string> = {
+    People: 'Consent, contacts and communication needs current for every person',
+    Operations: 'Roster, cover and fatigue/award warnings checked (indicative) before publishing',
+    'Safety & Compliance': 'Incident → follow-up → corrective action → close, with evidence',
+    'Money & Funding': 'Plan budget, utilisation and claim/invoice matching reconciled',
+    'Learning & Training': 'Training matrix and credential expiry reviewed monthly',
+    'Communication & Documents': 'Versions, acknowledgement and read receipts tracked (labelled where demo)',
+    'Forge AI': 'AI context scoped to this organisation and your role; outputs human-approved',
+    Administration: 'Roles, permissions and audit trail reviewed; changes change-logged',
+    'Developer Tools': 'Code/layout changes versioned, audited and reversible via safe mode',
+    Home: 'Exceptions drill through to the filtered list that owns them',
+    Today: 'Shift → clock → timesheet → approval chain checked end to end',
+  }
   const checklist = dedupe([
     ...patches.flatMap((p) => p.checklist ?? []),
+    ...(def.group && GROUP_DEPTH[def.group] ? [GROUP_DEPTH[def.group]] : []),
     ...module.checklist,
     ...(def.features ?? []),
     ...kindChecklist,
-  ]).slice(0, 10)
+  ]).slice(0, 12)
 
   const insights = dedupe([
     ...patches.flatMap((p) => p.insights ?? []),

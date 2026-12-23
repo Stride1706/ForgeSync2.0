@@ -19,6 +19,7 @@ import {
   MODULE_CATALOGUE, WIDGET_CATALOGUE, TERMINOLOGY_KEYS, PERMISSION_ACTIONS,
   CUSTOM_ROLES, type OrgCustomisation, type ShiftLike,
 } from '../lib/addAll'
+import { AppearancePanel, GroupIcon } from '../components/appearance'
 import {
   demoParticipants, demoWorkers, demoCredentials, demoGoals, demoRisks,
   demoDocuments, demoMessages, demoInvoices,
@@ -39,6 +40,10 @@ export interface AddCtx {
   incidents?: { id: string; title: string; severity: string; status: string; created_at: string }[]
   orgs?: { id: string; name: string }[]
   members?: { id: string; user_id?: string; name: string; email: string; role: string; status: string }[]
+  appearance?: import('../lib/appearance').OrgAppearance
+  appearanceGroups?: string[]
+  onPreviewAppearance?: (a: import('../lib/appearance').OrgAppearance | null) => void
+  onSaveAppearance?: (a: import('../lib/appearance').OrgAppearance, blob: Blob | null) => Promise<import('../lib/appearance').OrgAppearance>
   onPreviewAs?: (role: string, person?: string, personId?: string) => void
   onSwitchOrg?: (id: string) => void
   onSignOut?: () => void
@@ -84,7 +89,7 @@ const sevTone = (s: string) => (s === 'critical' || s === 'high' ? 'red' : s ===
 /** Best-effort live insert; returns true if stored in Supabase. */
 async function liveInsert(ctx: AddCtx, table: string, row: Record<string, unknown>): Promise<boolean> {
   if (ctx.demo || !supabase || !ctx.orgId) return false
-  const { error } = await supabase.from(table).insert({ organisation_id: ctx.orgId, ...row })
+  const { error } = await supabase.from(table).insert({ ...row, organisation_id: ctx.orgId })
   if (error) {
     if (/does not exist|schema cache|Could not find/i.test(error.message)) {
       ctx.toast('error', `Saved on this device only — live table needs migration 0009 applied (${table}).`)
@@ -1305,8 +1310,14 @@ export function CustomisationStudioPage(ctx: AddCtx) {
   const [widgetRole, setWidgetRole] = useState('org_admin')
   const [savedAt, setSavedAt] = useState('')
   const readOnly = !ctx.isAdmin && !ctx.demo
-  const tabs = ['Branding', 'Terminology', 'Modules', 'Dashboards', 'Fields & Templates',
+  const tabs = ['Branding', 'Appearance', 'Terminology', 'Modules', 'Dashboards', 'Fields & Templates',
     'Rules & Workflows', 'Permissions', 'Locations & Services']
+  const tabIcons: Record<string, string> = {
+    Branding: 'Palette', Appearance: 'Image', Terminology: 'MessageCircle',
+    Modules: 'LayoutGrid', Dashboards: 'LayoutDashboard',
+    'Fields & Templates': 'FileText', 'Rules & Workflows': 'ListChecks',
+    Permissions: 'KeyRound', 'Locations & Services': 'MapPin',
+  }
 
   useEffect(() => { applyBranding(custom) }, [custom.primary, custom.accent])
   useEffect(() => () => applyBranding(defaultCustomisation()), [])
@@ -1316,8 +1327,13 @@ export function CustomisationStudioPage(ctx: AddCtx) {
     applyBranding(custom)
     let live = false
     if (!ctx.demo && supabase && ctx.orgId) {
+      // Merge, never clobber: organisation_settings also holds the org
+      // profile (settings.profile) saved from Organisation Management.
+      const { data: existing } = await supabase.from('organisation_settings')
+        .select('settings').eq('organisation_id', ctx.orgId).maybeSingle()
+      const merged = { ...((existing?.settings as Record<string, unknown>) ?? {}), ...custom }
       const { error } = await supabase.from('organisation_settings')
-        .upsert({ organisation_id: ctx.orgId, settings: custom, updated_by: ctx.userId }, { onConflict: 'organisation_id' })
+        .upsert({ organisation_id: ctx.orgId, settings: merged, updated_by: ctx.userId }, { onConflict: 'organisation_id' })
       live = !error
       if (error) ctx.toast('error', /does not exist|schema cache/i.test(error.message)
         ? 'Saved on this device — live org settings need migration 0009.'
@@ -1342,7 +1358,8 @@ export function CustomisationStudioPage(ctx: AddCtx) {
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Customisation sections">
         {tabs.map((t) => (
           <button key={t} role="tab" aria-selected={tab === t}
-            className={`pill ${tab === t ? 'pill-active' : ''}`} onClick={() => setTab(t)}>{t}</button>
+            className={`pill inline-flex items-center gap-1.5 ${tab === t ? 'pill-active' : ''}`}
+            onClick={() => setTab(t)}><GroupIcon symbol={tabIcons[t] ?? 'LayoutGrid'} size={14} />{t}</button>
         ))}
         <button className="btn-primary !py-2 ml-auto" disabled={readOnly} onClick={save}>
           <Save size={15} /> Save for {ctx.orgName ?? 'my organisation'}{savedAt ? ` · ${savedAt}` : ''}
@@ -1388,7 +1405,7 @@ export function CustomisationStudioPage(ctx: AddCtx) {
                   </button>
                 ))}
             </div>
-            <p className="text-xs mt-3" style={muted}>Logo image upload uses the private documents bucket; initials render everywhere until a logo file is set. Colours apply live as you pick — Save to keep them for your organisation.</p>
+            <p className="text-xs mt-3" style={muted}>Sidebar/header colours, section symbols and logo upload live in the Appearance tab. Colours here set primary actions; Save to keep them for your organisation.</p>
           </div>
           <div>
             <div className="text-[12px] font-black tracking-widest mb-2" style={muted}>LIVE PREVIEW</div>
@@ -1414,6 +1431,26 @@ export function CustomisationStudioPage(ctx: AddCtx) {
             </div>
           </div>
         </div>
+      )}
+
+      {tab === 'Appearance' && (
+        ctx.appearance && ctx.onSaveAppearance && ctx.onPreviewAppearance ? (
+          <AppearancePanel key={ctx.orgId ?? 'no-org'} orgName={ctx.orgName ?? 'Your organisation'}
+            appearance={ctx.appearance} groups={ctx.appearanceGroups ?? []}
+            readOnly={readOnly} demo={ctx.demo}
+            onPreview={ctx.onPreviewAppearance} onSave={ctx.onSaveAppearance} />
+        ) : (
+          <div className={card}>
+            <h2 className="font-extrabold">Appearance</h2>
+            <p className="text-sm mt-1" style={muted}>
+              Colours, section symbols and logo live in Organisation Settings for the
+              selected organisation.
+            </p>
+            <button className="btn-primary mt-3" onClick={() => ctx.go('organisation-settings')}>
+              Open Organisation Settings
+            </button>
+          </div>
+        )
       )}
 
       {tab === 'Terminology' && (

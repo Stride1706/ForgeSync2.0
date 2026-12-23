@@ -42,7 +42,6 @@ export const SUPPORT_WORKER_REGISTRY_PAGES = [
   'ClockInOutPage',
   'ShiftDetails',
   'ShiftNotes',
-  'ShiftSwaps',
   'TaskManagement',
   'NotificationsCenter',
   'Announcements',
