@@ -155,7 +155,9 @@ check('custom code stored in settings.customCode, merged',
   /customCode: bundle/.test(app) && /settings\.customCode|customCodeFromSettings/.test(customCode + app))
 check('sandboxed iframe, no allow-same-origin',
   /sandbox="allow-scripts"/.test(codeStudio) && !/allow-same-origin/.test(codeStudio + app))
-check('HTML slots sanitised', /sanitiseHtml/.test(customCode) && /sanitiseHtml\(currentCustomCode\.htmlBanner\)/.test(app))
+check('HTML slots sanitised', /sanitiseHtml/.test(customCode)
+  && /sanitiseHtml\(codePreview\?\.htmlBanner \?\? currentCustomCode\.htmlBanner\)/.test(app)
+  && /sanitiseHtml\(codePreview\?\.htmlFooter \?\? currentCustomCode\.htmlFooter\)/.test(app))
 
 
 // Layout Builder (Workstream E)
@@ -249,6 +251,46 @@ check('participant delete/archive gated to canWrite (no support workers)',
   && /modal === 'delete-participant' && participantToDelete && canWrite/.test(app))
 check('migration 0017 adds participants.status idempotently',
   /add column if not exists status/.test(read('supabase/migrations/0017_participant_status.sql')))
+
+// Code Studio actually changes the app: every config key consumed in App,
+// templates target real shell hooks/ids, bridge + custom-page nav wired.
+check('config featureFlags consumed in App (ai/layout/pages/js/announcements)',
+  ['aiAssistant', 'layoutBuilder', 'customPages', 'customJsPanel', 'announcements']
+    .every((k) => app.includes(`featureOn(appConfig, '${k}')`)))
+check('config modules + terminology + dashboardWidgets + landing consumed in App',
+  /appConfig\.modules\[d\.group\] === false/.test(app)
+  && /applyTerminology\(d\.label, appConfig\.terminology\)/.test(app)
+  && /appConfig\.dashboardWidgets\.map/.test(app)
+  && /appConfig\.landingPageByRole\[myRole\]/.test(app))
+check('unknown feature-flag/module keys warn instead of pretending',
+  /Unknown feature flag/.test(customCode) && /Unknown module/.test(customCode)
+  && /configCheck\.warnings/.test(codeStudio))
+check('shell hook classes exist for custom CSS templates',
+  ['fs-sidebar', 'fs-header', 'fs-main', 'fs-bottom-nav'].every((c) => app.includes(c))
+  && !/\.sidebar[, ]/.test(customCode))
+check('templates reference real registry ids',
+  ['DevAPIExplorer', 'DevEventSimulator', 'Participants', 'Rostering']
+    .every((id) => registry.includes(`id: '${id}'`) && customCode.includes(id)))
+check('test-change templates exist per tab',
+  ['test-css', 'test-banner', 'test-footer', 'test-js', 'test-config']
+    .every((id) => customCode.includes(`id: '${id}'`)))
+check('custom JS panel on Home + bridge handlers in App',
+  /Custom JS — \{currentOrg\.name\}/.test(app)
+  && /fs-custom-navigate/.test(app) && /fs-custom-toast/.test(app)
+  && /fs-custom-navigate/.test(customCode))
+check('custom pages render in nav, role/enabled/safe-mode gated',
+  /customNavPages\.filter\(\(d\) => d\.group === group\)/.test(app)
+  && /cp\.enabled && cp\.roles\.includes\(myRole\)/.test(app))
+check('CSS/banner/footer live preview with revert on leave',
+  /codePreview\?\.css \?\? currentCustomCode\.css/.test(app)
+  && /onPreview\?\.\(null\)/.test(codeStudio))
+check('Full Control toggles edit real config (maintenance/flags/modules)',
+  /patchConfig/.test(codeStudio) && /FEATURE_FLAGS\.map/.test(codeStudio)
+  && /MODULE_KEYS\.map/.test(codeStudio))
+check('MODULE_KEYS matches PAGE_GROUPS',
+  ['Home', 'Today', 'People', 'Operations', 'Safety & Compliance', 'Money & Funding',
+    'Learning & Training', 'Communication & Documents', 'Forge AI', 'Administration',
+    'Developer Tools'].every((g) => customCode.includes(`'${g}'`) && registry.includes(`'${g}'`)))
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)

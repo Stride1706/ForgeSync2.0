@@ -367,3 +367,55 @@ Live retest (parent, after push + applying 0017):
    → confirm names participant + ForgeSync Test Organisation → deleted;
    list empty. BroCare participants still 0. (Archive check optional on a
    fresh TEST record: Archive → badge Archived → Restore → Active.)
+
+## H. Code Studio actually changes the app (2026-12-23, Michael: "ensure the code studio can actually change things within the app")
+
+Audit gaps found and fixed:
+- App Config `featureFlags`, `modules`, `terminology`, `dashboardWidgets`,
+  `landingPageByRole` were parsed/validated but never applied. Now wired:
+  terminology renames nav labels/breadcrumbs (Participant→Client, pluralised);
+  `modules: {"Money & Funding": false}` hides that nav group (Code Studio +
+  Organisation Management always reachable to undo); feature flags
+  `aiAssistant` (hides Forge AI group), `layoutBuilder` (hides Customise
+  layout), `customPages`, `customJsPanel`, `announcements` — default on,
+  unknown flag/module keys show a warning in the editor instead of silently
+  pretending; `dashboardWidgets` orders/filters the Home layout when no org
+  layout is saved; `landingPageByRole` opens that page once after sign-in.
+- CSS templates targeted `.sidebar` (does not exist). Shell now has stable
+  hooks `.fs-sidebar`, `.fs-header`, `.fs-main`, `.fs-bottom-nav` (plus
+  `.btn-primary`, `.card`, `.nav-item`, `:root --primary/--cyan`); templates
+  fixed to real selectors and real registry ids.
+- JS tab alone previously showed nothing unless a Layout Builder widget was
+  added by hand. Saved JS now renders as a sandboxed "Custom JS — <org>"
+  panel on Home (bridge navigate/toast handlers in App), plus the widget.
+- CSS/banner/footer draft previews live while editing in Code Studio;
+  leaving without saving reverts to the saved bundle.
+- Full Control switches are real: maintenance/announcement text+toggles,
+  feature-flag and module toggles edit the config JSON; Save & apply makes
+  them live. Applied-state strip shows what is currently active per org.
+- ▶ Test change templates per tab (purple buttons, banner, footer, JS
+  panel, announcement+rename+hide) so Michael can prove each tab himself.
+
+### Live test script (parent, ForgeSync Test Organisation)
+1. Code Studio → Templates → "▶ Test change: purple buttons" → Save &
+   apply. Primary buttons purple, sidebar gold outline. Navigate to
+   Participants and back: still purple. Switch to BroCare: normal blue,
+   no outline. Back to Test org: purple again. Reload: still purple.
+2. HTML banner tab → "▶ Test change: banner" → Save: purple TEST BANNER
+   under header on every page in Test org; BroCare has no banner.
+3. App Config tab → "▶ Test change: announcement + rename" → Save:
+   announcement bar visible, nav "Participants" now reads "Clients",
+   Event Simulator hidden from Developer Tools. BroCare unchanged.
+4. Custom JS tab → "▶ Test change: JS panel" → Save → Home: Custom JS
+   panel shows, Test toast button toasts, Open Participants navigates.
+5. Custom Pages → Add custom page, title "TEST Page", group Home, JS
+   button using FORGE.toast → Save: TEST Page appears in nav, opens
+   sandboxed, button works. BroCare nav has no TEST Page.
+6. Full Control: toggle Maintenance on with text → Save: maintenance bar
+   shows in Test org only. Toggle off → Save: gone.
+7. Append ?safe-mode=1: purple/banner/announcement/rename/custom page/JS
+   panel all disabled, safe-mode notice shows. Remove param: back.
+8. Cleanup: Code Studio → Full Control → Reset to defaults → Save & apply.
+   Verify Test org back to normal (blue buttons, Participants label, no
+   banner/panel/custom page), switch to BroCare default, end BroCare
+   Org Admin.

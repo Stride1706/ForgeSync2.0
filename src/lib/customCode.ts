@@ -89,17 +89,54 @@ export const defaultConfig = (): AppConfig => ({
 
 const CONFIG_KEYS = new Set(Object.keys(defaultConfig()))
 
+/** Feature flags the shell actually honours (default ON; set false to hide).
+ *  Unknown flag keys are reported as warnings, never silently pretended. */
+export const FEATURE_FLAGS: { key: string; label: string; effect: string }[] = [
+  { key: 'aiAssistant', label: 'Forge AI', effect: 'Hides the Forge AI nav group and pages' },
+  { key: 'layoutBuilder', label: 'Layout Builder', effect: 'Hides “Customise layout” buttons' },
+  { key: 'customPages', label: 'Custom Pages', effect: 'Hides custom pages from nav and blocks opening them' },
+  { key: 'customJsPanel', label: 'Custom JS panel', effect: 'Hides the sandboxed Custom JS panel on Home' },
+  { key: 'announcements', label: 'Announcements', effect: 'Hides the config announcement bar and Announcements pages' },
+]
+export const featureOn = (config: AppConfig, key: string): boolean =>
+  config.featureFlags[key] !== false
+
+/** Modules = nav groups. modules: { "Money & Funding": false } hides that
+ *  whole group for this organisation (Code Studio + Organisation
+ *  Management always stay reachable so you can undo it). */
+export const MODULE_KEYS = [
+  'Home', 'Today', 'People', 'Operations', 'Safety & Compliance',
+  'Money & Funding', 'Learning & Training', 'Communication & Documents',
+  'Forge AI', 'Administration', 'Developer Tools',
+]
+
+/** Terminology rename applied to nav labels, breadcrumbs and page titles:
+ *  { "Participant": "Client" } turns Participants into Clients. */
+export function applyTerminology(label: string, terminology: Record<string, string>): string {
+  let out = label
+  for (const [term, replacement] of Object.entries(terminology)) {
+    if (!term.trim() || !replacement.trim()) continue
+    const esc = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    out = out.replace(new RegExp(`\\b${esc}(s)?\\b`, 'gi'), (_m, plural: string | undefined) => {
+      if (!plural) return replacement
+      return /s$/i.test(replacement) ? replacement : `${replacement}s`
+    })
+  }
+  return out
+}
+
 /** Validate App Config JSON. Unknown keys / wrong types are rejected with
  *  clear errors; the shell always falls back to defaults, never crashes. */
-export function parseConfig(json: string): { config: AppConfig; errors: string[] } {
+export function parseConfig(json: string): { config: AppConfig; errors: string[]; warnings: string[] } {
   const config = defaultConfig()
   const errors: string[] = []
+  const warnings: string[] = []
   let raw: unknown
   try { raw = JSON.parse(json || '{}') } catch (e) {
-    return { config, errors: [`Invalid JSON: ${e instanceof Error ? e.message : String(e)}`] }
+    return { config, errors: [`Invalid JSON: ${e instanceof Error ? e.message : String(e)}`], warnings }
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { config, errors: ['Config must be a JSON object.'] }
+    return { config, errors: ['Config must be a JSON object.'], warnings }
   }
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!CONFIG_KEYS.has(key)) { errors.push(`Unknown key "${key}" — allowed: ${[...CONFIG_KEYS].join(', ')}`); continue }
@@ -126,7 +163,17 @@ export function parseConfig(json: string): { config: AppConfig; errors: string[]
       ;(config as unknown as Record<string, unknown>)[key] = Object.fromEntries(entries)
     }
   }
-  return { config, errors }
+  for (const key of Object.keys(config.featureFlags)) {
+    if (!FEATURE_FLAGS.some((f) => f.key === key)) {
+      warnings.push(`Unknown feature flag "${key}" — it does nothing. Known flags: ${FEATURE_FLAGS.map((f) => f.key).join(', ')}`)
+    }
+  }
+  for (const key of Object.keys(config.modules)) {
+    if (!MODULE_KEYS.includes(key)) {
+      warnings.push(`Unknown module "${key}" — it does nothing. Modules are nav groups: ${MODULE_KEYS.join(', ')}`)
+    }
+  }
+  return { config, errors, warnings }
 }
 
 /** Strip script/event-handler injection from HTML slots. */
@@ -178,13 +225,21 @@ export function buildSandboxSrcdoc(opts: {
 </body></html>`
 }
 
-export const CODE_TEMPLATES: { id: string; label: string; tab: 'css' | 'htmlBanner' | 'js' | 'configJson' | 'page'; code: string }[] = [
-  { id: 'rebrand', label: 'Rebrand colours', tab: 'css', code: `/* Rebrand: change the accent colour app-wide for this organisation */\n:root { --accent: #0e7490; }\n.btn-primary { background: #0e7490 !important; }` },
-  { id: 'big-text', label: 'Bigger text', tab: 'css', code: `/* Accessibility: larger base text for this organisation */\nhtml { font-size: 18px; }\n.sidebar, nav { font-size: 1.05rem; }` },
-  { id: 'hide-group', label: 'Hide a nav group', tab: 'configJson', code: `{\n  "hidePages": ["DevAPIExplorer", "DevEventSimulator"],\n  "navLabels": { "Participants": "People We Support" }\n}` },
-  { id: 'print', label: 'Print tweaks', tab: 'css', code: `@media print {\n  .sidebar, header, nav { display: none !important; }\n  body { font-size: 11pt; }\n}` },
+/** Stable shell hooks custom CSS can target (asserted in smoke-isolation):
+ *  .fs-sidebar, .fs-header, .fs-main, .fs-bottom-nav, .btn-primary,
+ *  .btn-ghost, .card, .nav-item, :root --primary / --cyan. */
+export const CODE_TEMPLATES: { id: string; label: string; tab: 'css' | 'htmlBanner' | 'htmlFooter' | 'js' | 'configJson' | 'page'; code: string }[] = [
+  { id: 'test-css', label: '▶ Test change: purple buttons', tab: 'css', code: `/* TEST: primary buttons go purple + sidebar gets a gold outline.\n   Save, then look at any page. Delete this and Save to undo. */\n.btn-primary { background: #7c3aed !important; }\n.fs-sidebar { outline: 4px solid #f59e0b; outline-offset: -4px; }` },
+  { id: 'rebrand', label: 'Rebrand colours', tab: 'css', code: `/* Rebrand: change the main colour app-wide for this organisation */\n:root { --primary: #0e7490; --cyan: #155e75; }\n.btn-primary { background: #0e7490 !important; }` },
+  { id: 'big-text', label: 'Bigger text', tab: 'css', code: `/* Accessibility: larger base text for this organisation */\nhtml { font-size: 18px; }\n.fs-sidebar, .fs-main { font-size: 1.05rem; }` },
+  { id: 'hide-group', label: 'Hide pages + rename nav', tab: 'configJson', code: `{\n  "hidePages": ["DevAPIExplorer", "DevEventSimulator"],\n  "modules": { "Developer Tools": true },\n  "navLabels": { "Participants": "People We Support" }\n}` },
+  { id: 'print', label: 'Print tweaks', tab: 'css', code: `@media print {\n  .fs-sidebar, .fs-header, .fs-bottom-nav { display: none !important; }\n  body { font-size: 11pt; }\n}` },
+  { id: 'test-banner', label: '▶ Test change: banner', tab: 'htmlBanner', code: `<div style="background:#7c3aed;color:#fff;padding:12px 16px;border-radius:12px;font-weight:800">TEST BANNER — Code Studio works. Delete this and Save to remove.</div>` },
   { id: 'announcement', label: 'Announcement bar', tab: 'htmlBanner', code: `<div style="background:#fef3c7;color:#92400e;padding:10px 16px;border-radius:12px;font-weight:700">Team meeting Friday 2pm — bring your roster questions.</div>` },
-  { id: 'widget', label: 'Custom dashboard widget (JS)', tab: 'js', code: `// Runs sandboxed. window.FORGE has orgName, sector, role, theme,\n// navigate(pageId) and toast(message). No access to app data/session.\ndocument.body.innerHTML = '<h2>' + FORGE.orgName + '</h2>' +\n  '<p>Sector: ' + FORGE.sector + ' · Your role: ' + FORGE.role + '</p>' +\n  '<button onclick="FORGE.navigate(\\'Rostering\\')">Open Rostering</button>';` },
+  { id: 'test-footer', label: '▶ Test change: footer', tab: 'htmlFooter', code: `<div style="text-align:center;font-weight:800;color:#7c3aed;padding:8px">TEST FOOTER — Code Studio works.</div>` },
+  { id: 'test-js', label: '▶ Test change: JS panel', tab: 'js', code: `// TEST: appears in the Custom JS panel on Home after Save.\ndocument.body.innerHTML = '<h2 style="color:#7c3aed">Custom JS works in ' + FORGE.orgName + '</h2>' +\n  '<p>Role: ' + FORGE.role + ' · Sector: ' + FORGE.sector + '</p>' +\n  '<button onclick="FORGE.toast(\\'Hello from sandboxed JS\\')">Test toast</button> ' +\n  '<button onclick="FORGE.navigate(\\'Participants\\')">Open Participants</button>';` },
+  { id: 'widget', label: 'Custom dashboard widget (JS)', tab: 'js', code: `// Runs sandboxed on Home + as a Layout Builder widget.\n// window.FORGE: orgName, sector, role, theme, navigate(pageId), toast(msg).\ndocument.body.innerHTML = '<h2>' + FORGE.orgName + '</h2>' +\n  '<p>Sector: ' + FORGE.sector + ' · Your role: ' + FORGE.role + '</p>' +\n  '<button onclick="FORGE.navigate(\\'Rostering\\')">Open Rostering</button>';` },
+  { id: 'test-config', label: '▶ Test change: announcement + rename', tab: 'configJson', code: `{\n  "announcement": { "on": true, "text": "TEST: config announcement — Code Studio works." },\n  "terminology": { "Participant": "Client" },\n  "hidePages": ["DevEventSimulator"]\n}` },
   { id: 'terminology', label: 'Terminology rename', tab: 'configJson', code: `{\n  "terminology": { "Participant": "Client", "Shift": "Support visit" },\n  "announcement": { "on": true, "text": "Welcome to our new ForgeSync workspace." }\n}` },
   { id: 'page-starter', label: 'Custom page starter', tab: 'page', code: `<h1>Our page</h1><p>Edit this HTML, add CSS/JS, choose who sees it in the nav.</p>` },
 ]

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CODE_TEMPLATES, buildSandboxSrcdoc, emptyCustomCode, parseConfig, sanitiseHtml,
+  CODE_TEMPLATES, FEATURE_FLAGS, MODULE_KEYS, buildSandboxSrcdoc, emptyCustomCode, parseConfig, sanitiseHtml,
   type CustomCodeBundle, type CustomPage,
 } from '../lib/customCode'
 import { GroupIcon } from '../components/appearance'
@@ -21,6 +21,7 @@ export interface CodeStudioCtx {
   bundle: CustomCodeBundle
   pageCount: number
   onSave: (bundle: CustomCodeBundle, note: string) => Promise<void>
+  onPreview?: (p: { css: string; htmlBanner: string; htmlFooter: string } | null) => void
   onNavigate: (id: string) => void
   toast: (kind: 'success' | 'error', msg: string) => void
 }
@@ -74,6 +75,13 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
   const dirty = JSON.stringify(draft) !== JSON.stringify(ctx.bundle)
 
   useEffect(() => { setDraft(ctx.bundle) }, [ctx.orgId]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Live preview: CSS/banner/footer draft applies while editing here;
+  // leaving without saving reverts to the saved bundle (App holds preview).
+  useEffect(() => {
+    ctx.onPreview?.({ css: draft.css, htmlBanner: draft.htmlBanner, htmlFooter: draft.htmlFooter })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.css, draft.htmlBanner, draft.htmlFooter])
+  useEffect(() => () => ctx.onPreview?.(null), []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const guard = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault() }
     window.addEventListener('beforeunload', guard)
@@ -86,6 +94,11 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
   }, [])
 
   const configCheck = useMemo(() => parseConfig(draft.configJson), [draft.configJson])
+  const patchConfig = (fn: (c: ReturnType<typeof parseConfig>['config']) => void) => {
+    const { config } = parseConfig(draft.configJson)
+    fn(config)
+    setDraft((d) => ({ ...d, configJson: JSON.stringify(config, null, 2) }))
+  }
   const findCount = useMemo(() => {
     if (!find || tab === 'pages' || tab === 'control') return 0
     const text = String(draft[tab] ?? '')
@@ -165,6 +178,18 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
         ))}
       </div>
       <p className="text-sm" style={{ color: 'var(--muted)' }}>{TABS.find((t) => t.id === tab)?.hint}</p>
+      <div className="rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'var(--border)' }} role="status">
+        <strong>Currently applied to {ctx.orgName}:</strong>{' '}
+        CSS {ctx.bundle.css.trim() ? `active (${ctx.bundle.css.split('}').length - 1} rules)` : 'none'} ·
+        Banner {ctx.bundle.htmlBanner.trim() ? 'showing' : 'none'} ·
+        Footer {ctx.bundle.htmlFooter.trim() ? 'showing' : 'none'} ·
+        JS {ctx.bundle.js.trim() ? 'panel on Home' : 'none'} ·
+        Maintenance {configCheck.config.maintenance.on ? 'ON' : 'off'} ·
+        Announcement {configCheck.config.announcement.on ? 'ON' : 'off'} ·
+        Hidden pages {configCheck.config.hidePages.length} ·
+        Custom pages {ctx.bundle.customPages.filter((p) => p.enabled).length} enabled.
+        {dirty && <span className="font-bold" style={{ color: '#b45309' }}> CSS/banner/footer preview is live now — Save to keep, leave without saving to revert.</span>}
+      </div>
 
       {(tab === 'css' || tab === 'htmlBanner' || tab === 'htmlFooter' || tab === 'js' || tab === 'configJson') && (
         <>
@@ -192,6 +217,11 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
           </div>
           <Editor value={String(draft[tab] ?? '')} wrap={wrap}
             onChange={(v) => setDraft((d) => ({ ...d, [tab]: v }))} />
+          {tab === 'configJson' && configCheck.warnings.length > 0 && (
+            <div className="rounded-2xl p-3 text-sm font-semibold" style={{ background: '#fffbeb', color: '#92400e' }}>
+              {configCheck.warnings.map((e) => <div key={e}>⚠ {e}</div>)}
+            </div>
+          )}
           {tab === 'configJson' && configCheck.errors.length > 0 && (
             <div className="rounded-2xl p-3 text-sm font-semibold" style={{ background: '#fef2f2', color: '#991b1b' }}>
               {configCheck.errors.map((e) => <div key={e}>{e}</div>)}
@@ -199,7 +229,12 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
           )}
           {tab === 'js' && (
             <div>
-              <div className="font-extrabold mb-2">Sandbox preview</div>
+              <p className="text-sm mb-2" style={{ color: 'var(--muted)' }}>
+                After Save, this JS appears as a <strong>Custom JS panel on Home</strong> for {ctx.orgName},
+                and in any Layout Builder “Custom HTML/JS widget”. Buttons inside it can navigate and toast
+                via window.FORGE. Try the ▶ Test change template, Save, then open Home.
+              </p>
+              <div className="font-extrabold mb-2">Sandbox preview (live as you type)</div>
               <iframe title="Custom JS sandbox preview" sandbox="allow-scripts" className="w-full h-64 rounded-2xl border"
                 style={{ borderColor: 'var(--border)' }}
                 srcDoc={buildSandboxSrcdoc({ html: '<p>Custom JS output appears here.</p>', css: '', js: draft.js, orgName: ctx.orgName ?? '', sector: ctx.sector ?? '', role: ctx.role, theme: 'light' })} />
@@ -258,6 +293,52 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
       )}
 
       {tab === 'control' && (
+        <div className="space-y-4">
+        <div className="rounded-3xl border p-4 space-y-4" style={{ borderColor: 'var(--border)' }}>
+          <div>
+            <div className="font-extrabold">Switches — real effects, saved with the bundle</div>
+            <p className="text-[13px]" style={{ color: 'var(--muted)' }}>
+              These edit the App Config JSON for you. Press “Save & apply” below to make them live for {ctx.orgName}.
+            </p>
+          </div>
+          {(['maintenance', 'announcement'] as const).map((key) => (
+            <div key={key} className="flex flex-wrap gap-2 items-center">
+              <label className="text-sm font-bold flex gap-2 items-center min-w-40">
+                <input type="checkbox" checked={configCheck.config[key].on}
+                  onChange={(e) => patchConfig((c) => { c[key] = { ...c[key], on: e.target.checked } })} />
+                {key === 'maintenance' ? 'Maintenance banner' : 'Announcement bar'}
+              </label>
+              <input value={configCheck.config[key].text} placeholder={`${key} text…`}
+                onChange={(e) => patchConfig((c) => { c[key] = { ...c[key], text: e.target.value } })}
+                className="flex-1 min-w-56 px-3 py-2 rounded-xl border text-sm" style={{ borderColor: 'var(--border)' }}
+                aria-label={`${key} text`} />
+            </div>
+          ))}
+          <div>
+            <div className="text-sm font-extrabold mb-1">Feature flags (off = hidden for {ctx.orgName})</div>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {FEATURE_FLAGS.map((f) => (
+                <label key={f.key} className="text-sm font-semibold flex gap-2 items-center" title={f.effect}>
+                  <input type="checkbox" checked={configCheck.config.featureFlags[f.key] !== false}
+                    onChange={(e) => patchConfig((c) => { c.featureFlags = { ...c.featureFlags, [f.key]: e.target.checked } })} />
+                  {f.label}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="text-sm font-extrabold mb-1">Modules / nav groups (off = group hidden; Code Studio always stays)</div>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {MODULE_KEYS.map((m) => (
+                <label key={m} className="text-sm font-semibold flex gap-2 items-center">
+                  <input type="checkbox" checked={configCheck.config.modules[m] !== false}
+                    onChange={(e) => patchConfig((c) => { c.modules = { ...c.modules, [m]: e.target.checked } })} />
+                  {m}
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
         <div className="grid md:grid-cols-2 gap-4">
           <div className="rounded-3xl border p-4 space-y-2" style={{ borderColor: 'var(--border)' }}>
             <div className="font-extrabold">Environment & status</div>
@@ -301,10 +382,11 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
             </p>
           </div>
         </div>
+        </div>
       )}
 
       <div className="rounded-3xl border p-4" style={{ borderColor: 'var(--border)' }}>
-        <div className="font-extrabold mb-2">Templates & snippets</div>
+        <div className="font-extrabold mb-2">Templates & snippets — ▶ Test change proves it visibly</div>
         <div className="flex flex-wrap gap-2">
           {CODE_TEMPLATES.map((t) => (
             <button key={t.id} type="button" className={btn} style={{ borderColor: 'var(--border)' }}

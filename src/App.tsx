@@ -23,8 +23,8 @@ import {
 } from './data/ecosystem'
 import { PAGES, PAGE_GROUPS, pageById, resolvePageId } from './pages/registry'
 import {
-  applyCustomCss, buildSandboxSrcdoc, customCodeFromSettings, emptyCustomCode,
-  isSafeMode, parseConfig, sanitiseHtml, type CustomCodeBundle,
+  applyCustomCss, applyTerminology, buildSandboxSrcdoc, customCodeFromSettings, emptyCustomCode,
+  featureOn, isSafeMode, parseConfig, sanitiseHtml, type CustomCodeBundle,
 } from './lib/customCode'
 import { layoutsFromSettings, type LayoutWidget, type OrgLayouts } from './lib/layout'
 import { LayoutBoard } from './components/LayoutBoard'
@@ -593,6 +593,7 @@ export default function App() {
   const [orgLayouts, setOrgLayouts] = useState<Record<string, OrgLayouts>>({})
   const [orgAppearance, setOrgAppearance] = useState<Record<string, OrgAppearance>>({})
   const [appearancePreview, setAppearancePreview] = useState<OrgAppearance | null>(null)
+  const [codePreview, setCodePreview] = useState<{ css: string; htmlBanner: string; htmlFooter: string } | null>(null)
   const [personalAppearance, setPersonalAppearance] = useState<OrgAppearance | null>(null)
   const [myAvatar, setMyAvatar] = useState('')
   const appearanceFor = (orgId?: string): OrgAppearance =>
@@ -858,8 +859,11 @@ export default function App() {
   }
   const layoutBoard = (pageKey: string) => currentOrg ? (
     <LayoutBoard pageKey={pageKey} role={myRole} safeMode={safeMode}
-      canEditOrg={(actualIsAdmin || isPlatformOwner) && !readOnlyPreview}
-      orgLayout={(orgLayouts[currentOrg.id] ?? {})[pageKey]?.[myRole]}
+      canEditOrg={(actualIsAdmin || isPlatformOwner) && !readOnlyPreview && featureOn(appConfig, 'layoutBuilder')}
+      orgLayout={(orgLayouts[currentOrg.id] ?? {})[pageKey]?.[myRole]
+        ?? (pageKey === 'dashboard' && !safeMode && appConfig.dashboardWidgets.length
+          ? appConfig.dashboardWidgets.map((kind, i) => ({ uid: `cfg-${kind}-${i}`, kind, width: 'half' as const }))
+          : undefined)}
       data={{
         orgName: currentOrg.name, sector: sectorLabel(currentOrg.sector),
         participants: participants.length, workers: workers.length,
@@ -888,10 +892,23 @@ export default function App() {
       }
   const currentCustomCode = customCodeFor(currentOrg?.id)
   const appConfig = parseConfig(safeMode ? '{}' : currentCustomCode.configJson).config
+  // landingPageByRole config: first page after sign-in/org load, once.
+  const landingApplied = useRef('')
   useEffect(() => {
-    applyCustomCss(currentCustomCode.css, !!currentOrg && !safeMode)
+    if (safeMode || !currentOrg || !myRole) return
+    const target = appConfig.landingPageByRole[myRole]
+    const key = `${currentOrg.id}:${myRole}`
+    if (!target || landingApplied.current === key) return
+    landingApplied.current = key
+    const def = pageById(resolvePageId(target))
+    if (def && roleAllowed(def.roles, def.id)) go(target)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentOrg?.id, myRole, appConfig.landingPageByRole[myRole]])
+  const effectiveCss = codePreview?.css ?? currentCustomCode.css
+  useEffect(() => {
+    applyCustomCss(effectiveCss, !!currentOrg && !safeMode)
     return () => applyCustomCss('', false)
-  }, [currentOrg?.id, currentCustomCode.css, safeMode]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentOrg?.id, effectiveCss, safeMode]) // eslint-disable-line react-hooks/exhaustive-deps
   // Appearance: preview draft wins, then personal override, then org look.
   // Safe mode / no organisation removes every variable (default blue).
   const currentAppearance = appearanceFor(currentOrg?.id)
@@ -2063,6 +2080,19 @@ export default function App() {
           </div>
         )}
         {layoutBoard('dashboard')}
+        {!safeMode && currentOrg && featureOn(appConfig, 'customJsPanel')
+          && currentCustomCode.js.trim() && (
+          <div className="card p-4 mt-5">
+            <div className="font-extrabold mb-1">Custom JS — {currentOrg.name}</div>
+            <p className="text-[13px] mb-3" style={{ color: 'var(--muted)' }}>
+              Sandboxed panel from Code Studio. It cannot see sign-in or care data.
+            </p>
+            <iframe title="Custom JS panel" sandbox="allow-scripts"
+              className="w-full h-56 rounded-2xl border bg-white" style={{ borderColor: 'var(--border)' }}
+              srcDoc={buildSandboxSrcdoc({ html: '', css: '', js: currentCustomCode.js,
+                orgName: currentOrg.name, sector: currentOrg.sector, role: myRole, theme })} />
+          </div>
+        )}
         {currentOrg && (() => {
           const profile = profileFor(currentOrg.id)
           const { pct, missing } = orgCompleteness(currentOrg, profile, orgCounts(currentOrg))
@@ -3744,7 +3774,7 @@ export default function App() {
         <CodeStudioPage orgId={currentOrg.id} orgName={currentOrg.name} sector={currentOrg.sector}
           role={myRole} demo={demo} readOnly={readOnlyPreview} isPlatformOwner={isPlatformOwner}
           bundle={customCodeFor(currentOrg.id)} pageCount={PAGES.length}
-          onSave={saveCustomCode} onNavigate={go} toast={toast} />
+          onSave={saveCustomCode} onNavigate={go} toast={toast} onPreview={setCodePreview} />
       ) : <div className="card p-5">Select an organisation first — code applies per organisation.</div>
       case 'hubs': return <HubsPage />
       case 'ai': return <AiPage />
@@ -3798,7 +3828,7 @@ export default function App() {
       case 'WorkerDetail': return <WorkerDetailPage />
       case 'IncidentDetail': return <IncidentDetailPage />
       default: {
-        if (page.startsWith('custom:') && currentOrg && !safeMode) {
+        if (page.startsWith('custom:') && currentOrg && !safeMode && featureOn(appConfig, 'customPages')) {
           const cp = customCodeFor(currentOrg.id).customPages
             .find((x) => `custom:${x.id}` === page && x.enabled && x.roles.includes(myRole))
           if (cp) return (
@@ -4109,12 +4139,21 @@ export default function App() {
     }
     return !roles || roles.includes(myRole)
   }
+  const configHidden = (d: (typeof PAGES)[number]) => !safeMode
+    && !['CodeStudio', 'OrganizationManagement'].includes(d.id)
+    && (appConfig.hidePages.includes(d.id)
+      || appConfig.modules[d.group] === false
+      || (d.group === 'Forge AI' && !featureOn(appConfig, 'aiAssistant'))
+      || (d.id === 'Announcements' && !featureOn(appConfig, 'announcements')))
   const visiblePages = PAGES
     .filter((d) => roleAllowed(d.roles, d.id))
-    .filter((d) => safeMode || !appConfig.hidePages.includes(d.id)
-      || ['CodeStudio', 'OrganizationManagement'].includes(d.id))
-    .map((d) => (!safeMode && appConfig.navLabels[d.id]) ? { ...d, label: appConfig.navLabels[d.id] } : d)
-  const customNavPages = (safeMode || !currentOrg) ? [] : customCodeFor(currentOrg.id).customPages
+    .filter((d) => !configHidden(d))
+    .map((d) => safeMode ? d : {
+      ...d,
+      label: appConfig.navLabels[d.id]
+        ?? applyTerminology(d.label, appConfig.terminology),
+    })
+  const customNavPages = (safeMode || !currentOrg || !featureOn(appConfig, 'customPages')) ? [] : customCodeFor(currentOrg.id).customPages
     .filter((cp) => cp.enabled && cp.roles.includes(myRole))
     .map((cp) => ({
       id: `custom:${cp.id}`, label: cp.title, group: cp.group, icon: Sparkles,
@@ -4180,7 +4219,7 @@ export default function App() {
       {sidebarOpen && <button aria-label="Close menu" className="fixed inset-0 bg-slate-950/50 z-30 lg:hidden" onClick={() => setSidebarOpen(false)} />}
 
       {/* floating sidebar */}
-      <aside className={`fixed z-40 top-3 bottom-3 left-3 w-[264px] rounded-[26px] flex flex-col overflow-hidden transition-transform duration-300 lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-[calc(100%+16px)]'}`}
+      <aside className={`fs-sidebar fixed z-40 top-3 bottom-3 left-3 w-[264px] rounded-[26px] flex flex-col overflow-hidden transition-transform duration-300 lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-[calc(100%+16px)]'}`}
         style={{
           background: 'linear-gradient(175deg,var(--fs-sidebar-from),var(--fs-sidebar-to))',
           color: 'var(--fs-sidebar-text)', boxShadow: '0 24px 50px rgba(15,42,90,.35)',
@@ -4326,7 +4365,7 @@ export default function App() {
 
       <div className="lg:pl-[288px]">
         {/* gradient header */}
-        <header className="sticky top-3 z-20 mx-3 mt-3 rounded-[22px] px-4 sm:px-5 py-3 flex items-center gap-3"
+        <header className="fs-header sticky top-3 z-20 mx-3 mt-3 rounded-[22px] px-4 sm:px-5 py-3 flex items-center gap-3"
           style={{
             background: 'linear-gradient(90deg,var(--fs-header-from),var(--fs-header-to))',
             color: 'var(--fs-header-text)', boxShadow: '0 16px 36px rgba(37,99,235,.32)',
@@ -4419,7 +4458,7 @@ export default function App() {
           </div>
         )}
         <a href="#main-content" className="skip-link">Skip to main content</a>
-        <main id="main-content" className={`p-4 sm:p-6 pb-28 lg:pb-6 max-w-[1420px] mx-auto w-full ${previewAs ? 'preview-readonly' : ''}`}
+        <main id="main-content" className={`fs-main p-4 sm:p-6 pb-28 lg:pb-6 max-w-[1420px] mx-auto w-full ${previewAs ? 'preview-readonly' : ''}`}
           onClickCapture={(e) => {
             if (!previewAs) return
             const t = (e.target as HTMLElement).closest('button,a,input,select,textarea')
@@ -4436,12 +4475,12 @@ export default function App() {
               Maintenance: {appConfig.maintenance.text || 'Scheduled maintenance in progress.'}
             </div>
           )}
-          {!safeMode && appConfig.announcement.on && appConfig.announcement.text && (
+          {!safeMode && featureOn(appConfig, 'announcements') && appConfig.announcement.on && appConfig.announcement.text && (
             <div className="mb-5 rounded-2xl px-4 py-3 font-semibold" role="status"
               style={{ background: '#dbeafe', color: '#1e40af' }}>{appConfig.announcement.text}</div>
           )}
-          {!safeMode && currentOrg && currentCustomCode.htmlBanner.trim() && (
-            <div className="mb-5" dangerouslySetInnerHTML={{ __html: sanitiseHtml(currentCustomCode.htmlBanner) }} />
+          {!safeMode && currentOrg && (codePreview?.htmlBanner ?? currentCustomCode.htmlBanner).trim() && (
+            <div className="mb-5" dangerouslySetInnerHTML={{ __html: sanitiseHtml(codePreview?.htmlBanner ?? currentCustomCode.htmlBanner) }} />
           )}
           {safeMode && (
             <div className="mb-5 rounded-2xl px-4 py-3 font-bold" role="status"
@@ -4460,8 +4499,8 @@ export default function App() {
               def={expansionDef} orgId={currentOrg?.id} orgName={currentOrg?.name} demo={demo}
               role={myRole} readOnly={readOnlyPreview} onNavigate={go} toast={toast} />
           )}</Suspense>
-{!safeMode && currentOrg && currentCustomCode.htmlFooter.trim() && (
-            <div className="pt-6" dangerouslySetInnerHTML={{ __html: sanitiseHtml(currentCustomCode.htmlFooter) }} />
+{!safeMode && currentOrg && (codePreview?.htmlFooter ?? currentCustomCode.htmlFooter).trim() && (
+            <div className="pt-6" dangerouslySetInnerHTML={{ __html: sanitiseHtml(codePreview?.htmlFooter ?? currentCustomCode.htmlFooter) }} />
           )}
           <footer className="text-center text-[13px] py-8" style={{ color: 'var(--muted)' }}>
             ForgeSync — care operations for Australian providers · Your organisation’s data stays separate from every other organisation
@@ -4470,7 +4509,7 @@ export default function App() {
       </div>
 
             {/* mobile bottom navigation: one-thumb access to daily work */}
-      <nav aria-label="Quick navigation" className={`bottom-nav lg:hidden fixed bottom-3 left-3 right-3 z-30 rounded-[22px] text-white px-2 py-2 grid ${['participant','family'].includes(myRole) ? 'grid-cols-4' : 'grid-cols-5'}`}
+      <nav aria-label="Quick navigation" className={`fs-bottom-nav bottom-nav lg:hidden fixed bottom-3 left-3 right-3 z-30 rounded-[22px] text-white px-2 py-2 grid ${['participant','family'].includes(myRole) ? 'grid-cols-4' : 'grid-cols-5'}`}
         style={{
           background: 'linear-gradient(90deg,var(--fs-header-from),var(--fs-header-to))',
           color: 'var(--fs-header-text)', boxShadow: '0 16px 36px rgba(37,99,235,.4)',
