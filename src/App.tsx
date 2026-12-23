@@ -23,11 +23,12 @@ import {
 } from './data/ecosystem'
 import { PAGES, PAGE_GROUPS, pageById, resolvePageId } from './pages/registry'
 import {
-  applyCustomCss, applyTerminology, buildSandboxSrcdoc, customCodeFromSettings, emptyCustomCode,
+  applyCustomCss, applyTerminology, customCodeFromSettings, emptyCustomCode,
   featureOn, isSafeMode, parseConfig, sanitiseHtml, type CustomCodeBundle,
 } from './lib/customCode'
 import { layoutsFromSettings, type LayoutWidget, type OrgLayouts } from './lib/layout'
 import { LayoutBoard } from './components/LayoutBoard'
+import { SandboxFrame } from './components/SandboxFrame'
 import {
   OrgSummaryCard, OrgDetailSections, OrgProfileForm, emptyOrgProfile,
   profileFromSettings, validAbn, orgCompleteness, ORG_SERVICES, type OrgProfile,
@@ -2087,10 +2088,9 @@ export default function App() {
             <p className="text-[13px] mb-3" style={{ color: 'var(--muted)' }}>
               Sandboxed panel from Code Studio. It cannot see sign-in or care data.
             </p>
-            <iframe title="Custom JS panel" sandbox="allow-scripts"
-              className="w-full h-56 rounded-2xl border bg-white" style={{ borderColor: 'var(--border)' }}
-              srcDoc={buildSandboxSrcdoc({ html: '', css: '', js: currentCustomCode.js,
-                orgName: currentOrg.name, sector: currentOrg.sector, role: myRole, theme })} />
+            <SandboxFrame title="Custom JS panel" html="" css="" js={currentCustomCode.js}
+              orgName={currentOrg.name} sector={currentOrg.sector} role={myRole} theme={theme}
+              className="w-full h-56 rounded-2xl border bg-white" style={{ borderColor: 'var(--border)' }} />
           </div>
         )}
         {currentOrg && (() => {
@@ -3835,9 +3835,9 @@ export default function App() {
             <div className="space-y-4">
               <h1 className="text-2xl font-black">{cp.title}</h1>
               <p className="text-sm" style={{ color: 'var(--muted)' }}>Custom page for {currentOrg.name} · sandboxed</p>
-              <iframe title={cp.title} sandbox="allow-scripts" className="w-full min-h-[70vh] rounded-3xl border bg-white"
-                style={{ borderColor: 'var(--border)' }}
-                srcDoc={buildSandboxSrcdoc({ html: cp.html, css: cp.css, js: cp.js, orgName: currentOrg.name, sector: currentOrg.sector, role: myRole, theme })} />
+              <SandboxFrame title={cp.title} html={cp.html} css={cp.css} js={cp.js}
+                orgName={currentOrg.name} sector={currentOrg.sector} role={myRole} theme={theme}
+                className="w-full min-h-[70vh] rounded-3xl border bg-white" style={{ borderColor: 'var(--border)' }} />
             </div>
           )
         }

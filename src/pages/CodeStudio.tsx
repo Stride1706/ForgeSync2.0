@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CODE_TEMPLATES, FEATURE_FLAGS, MODULE_KEYS, buildSandboxSrcdoc, emptyCustomCode, parseConfig, sanitiseHtml,
+  CODE_TEMPLATES, FEATURE_FLAGS, MODULE_KEYS, emptyCustomCode, insertTemplateCode, parseConfig, sanitiseHtml,
   type CustomCodeBundle, type CustomPage,
 } from '../lib/customCode'
 import { GroupIcon } from '../components/appearance'
+import { SandboxFrame } from '../components/SandboxFrame'
+import { Dialogue } from '../components/widgets'
 import { PAGE_GROUPS } from './registry'
 
 // Code Studio: full control for the selected organisation only.
@@ -140,16 +142,52 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
     } catch (e) { ctx.toast('error', e instanceof Error ? e.message : String(e)) }
   }
 
+  const [selectedPageId, setSelectedPageId] = useState('')
+  const [confirmReset, setConfirmReset] = useState(false)
   const setPage = (id: string, patch: Partial<CustomPage>) =>
     setDraft((d) => ({ ...d, customPages: d.customPages.map((p) => p.id === id ? { ...p, ...patch } : p) }))
-  const addPage = () => setDraft((d) => ({
-    ...d,
-    customPages: [...d.customPages, {
-      id: `page-${Date.now().toString(36)}`, title: 'New custom page', group: 'Home',
-      icon: 'Sparkles', roles: ['developer', 'org_admin', 'coordinator'],
-      html: '<h1>Our page</h1><p>Edit me in Code Studio.</p>', css: '', js: '', enabled: true,
-    }],
-  }))
+  const NEW_PAGE_HTML = '<h1>Our page</h1><p>Edit me in Code Studio.</p>'
+  const addPage = (html = NEW_PAGE_HTML) => {
+    // Dedupe: an untouched "New custom page" already waiting gets selected
+    // for editing instead of stacking duplicates (live proof 2026-12-23).
+    const waiting = draft.customPages.find((p) => p.title === 'New custom page' && p.html === NEW_PAGE_HTML)
+    if (waiting && html === NEW_PAGE_HTML) {
+      setSelectedPageId(waiting.id)
+      ctx.toast('success', '“New custom page” is already there — selected for editing instead of adding a duplicate.')
+      return waiting.id
+    }
+    const id = `page-${Date.now().toString(36)}`
+    setDraft((d) => ({
+      ...d,
+      customPages: [...d.customPages, {
+        id, title: 'New custom page', group: 'Home',
+        icon: 'Sparkles', roles: ['developer', 'org_admin', 'coordinator'],
+        html, css: '', js: '', enabled: true,
+      }],
+    }))
+    setSelectedPageId(id)
+    return id
+  }
+  // Starter template FILLS the selected (or waiting new) page — it never
+  // creates a second duplicate page.
+  const applyPageStarter = (html: string) => {
+    const existing = draft.customPages.find((p) => p.html === html)
+    if (existing) {
+      setSelectedPageId(existing.id)
+      ctx.toast('success', 'Starter is already on a page — selected it instead of duplicating.')
+      return
+    }
+    const target = draft.customPages.find((p) => p.id === selectedPageId)
+      ?? draft.customPages.find((p) => p.title === 'New custom page' && p.html === NEW_PAGE_HTML)
+    if (target) {
+      setPage(target.id, { html })
+      setSelectedPageId(target.id)
+      ctx.toast('success', `Starter filled into “${target.title}” — edit it below, then Save.`)
+    } else {
+      addPage(html)
+      ctx.toast('success', 'Custom page created from the starter — edit it below, then Save.')
+    }
+  }
 
   const btn = 'px-3 py-2 rounded-xl text-sm font-bold border'
   return (
@@ -235,9 +273,9 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
                 via window.FORGE. Try the ▶ Test change template, Save, then open Home.
               </p>
               <div className="font-extrabold mb-2">Sandbox preview (live as you type)</div>
-              <iframe title="Custom JS sandbox preview" sandbox="allow-scripts" className="w-full h-64 rounded-2xl border"
-                style={{ borderColor: 'var(--border)' }}
-                srcDoc={buildSandboxSrcdoc({ html: '<p>Custom JS output appears here.</p>', css: '', js: draft.js, orgName: ctx.orgName ?? '', sector: ctx.sector ?? '', role: ctx.role, theme: 'light' })} />
+              <SandboxFrame title="Custom JS sandbox preview" html="<p>Custom JS output appears here.</p>" css="" js={draft.js}
+                orgName={ctx.orgName ?? ''} sector={ctx.sector ?? ''} role={ctx.role} theme="light"
+                className="w-full h-64 rounded-2xl border bg-white" style={{ borderColor: 'var(--border)' }} />
             </div>
           )}
         </>
@@ -245,13 +283,18 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
 
       {tab === 'pages' && (
         <div className="space-y-4">
-          <button type="button" className={btn} style={{ background: '#0e7490', color: '#fff', borderColor: '#0e7490' }} onClick={addPage}>
+          <button type="button" className={btn} style={{ background: '#0e7490', color: '#fff', borderColor: '#0e7490' }} onClick={() => addPage()}>
             + Add custom page
           </button>
           {draft.customPages.length === 0 && <p className="text-sm" style={{ color: 'var(--muted)' }}>No custom pages yet for {ctx.orgName}. Add one — it appears in the nav for the roles you choose, only in this organisation.</p>}
           {draft.customPages.map((p) => (
-            <div key={p.id} className="rounded-3xl border p-4 space-y-3" style={{ borderColor: 'var(--border)' }}>
+            <div key={p.id} className="rounded-3xl border p-4 space-y-3"
+              style={{ borderColor: selectedPageId === p.id ? '#0e7490' : 'var(--border)', borderWidth: selectedPageId === p.id ? 2 : 1 }}
+              onClick={() => setSelectedPageId(p.id)}>
               <div className="flex flex-wrap gap-2 items-center">
+                {selectedPageId === p.id && (
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider px-2 py-1 rounded-full text-white" style={{ background: '#0e7490' }}>Selected</span>
+                )}
                 <input value={p.title} onChange={(e) => setPage(p.id, { title: e.target.value })}
                   className="px-3 py-2 rounded-xl border font-bold" style={{ borderColor: 'var(--border)' }} aria-label="Page title" />
                 <select value={p.group} onChange={(e) => setPage(p.id, { group: e.target.value })}
@@ -284,9 +327,9 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
               <label className="block text-sm font-bold">JS (sandboxed)
                 <textarea value={p.js} onChange={(e) => setPage(p.id, { js: e.target.value })} rows={3}
                   className="w-full mt-1 p-3 rounded-2xl border font-mono text-[13px]" style={{ borderColor: 'var(--border)' }} /></label>
-              <iframe title={`Preview ${p.title}`} sandbox="allow-scripts" className="w-full h-56 rounded-2xl border"
-                style={{ borderColor: 'var(--border)' }}
-                srcDoc={buildSandboxSrcdoc({ html: p.html, css: p.css, js: p.js, orgName: ctx.orgName ?? '', sector: ctx.sector ?? '', role: ctx.role, theme: 'light' })} />
+              <SandboxFrame title={`Preview ${p.title}`} html={p.html} css={p.css} js={p.js}
+                orgName={ctx.orgName ?? ''} sector={ctx.sector ?? ''} role={ctx.role} theme="light"
+                className="w-full h-56 rounded-2xl border bg-white" style={{ borderColor: 'var(--border)' }} />
             </div>
           ))}
         </div>
@@ -370,11 +413,7 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void importBundle(f) }} />
               </label>
               <button type="button" className={btn} style={{ borderColor: '#fecaca', color: '#b91c1c' }}
-                onClick={() => {
-                  if (window.confirm(`Reset ALL custom code for ${ctx.orgName} to defaults? Version history is kept.`)) {
-                    setDraft((d) => ({ ...emptyCustomCode(), versions: d.versions }))
-                  }
-                }}>Reset to defaults</button>
+                onClick={() => setConfirmReset(true)}>Reset to defaults</button>
             </div>
             <p className="text-[13px]" style={{ color: 'var(--muted)' }}>
               Kill switch: open the app with <code>?safe-mode=1</code> to disable every customisation for that visit,
@@ -391,9 +430,18 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
           {CODE_TEMPLATES.map((t) => (
             <button key={t.id} type="button" className={btn} style={{ borderColor: 'var(--border)' }}
               onClick={() => {
-                if (t.tab === 'page') { addPage(); setTab('pages'); return }
+                if (t.tab === 'page') { applyPageStarter(t.code); setTab('pages'); return }
                 setTab(t.tab)
-                setDraft((d) => { const k = t.tab as 'css' | 'htmlBanner' | 'js' | 'configJson'; return { ...d, [k]: d[k] ? `${d[k]}\n\n${t.code}` : t.code } })
+                const k = t.tab as 'css' | 'htmlBanner' | 'htmlFooter' | 'js' | 'configJson'
+                const { code, inserted } = insertTemplateCode(draft[k], t.code, k)
+                if (!inserted) {
+                  ctx.toast('success', k === 'configJson'
+                    ? 'That config is already merged in — nothing duplicated.'
+                    : 'That template is already in the editor — not duplicated.')
+                  return
+                }
+                setDraft((d) => ({ ...d, [k]: code }))
+                if (k === 'configJson') ctx.toast('success', 'Config template merged into your JSON — valid and ready to Save.')
               }}>{t.label}</button>
           ))}
         </div>
@@ -424,6 +472,28 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
           ))}
         </div>
       )}
+
+      <Dialogue open={confirmReset} title="Reset custom code to defaults?" dirty={false}
+        onClose={() => setConfirmReset(false)}
+        footer={(
+          <div className="flex flex-wrap gap-2 justify-end">
+            <button type="button" className={btn} style={{ borderColor: 'var(--border)' }}
+              onClick={() => setConfirmReset(false)}>Cancel</button>
+            <button type="button" className="px-4 py-2 rounded-xl text-sm font-black text-white" style={{ background: '#b91c1c' }}
+              onClick={() => {
+                setDraft((d) => ({ ...emptyCustomCode(), versions: d.versions }))
+                setConfirmReset(false)
+                ctx.toast('success', `Editor reset to defaults for ${ctx.orgName} — press Save & apply to make it live. Version history kept.`)
+              }}>Reset to defaults</button>
+          </div>
+        )}>
+        <p className="text-sm">
+          Reset <strong>all</strong> custom code for <strong>{ctx.orgName}</strong> to defaults?
+          CSS, banner, footer, JS, config and custom pages clear in the editor;
+          nothing changes live until you press Save &amp; apply. Version history is kept,
+          and other organisations are untouched.
+        </p>
+      </Dialogue>
     </div>
   )
 }

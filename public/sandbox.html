@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForgeSync custom code sandbox</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; color: #0f172a; background: #fff; }
+  button { font: inherit; font-weight: 700; padding: 8px 14px; border-radius: 10px;
+    border: 1px solid #cbd5e1; background: #f8fafc; cursor: pointer; margin: 4px 4px 4px 0; }
+  button:hover { background: #eef2ff; }
+</style>
+<style id="fs-sandbox-user-css"></style>
+</head>
+<body>
+<p>Custom code output appears here.</p>
+<script>
+  // ForgeSync Code Studio sandbox. This page is served with its OWN CSP
+  // (see public/_worker.js) allowing inline script/eval, and is always
+  // embedded with sandbox="allow-scripts" (opaque origin): it cannot see
+  // the app's sign-in, storage, cookies or DOM. The parent app sends the
+  // organisation's html/css/js by postMessage; window.FORGE is the only
+  // bridge back (navigate / toast). Errors are reported to the parent so
+  // a broken snippet never renders as a silent blank panel.
+  function reportError(message) {
+    try { parent.postMessage({ type: 'fs-custom-error', message: String(message) }, '*'); } catch (e) { /* parent gone */ }
+  }
+  window.addEventListener('error', function (e) {
+    reportError(e.message || 'Custom code error');
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    reportError((e.reason && e.reason.message) || e.reason || 'Custom code promise rejected');
+  });
+  window.addEventListener('message', function (e) {
+    var d = e.data || {};
+    if (d.type !== 'fs-sandbox-render') return;
+    window.FORGE = {
+      orgName: String(d.orgName || ''), sector: String(d.sector || ''),
+      role: String(d.role || ''), theme: String(d.theme || 'light'),
+      navigate: function (pageId) { parent.postMessage({ type: 'fs-custom-navigate', pageId: String(pageId) }, '*'); },
+      toast: function (message) { parent.postMessage({ type: 'fs-custom-toast', message: String(message) }, '*'); }
+    };
+    document.getElementById('fs-sandbox-user-css').textContent = String(d.css || '');
+    document.body.innerHTML = String(d.html || '');
+    if (d.js && String(d.js).trim()) {
+      try {
+        // Indirect eval: user code runs in this sandbox's global scope,
+        // exactly like a <script> in a srcdoc document would — but the
+        // app CSP (script-src 'self') blocks inline srcdoc scripts, which
+        // is why this dedicated page exists.
+        (0, eval)(String(d.js));
+      } catch (err) {
+        reportError((err && err.message) || err);
+        document.body.innerHTML += '<p style="color:#b91c1c;font-weight:700">Custom JS error: ' +
+          String((err && err.message) || err).replace(/</g, '&lt;') + '</p>';
+      }
+    }
+    parent.postMessage({ type: 'fs-sandbox-rendered' }, '*');
+  });
+  parent.postMessage({ type: 'fs-sandbox-ready' }, '*');
+</script>
+</body>
+</html>

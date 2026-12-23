@@ -419,3 +419,40 @@ Audit gaps found and fixed:
    Verify Test org back to normal (blue buttons, Participants label, no
    banner/panel/custom page), switch to BroCare default, end BroCare
    Org Admin.
+
+## Code Studio live-proof fixes (2026-12-23, second pass)
+
+Live proof passed CSS/banner/footer/config effects/custom pages/maintenance/
+safe-mode, but found four faults, all fixed:
+
+1. **Config template appended a second JSON object** → invalid JSON. Template
+   insertion now merges config keys (`mergeConfigTemplate`: template wins,
+   nested objects merge, arrays union) and dedupes repeat inserts on every
+   tab with a notice (`insertTemplateCode`).
+2. **Custom JS iframe blank** — root cause: app CSP `script-src 'self'` is
+   inherited by `srcdoc` documents, blocking their inline scripts/onclick.
+   Replaced srcDoc everywhere (Home JS panel, custom pages, Layout Builder
+   widget, Code Studio previews) with `SandboxFrame` loading
+   `/sandbox.html` — served by the worker with its own CSP
+   (`script-src 'unsafe-inline' 'unsafe-eval'`, connect/form/base none,
+   frame-ancestors self) — embedded `sandbox="allow-scripts"` (opaque
+   origin, no same-origin), code delivered by postMessage, `window.FORGE`
+   bridge unchanged, errors surfaced under the frame (`fs-custom-error`),
+   load timeout reported instead of silent blank. App CSP unchanged.
+3. **Custom page duplication** — "+ Add custom page" selects the new page
+   (highlighted "Selected"); an untouched waiting "New custom page" is
+   re-selected instead of duplicated; "Custom page starter" fills the
+   selected/waiting page, or selects the page already containing it.
+4. **Reset confirm** — `window.confirm` replaced with in-app `Dialogue`
+   (Cancel / Reset to defaults, names the organisation, Save & apply still
+   required to go live).
+
+Retest: (a) Code Studio → ▶ Test change: announcement + rename template →
+JSON valid in one click, Save & apply, announcement + Clients rename live;
+insert again → "already merged" notice, no duplicate. (b) ▶ Test change:
+JS panel template → Save → Home shows purple heading + Test toast button
+(toast appears) + Open Participants button (navigates); repeat insert →
+not duplicated. (c) Custom Pages: Add → one selected page; starter
+template → same single page filled, no second page. (d) Full Control →
+Reset to defaults → in-app dialogue → confirm → Save & apply → Test org
+normal. Cleanup end on BroCare, Org Admin, default blue.

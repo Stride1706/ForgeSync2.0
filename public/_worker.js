@@ -856,11 +856,32 @@ function contentSecurityPolicy(env) {
 function withSecurityHeaders(response, request, env) {
   const headers = new Headers(response.headers)
   const url = new URL(request.url)
-  headers.set('content-security-policy', contentSecurityPolicy(env))
+  // Code Studio sandbox page: embedded by the app in an opaque-origin
+  // iframe (sandbox="allow-scripts") and fed code by postMessage. It needs
+  // inline script/eval to run the organisation's custom JS — allowed ONLY
+  // on this path, with no connect/form/base access. The app itself keeps
+  // script-src 'self' (a srcdoc iframe would inherit that and never run).
+  const isSandbox = url.pathname === '/sandbox.html'
+  headers.set('content-security-policy', isSandbox
+    ? [
+        "default-src 'none'",
+        "script-src 'unsafe-inline' 'unsafe-eval'",
+        "style-src 'unsafe-inline'",
+        "img-src data: blob: https:",
+        "media-src data: blob:",
+        "font-src data:",
+        "connect-src 'none'",
+        "frame-ancestors 'self'",
+        "base-uri 'none'",
+        "form-action 'none'",
+      ].join('; ')
+    : contentSecurityPolicy(env))
   headers.set('x-content-type-options', 'nosniff')
-  headers.set('x-frame-options', 'DENY')
-  headers.set('cross-origin-opener-policy', 'same-origin-allow-popups')
-  headers.set('cross-origin-resource-policy', 'same-origin')
+  headers.set('x-frame-options', isSandbox ? 'SAMEORIGIN' : 'DENY')
+  if (!isSandbox) {
+    headers.set('cross-origin-opener-policy', 'same-origin-allow-popups')
+    headers.set('cross-origin-resource-policy', 'same-origin')
+  }
   headers.set('permissions-policy',
     'geolocation=(self), camera=(self), microphone=(), payment=(self), ' +
     'usb=(), bluetooth=(), serial=(), hid=(), midi=(), magnetometer=(), ' +

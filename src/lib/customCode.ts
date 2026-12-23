@@ -203,26 +203,50 @@ export function applyCustomCss(css: string, enabled: boolean) {
   el.textContent = css
 }
 
-/** Sandboxed document for custom JS / custom pages. The bridge exposes only
- *  window.FORGE = { orgName, sector, role, theme, navigate(pageId), toast(msg) }. */
-export function buildSandboxSrcdoc(opts: {
-  html: string; css: string; js: string
-  orgName: string; sector: string; role: string; theme: string
-}): string {
-  const bridge = `
-    window.FORGE = {
-      orgName: ${JSON.stringify(opts.orgName)}, sector: ${JSON.stringify(opts.sector)},
-      role: ${JSON.stringify(opts.role)}, theme: ${JSON.stringify(opts.theme)},
-      navigate: function(pageId){ parent.postMessage({type:'fs-custom-navigate', pageId:String(pageId)}, '*'); },
-      toast: function(message){ parent.postMessage({type:'fs-custom-toast', message:String(message)}, '*'); }
-    };`
-  return `<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>body{font-family:system-ui,sans-serif;margin:16px;color:#0f172a} ${opts.css}</style>
-</head><body>${opts.html}
-<script>${bridge}<\/script>
-<script>${opts.js}<\/script>
-</body></html>`
+/** Dedicated sandbox page for custom JS / custom pages / custom widgets.
+ *  Served by public/_worker.js with its own CSP (inline script/eval allowed
+ *  there only) and embedded via SandboxFrame with sandbox="allow-scripts"
+ *  (opaque origin). Code is delivered by postMessage — srcDoc cannot be
+ *  used because the app CSP (script-src 'self') is inherited by srcdoc
+ *  documents and blocks their inline scripts (blank JS panel, 2026-12-23).
+ *  The bridge exposes only window.FORGE = { orgName, sector, role, theme,
+ *  navigate(pageId) -> fs-custom-navigate, toast(msg) -> fs-custom-toast },
+ *  and errors come back as fs-custom-error. */
+export const SANDBOX_URL = '/sandbox.html'
+
+/** Deep-merge a config template into the current App Config JSON.
+ *  Template keys win, nested objects merge, arrays union without dupes.
+ *  Invalid current JSON is replaced by the template (never appended —
+ *  appending produced "Unexpected non-whitespace character after JSON"). */
+export function mergeConfigTemplate(current: string, template: string): string {
+  let tpl: unknown
+  try { tpl = JSON.parse(template) } catch { return template }
+  let cur: unknown
+  try { cur = JSON.parse(current || '{}') } catch { return JSON.stringify(tpl, null, 2) }
+  const merge = (a: unknown, b: unknown): unknown => {
+    if (Array.isArray(a) && Array.isArray(b)) return [...new Set([...a, ...b])]
+    if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+      const out: Record<string, unknown> = { ...(a as Record<string, unknown>) }
+      for (const [k, v] of Object.entries(b as Record<string, unknown>)) out[k] = merge(out[k], v)
+      return out
+    }
+    return b
+  }
+  return JSON.stringify(merge(cur, tpl), null, 2)
+}
+
+/** Insert a template into an editor tab without duplicating it.
+ *  configJson merges keys; other tabs append once — inserting the same
+ *  template again is a no-op reported via `inserted: false`. */
+export function insertTemplateCode(
+  current: string, template: string, tab: string,
+): { code: string; inserted: boolean } {
+  if (tab === 'configJson') {
+    const code = mergeConfigTemplate(current, template)
+    return { code, inserted: code !== current }
+  }
+  if (current.includes(template.trim())) return { code: current, inserted: false }
+  return { code: current.trim() ? `${current}\n\n${template}` : template, inserted: true }
 }
 
 /** Stable shell hooks custom CSS can target (asserted in smoke-isolation):

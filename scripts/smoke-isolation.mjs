@@ -153,8 +153,37 @@ check('custom CSS injection id fs-custom-css', /fs-custom-css/.test(customCode))
 check('safe-mode escape hatch present', /safe-mode/.test(customCode) && /safeMode/.test(app))
 check('custom code stored in settings.customCode, merged',
   /customCode: bundle/.test(app) && /settings\.customCode|customCodeFromSettings/.test(customCode + app))
+const sandboxFrame = read('src/components/SandboxFrame.tsx')
+const sandboxHtml = read('public/sandbox.html')
+const worker = read('public/_worker.js')
 check('sandboxed iframe, no allow-same-origin',
-  /sandbox="allow-scripts"/.test(codeStudio) && !/allow-same-origin/.test(codeStudio + app))
+  /sandbox="allow-scripts"/.test(sandboxFrame)
+  && !/sandbox="[^"]*allow-same-origin/.test(codeStudio + app + sandboxFrame))
+check('no srcDoc sandbox (app CSP script-src self blocks inline srcdoc scripts)',
+  !/srcDoc=/.test(codeStudio + app + read('src/components/LayoutBoard.tsx'))
+  && /SANDBOX_URL = '\/sandbox\.html'/.test(customCode)
+  && /src=\{SANDBOX_URL\}/.test(sandboxFrame))
+check('sandbox page bridge: FORGE navigate/toast + error reporting + ready handshake',
+  /fs-sandbox-render/.test(sandboxHtml) && /fs-sandbox-ready/.test(sandboxHtml)
+  && /fs-custom-navigate/.test(sandboxHtml) && /fs-custom-toast/.test(sandboxHtml)
+  && /fs-custom-error/.test(sandboxHtml) && /fs-custom-error/.test(sandboxFrame))
+check('worker serves /sandbox.html with its own CSP, app keeps script-src self',
+  /isSandbox/.test(worker) && /script-src 'unsafe-inline' 'unsafe-eval'/.test(worker)
+  && /"script-src 'self'"/.test(worker) && /frame-ancestors 'self'/.test(worker))
+check('JS test template renders heading + toast + navigate buttons',
+  /Custom JS works in/.test(customCode) && /Test toast/.test(customCode)
+  && /Open Participants/.test(customCode) && /FORGE\.toast/.test(customCode)
+  && /FORGE\.navigate/.test(customCode))
+check('config template merges JSON keys, never appends a second object',
+  /mergeConfigTemplate/.test(customCode) && /insertTemplateCode/.test(codeStudio)
+  && !/\[k\]: d\[k\] \?/.test(codeStudio))
+check('template insert dedupes repeat inserts with notice',
+  /inserted: false/.test(customCode) && /not duplicated/.test(codeStudio))
+check('custom page starter fills selected page, add dedupes waiting page',
+  /applyPageStarter/.test(codeStudio) && /selectedPageId/.test(codeStudio)
+  && /instead of adding a duplicate/.test(codeStudio))
+check('no window.confirm in CodeStudio (in-app Dialogue confirm)',
+  !/window\.confirm/.test(codeStudio) && /<Dialogue open=\{confirmReset\}/.test(codeStudio))
 check('HTML slots sanitised', /sanitiseHtml/.test(customCode)
   && /sanitiseHtml\(codePreview\?\.htmlBanner \?\? currentCustomCode\.htmlBanner\)/.test(app)
   && /sanitiseHtml\(codePreview\?\.htmlFooter \?\? currentCustomCode\.htmlFooter\)/.test(app))

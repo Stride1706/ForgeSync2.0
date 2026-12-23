@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { WIDGET_LIBRARY, defaultLayout, widgetAllowed, type LayoutWidget } from '../lib/layout'
-import { buildSandboxSrcdoc } from '../lib/customCode'
+import { SandboxFrame } from './SandboxFrame'
 
 // Edit-layout mode: add / move (drag or ↑↓) / hide / duplicate / resize
 // components. Org layout editing is Org Admin / platform owner only;
@@ -113,9 +113,9 @@ export function LayoutBoard({ pageKey, role, canEditOrg, safeMode, orgLayout, da
         ? <textarea value={w.text ?? ''} onChange={(e) => patch(w.uid, { text: e.target.value })} rows={3}
             className="w-full p-3 rounded-2xl border" style={{ borderColor: 'var(--border)' }} aria-label="Rich text block" />
         : <p className="font-semibold whitespace-pre-wrap">{w.text}</p>
-      case 'custom-html': return <iframe title="Custom widget" sandbox="allow-scripts"
-        className="w-full h-48 rounded-2xl border bg-white" style={{ borderColor: 'var(--border)' }}
-        srcDoc={buildSandboxSrcdoc({ html: '<p>Custom widget</p>', css: '', js: data.customJs, orgName: data.orgName, sector: data.sector, role, theme: 'light' })} />
+      case 'custom-html': return <SandboxFrame title="Custom widget" html="<p>Custom widget</p>" css="" js={data.customJs}
+        orgName={data.orgName} sector={data.sector} role={role} theme="light"
+        className="w-full h-48 rounded-2xl border bg-white" style={{ borderColor: 'var(--border)' }} />
       case 'page-links': return <div className="flex flex-wrap gap-2">
         {[['Organisation Management', 'OrganizationManagement'], ['Code Studio', 'CodeStudio'], ['Customisation Studio', 'CustomisationStudio']].map(([l, id]) => (
           <button key={id} type="button" className="btn-ghost !py-2" onClick={() => onNavigate(id)}>{l}</button>))}</div>
