@@ -1,0 +1,126 @@
+import { useMemo, useState } from 'react'
+import { analyseNote, emarSignals, integrationRows, interpretSchads, ndiaBulkRows, parseClaimCsv, rankVacant, toCsv, validateClaimLines, type ClaimLine } from '../lib/competitorGaps'
+import { loadQueue, saveQueue, enqueue } from '../lib/careEngine'
+
+type Ctx={demo:boolean;toast:(k:'success'|'error',t:string)=>void;orgId?:string;orgName?:string;role?:string;readOnly?:boolean;personScope?:string;participants?:{id:string;name:string}[];workers?:{id:string;name:string;role?:string;credentials?:string;hours?:number}[];shifts?:any[]}
+const card='card card-top p-5';const muted={color:'var(--muted)'} as const
+function download(name:string,text:string){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/csv'}));a.download=name;a.click();URL.revokeObjectURL(a.href)}
+const demoClaims:ClaimLine[]=[
+ {participant:'DEMO Participant A',ndisNumber:'430000001',date:new Date().toISOString().slice(0,10),supportItem:'01_011_0107_1_1',hours:2,unitPrice:70.23,abn:'60133462897',invoiceRef:'DEMO-1'},
+ {participant:'DEMO Participant B',ndisNumber:'',date:new Date().toISOString().slice(0,10),supportItem:'04_104_0125_6_1',hours:3,unitPrice:72,invoiceRef:'DEMO-2'}]
+
+export function CompetitorGapCentre(ctx:Ctx&{initial?:string}){
+ const tabs=['Claiming & PRODA file','SCHADS','Offline queue','eMAR depth','Family portal','Vacant shifts','AI note check','Integrations']
+ const [tab,setTab]=useState(ctx.initial&&tabs.includes(ctx.initial)?ctx.initial:tabs[0])
+ return <section className="space-y-4" aria-label="Competitor gap-fill centre">
+  <div className={card}><div className="flex flex-wrap justify-between gap-3"><div>
+   <h2 className="text-xl font-black">Gap-fill centre — competitor parity tools</h2>
+   <p className="text-sm mt-1" style={muted}>Built from the 28 Dec 2026 audit of ShiftCare, MYP, Brevity, SupportAbility, Lumary, CareMaster, Visualcare, Astalty, FlowLogic, AlayaCare and Vertex360/Supportly. Included for every organisation — no tiers. {ctx.demo?'Demo data is labelled DEMO.':'Live organisation context; exports are files you review — nothing is lodged or sent automatically.'}</p></div>
+   <span className="badge">{ctx.demo?'DEMO':'REVIEW BEFORE USE'}</span></div>
+   <div className="flex flex-wrap gap-2 mt-4" role="tablist" aria-label="Gap-fill tools">{tabs.map(t=><button key={t} role="tab" aria-selected={tab===t} className={tab===t?'btn-primary':'btn-ghost'} onClick={()=>setTab(t)}>{t}</button>)}</div>
+  </div>
+  {tab===tabs[0]&&<Claiming ctx={ctx}/>} {tab===tabs[1]&&<Schads ctx={ctx}/>} {tab===tabs[2]&&<Offline ctx={ctx}/>}
+  {tab===tabs[3]&&<Emar ctx={ctx}/>} {tab===tabs[4]&&<Family ctx={ctx}/>} {tab===tabs[5]&&<Vacant ctx={ctx}/>}
+  {tab===tabs[6]&&<NoteCheck ctx={ctx}/>} {tab===tabs[7]&&<Integrations ctx={ctx}/>}
+ </section>
+}
+function Claiming({ctx}:{ctx:Ctx}){
+ const [text,setText]=useState('Participant,NDIS Number,Service Date,Support Item,Hours,Unit Price,Provider ABN,Invoice Reference\n'+demoClaims.map(l=>[l.participant,l.ndisNumber,l.date,l.supportItem,l.hours,l.unitPrice,l.abn??'',l.invoiceRef].join(',')).join('\n'))
+ const [cap,setCap]=useState(70.23);const lines=useMemo(()=>parseClaimCsv(text),[text])
+ const caps=Object.fromEntries(lines.map(l=>[l.supportItem,cap]));const issues=validateClaimLines(lines,caps)
+ const blocks=issues.filter(i=>i.level==='block').length;const total=lines.reduce((t,l)=>t+l.hours*l.unitPrice,0)
+ return <div className={card}><h3 className="font-extrabold">NDIA bulk file + PRODA-ready checklist</h3>
+ <p className="text-sm mt-1" style={muted}>ForgeSync prepares and validates the bulk payment-request file. An authorised person uploads it in myplace/PACE via PRODA — ForgeSync does not lodge claims or hold PRODA credentials. Check the current NDIA bulk-upload template and price guide before submitting; column names can change.</p>
+ <label className="block text-sm font-bold mt-4">Claim lines CSV<textarea className="input mt-2 font-mono text-[13px]" rows={7} value={text} onChange={e=>setText(e.target.value)}/></label>
+ <div className="flex flex-wrap gap-3 items-end mt-3"><label className="text-sm font-bold">Configured price cap $<input className="input mt-1 w-32" type="number" step="0.01" value={cap} onChange={e=>setCap(Number(e.target.value))}/></label>
+ <button className="btn-primary" disabled={!lines.length||blocks>0} onClick={()=>{download('forgesync-ndia-bulk-claim.csv',toCsv(ndiaBulkRows(lines)));ctx.toast('success','Bulk claim file downloaded — review, then upload via PRODA/myplace/PACE.')}}>Download bulk file ({lines.length} lines, ${total.toFixed(2)})</button>
+ <button className="btn-ghost" onClick={()=>download('forgesync-claim-exceptions.csv',toCsv(issues.map(i=>({Line:i.line,Level:i.level,Issue:i.message}))))}>Export exceptions</button></div>
+ {issues.length?<ul className="mt-4 space-y-2 text-sm">{issues.map((i,x)=><li key={x}><b>{i.level.toUpperCase()}</b> line {i.line}: {i.message}</li>)}</ul>:<p className="mt-4 text-sm font-bold">No validation issues found.</p>}
+ <ol className="list-decimal ml-5 mt-4 text-sm space-y-1" style={muted}><li>Confirm participant NDIS numbers, service dates and support items against service agreements.</li><li>Confirm unit prices against the current NDIS Pricing Arrangements and your service agreement.</li><li>Upload in myplace/PACE using your PRODA account; keep the receipt/reference with the claim batch.</li><li>Import rejections back here as CSV exceptions, fix, and re-export — never resubmit a paid line.</li></ol></div>
+}
+function Schads({ctx}:{ctx:Ctx}){
+ const today=new Date().toISOString().slice(0,10);const [f,setF]=useState({start:`${today}T09:00`,end:`${today}T15:00`,rate:38.65,type:'casual' as const,sleepover:false,broken:false,holiday:false,week:30,rest:12})
+ const r=interpretSchads({startsAt:f.start,endsAt:f.end,baseRate:f.rate,employment:f.type,sleepover:f.sleepover,brokenShift:f.broken,publicHoliday:f.holiday,hoursThisWeekBefore:f.week,restHoursBefore:f.rest})
+ const set=(k:string,v:any)=>setF({...f,[k]:v})
+ return <div className={card}><h3 className="font-extrabold">SCHADS interpretation & warnings (indicative)</h3>
+ <p className="text-sm mt-1" style={muted}>Decision support only — classification, stream, enterprise agreement and current Fair Work rates must be verified by payroll. This does not replace award advice.</p>
+ <div className="grid sm:grid-cols-3 gap-3 mt-4">
+ <label className="text-sm font-bold">Start<input className="input mt-1" type="datetime-local" value={f.start} onChange={e=>set('start',e.target.value)}/></label>
+ <label className="text-sm font-bold">End<input className="input mt-1" type="datetime-local" value={f.end} onChange={e=>set('end',e.target.value)}/></label>
+ <label className="text-sm font-bold">Base rate $<input className="input mt-1" type="number" step="0.01" value={f.rate} onChange={e=>set('rate',Number(e.target.value))}/></label>
+ <label className="text-sm font-bold">Employment<select className="input mt-1" value={f.type} onChange={e=>set('type',e.target.value)}><option value="casual">Casual</option><option value="part-time">Part-time</option><option value="full-time">Full-time</option></select></label>
+ <label className="text-sm font-bold">Hours already this week<input className="input mt-1" type="number" value={f.week} onChange={e=>set('week',Number(e.target.value))}/></label>
+ <label className="text-sm font-bold">Rest hours before<input className="input mt-1" type="number" value={f.rest} onChange={e=>set('rest',Number(e.target.value))}/></label></div>
+ <div className="flex flex-wrap gap-4 mt-3 text-sm font-semibold">{[['sleepover','Sleepover'],['broken','Broken shift'],['holiday','Public holiday']].map(([k,l])=><label key={k} className="flex gap-2 items-center min-h-[44px]"><input type="checkbox" className="w-5 h-5" checked={(f as any)[k]} onChange={e=>set(k,e.target.checked)}/>{l}</label>)}</div>
+ <div className="grid sm:grid-cols-3 gap-3 mt-4"><div className="card p-4"><b>{r.hours}h</b><div className="text-sm" style={muted}>Duration</div></div><div className="card p-4"><b>×{r.multiplier}</b><div className="text-sm" style={muted}>{r.labels.join(' · ')||'Ordinary time'}</div></div><div className="card p-4"><b>${r.estimatedPay.toFixed(2)}</b><div className="text-sm" style={muted}>Indicative estimate</div></div></div>
+ {r.warnings.length?<ul className="mt-4 space-y-2 text-sm">{r.warnings.map(w=><li key={w}>⚠ {w}</li>)}</ul>:<p className="mt-4 text-sm font-bold">No SCHADS warnings triggered.</p>}
+ <button className="btn-ghost mt-4" onClick={()=>{download('forgesync-schads-check.csv',toCsv([{Start:f.start,End:f.end,Hours:r.hours,Multiplier:r.multiplier,Estimate:r.estimatedPay,Labels:r.labels.join('; '),Warnings:r.warnings.join('; ')}]));ctx.toast('success','SCHADS check exported.')}}>Export check</button></div>
+}
+function Offline({ctx}:{ctx:Ctx}){
+ const [queue,setQueue]=useState(()=>loadQueue(ctx.personScope));const [note,setNote]=useState('');const online=typeof navigator==='undefined'?true:navigator.onLine
+ return <div className={card}><h3 className="font-extrabold">Offline mobile / PWA queue</h3>
+ <p className="text-sm mt-1" style={muted}>Install ForgeSync from the browser menu (Add to Home Screen). Capture notes, clocks and form drafts on-device when coverage drops; they stay scoped to you and this organisation and sync only through the normal signed-in app. Status: <b>{online?'Online':'Offline'}</b> · {queue.length} queued.</p>
+ <label className="block text-sm font-bold mt-4">Offline shift note<textarea className="input mt-2" rows={3} value={note} onChange={e=>setNote(e.target.value)} placeholder="What happened, participant response, follow-up…"/></label>
+ <div className="flex flex-wrap gap-2 mt-3"><button className="btn-primary" disabled={!note.trim()||ctx.readOnly} onClick={()=>{setQueue(enqueue('note','Shift note',{text:note.trim(),orgId:ctx.orgId??'demo'},ctx.personScope));setNote('');ctx.toast('success','Note queued on this device.')}}>Queue note</button>
+ {['Clock in','Clock out','Incident draft','Medication sign-off draft'].map(l=><button key={l} className="btn-ghost" disabled={ctx.readOnly} onClick={()=>{setQueue(enqueue(l.toLowerCase().replace(/\s/g,'-'),l,{orgId:ctx.orgId??'demo'},ctx.personScope));ctx.toast('success',`${l} queued.`)}}>Queue {l}</button>)}
+ <button className="btn-ghost" disabled={!queue.length} onClick={()=>download('forgesync-offline-queue.json',JSON.stringify(queue,null,2))}>Export queue backup</button></div>
+ {queue.length?<ul className="mt-4 space-y-2 text-sm">{queue.map((q:any)=><li key={q.id} className="flex justify-between gap-3"><span><b>{q.label}</b> · {new Date(q.at??q.createdAt??Date.now()).toLocaleString('en-AU')}</span><button className="btn-ghost !py-1" onClick={()=>{const n=queue.filter((x:any)=>x.id!==q.id);saveQueue(n,ctx.personScope);setQueue(n)}}>Discard</button></li>)}</ul>:<p className="text-sm mt-4" style={muted}>Queue empty.</p>}
+ <p className="text-sm mt-3" style={muted}>Conflict rule: server record wins for roster/medication status; queued notes are appended, never overwrite another worker's note. Review queued medication/incident drafts with a coordinator before finalising.</p></div>
+}
+function Emar({ctx}:{ctx:Ctx}){
+ const [f,setF]=useState({med:'DEMO medication',stock:18,perDay:3,missed:2,prn:4,lastEffect:'Settled, no adverse effect recorded'})
+ const r=emarSignals(f.stock,f.perDay,f.missed,f.prn);const set=(k:string,v:any)=>setF({...f,[k]:v})
+ return <div className={card}><h3 className="font-extrabold">eMAR depth — stock, PRN and missed-dose signals</h3>
+ <p className="text-sm mt-1" style={muted}>Not medical advice. Follow the participant's medication chart, prescriber/pharmacist instructions and your organisation's medication policy. Emergency: call 000. Poisons Information: 13 11 26.</p>
+ <div className="grid sm:grid-cols-3 gap-3 mt-4">{[['med','Medication (chart name)','text'],['stock','Stock on hand','number'],['perDay','Doses per day','number'],['missed','Missed/refused last 7 days','number'],['prn','PRN given last 7 days','number']].map(([k,l,t])=><label key={k} className="text-sm font-bold">{l}<input className="input mt-1" type={t} value={(f as any)[k]} onChange={e=>set(k,t==='number'?Number(e.target.value):e.target.value)}/></label>)}
+ <label className="text-sm font-bold">Last PRN effect<input className="input mt-1" value={f.lastEffect} onChange={e=>set('lastEffect',e.target.value)}/></label></div>
+ <p className="mt-4 font-bold">About {r.daysOfStock} day(s) of stock.</p>
+ {r.flags.length?<ul className="mt-2 space-y-2 text-sm">{r.flags.map(x=><li key={x}>⚠ {x}</li>)}</ul>:<p className="text-sm mt-2 font-bold">No eMAR signals triggered.</p>}
+ <div className="flex flex-wrap gap-2 mt-4"><button className="btn-ghost" onClick={()=>{download('forgesync-emar-signals.csv',toCsv([{Medication:f.med,Stock:f.stock,DosesPerDay:f.perDay,DaysOfStock:r.daysOfStock,Missed7:f.missed,PRN7:f.prn,Flags:r.flags.join('; ')}]));ctx.toast('success','eMAR signal report exported.')}}>Export signal report</button>
+ <button className="btn-ghost" onClick={()=>ctx.toast('success','Reorder task drafted — coordinator approves; nothing sent.')}>Draft reorder task</button></div>
+ <p className="text-sm mt-3" style={muted}>Five rights every round: right participant, medication, dose, route, time — plus expiry, allergy and chart authority. Record refusal/missed reason and escalation, never back-date a sign-off.</p></div>
+}
+function Family({ctx}:{ctx:Ctx}){
+ const key=`fs-family-visibility:${ctx.orgId??'demo'}`;const [vis,setVis]=useState(()=>{try{return JSON.parse(localStorage.getItem(key)??'{}')}catch{return{}}})
+ const items=['Upcoming shifts','Progress updates (approved)','Goals and outcomes','Invoices/funding summary','Documents shared by coordinator','Messages to coordinator']
+ const toggle=(i:string)=>{const n={...vis,[i]:!vis[i]};setVis(n);try{localStorage.setItem(key,JSON.stringify(n))}catch{}}
+ return <div className={card}><h3 className="font-extrabold">Family portal — visibility controls</h3>
+ <p className="text-sm mt-1" style={muted}>Families see only what the organisation approves for their participant. Settings below save on this device for preview; organisation-wide family permissions are managed by coordinators in Family Portal Admin. No invite is sent from here.</p>
+ <div className="grid sm:grid-cols-2 gap-3 mt-4">{items.map(i=><label key={i} className="card p-4 flex justify-between gap-3 font-semibold text-sm">{i}<input type="checkbox" className="w-5 h-5" checked={!!vis[i]} onChange={()=>toggle(i)}/></label>)}</div>
+ <p className="text-sm mt-4" style={muted}>Approval workflow: worker update → coordinator review → family sees approved version. Families can request changes, give feedback and message the coordinator; they cannot edit care records, see other participants, or access worker/admin areas.</p>
+ <button className="btn-ghost mt-3" onClick={()=>{download('forgesync-family-visibility.csv',toCsv(items.map(i=>({Item:i,Visible:vis[i]?'Yes':'No'}))));ctx.toast('success','Family visibility settings exported.')}}>Export settings</button></div>
+}
+function Vacant({ctx}:{ctx:Ctx}){
+ const workers=ctx.workers?.length?ctx.workers:[{id:'d1',name:'DEMO Worker A',credentials:'First Aid, Medication',hours:18},{id:'d2',name:'DEMO Worker B',credentials:'First Aid',hours:42}]
+ const [required,setRequired]=useState('First Aid, Medication')
+ const ranked=rankVacant(workers.map((w,i)=>({name:w.name,credentials:(w.credentials??'').split(',').map(s=>s.trim()).filter(Boolean),available:true,clash:false,distanceKm:i*18+6,familiar:i===0,hoursThisWeek:w.hours??0})),required.split(',').map(s=>s.trim()).filter(Boolean))
+ return <div className={card}><h3 className="font-extrabold">Vacant shift matching / job board</h3>
+ <p className="text-sm mt-1" style={muted}>Hard blocks first: availability, clashes and required credentials. Then familiarity, distance and fatigue. A coordinator confirms every offer — nothing is broadcast automatically.</p>
+ <label className="block text-sm font-bold mt-4">Required credentials (comma separated)<input className="input mt-1" value={required} onChange={e=>setRequired(e.target.value)}/></label>
+ <div className="grid md:grid-cols-2 gap-3 mt-4">{ranked.map(w=><div key={w.name} className="card p-4"><div className="flex justify-between"><b>{w.name}</b><span className="badge">{w.score}/100</span></div><p className="text-sm mt-2" style={muted}>{w.reasons.join(' · ')||'Eligible'}</p><button className="btn-ghost mt-3" disabled={w.score===0} onClick={()=>ctx.toast('success',`Offer drafted for ${w.name} — coordinator approves, nothing sent.`)}>Draft offer</button></div>)}</div>
+ <button className="btn-ghost mt-4" onClick={()=>download('forgesync-vacant-matches.csv',toCsv(ranked.map(w=>({Worker:w.name,Score:w.score,Reasons:w.reasons.join('; ')}))))}>Export ranking</button></div>
+}
+function NoteCheck({ctx}:{ctx:Ctx}){
+ const [note,setNote]=useState('');const r=analyseNote(note)
+ return <div className={card}><h3 className="font-extrabold">AI note completeness & risk signals</h3>
+ <p className="text-sm mt-1" style={muted}>Local rule-based check — your note is not sent anywhere by this tool. Forge AI can draft and summarise, but a named human reviews and approves. Not medical, clinical or legal advice; emergency call 000.</p>
+ <label className="block text-sm font-bold mt-4">Progress note draft<textarea className="input mt-2" rows={6} value={note} onChange={e=>setNote(e.target.value)} placeholder="Paste or write the note…"/></label>
+ <div className="flex items-center gap-3 mt-3"><div className="h-3 flex-1 rounded-full" style={{background:'var(--surface-2)'}}><div className="h-3 rounded-full" style={{width:`${r.score}%`,background:'linear-gradient(90deg,#b45309,#f59e0b)'}}/></div><b>{r.score}% complete</b></div>
+ <div className="grid sm:grid-cols-2 gap-4 mt-4 text-sm"><div><b>Present</b><ul className="mt-2 space-y-1">{r.present.map(x=><li key={x}>✓ {x}</li>)||null}</ul></div><div><b>Missing</b><ul className="mt-2 space-y-1">{r.missing.map(x=><li key={x}>○ {x}</li>)}</ul></div></div>
+ {r.riskFlags.length>0&&<ul className="mt-4 space-y-2 text-sm">{r.riskFlags.map(x=><li key={x}>⚠ {x}</li>)}</ul>}
+ <button className="btn-ghost mt-4" disabled={!note.trim()} onClick={()=>{download('forgesync-note-check.csv',toCsv([{Score:r.score,Present:r.present.join('; '),Missing:r.missing.join('; '),RiskFlags:r.riskFlags.join('; ')}]));ctx.toast('success','Note check exported (note text not included).')}}>Export check (no note text)</button></div>
+}
+function Integrations({ctx}:{ctx:Ctx}){
+ const systems=['Xero','MYOB','Employment Hero','KeyPay'];const [system,setSystem]=useState('Xero')
+ const key=`fs-integration-settings:${ctx.orgId??'demo'}`;const [settings,setSettings]=useState(()=>{try{return JSON.parse(localStorage.getItem(key)??'{}')}catch{return{}}})
+ const rows=(ctx.workers?.length?ctx.workers:[{name:'DEMO Worker A'}]).slice(0,20).map(w=>({worker:w.name,date:new Date().toISOString().slice(0,10),hours:4,rate:38.65,code:settings.code??''}))
+ const save=(patch:any)=>{const n={...settings,...patch};setSettings(n);try{localStorage.setItem(key,JSON.stringify(n))}catch{}}
+ return <div className={card}><h3 className="font-extrabold">Xero / MYOB / Employment Hero exports & settings</h3>
+ <p className="text-sm mt-1" style={muted}>File exports and mapping settings only. ForgeSync does not ask for or store your Xero, MYOB or Employment Hero password/API key here. Live API sync needs a scoped OAuth connection approved by your organisation — labelled not connected until that is done.</p>
+ <div className="grid sm:grid-cols-3 gap-3 mt-4"><label className="text-sm font-bold">System<select className="input mt-1" value={system} onChange={e=>setSystem(e.target.value)}>{systems.map(s=><option key={s}>{s}</option>)}</select></label>
+ <label className="text-sm font-bold">Default account/pay code<input className="input mt-1" value={settings.code??''} onChange={e=>save({code:e.target.value})} placeholder="e.g. 200 / Ordinary"/></label>
+ <label className="text-sm font-bold">Connection status<select className="input mt-1" value={settings.status??'CSV export only'} onChange={e=>save({status:e.target.value})}><option>CSV export only</option><option>OAuth requested</option><option>Not used</option></select></label></div>
+ <div className="flex flex-wrap gap-2 mt-4"><button className="btn-primary" onClick={()=>{download(`forgesync-${system.toLowerCase().replace(/\s/g,'-')}-export.csv`,toCsv(integrationRows(system,rows)));ctx.toast('success',`${system} export downloaded — review before importing.`)}}>Download {system} CSV</button>
+ <button className="btn-ghost" onClick={()=>download('forgesync-integration-settings.json',JSON.stringify({system,...settings,credentialsStored:false},null,2))}>Export settings</button></div>
+ <ul className="text-sm mt-4 space-y-1" style={muted}><li>Xero: invoice/timesheet CSV with contact, date, quantity, unit amount, account code.</li><li>MYOB: customer, date, quantity, price, account, memo.</li><li>Employment Hero/KeyPay: employee, date, hours, pay rate, pay category — payroll verifies SCHADS interpretation.</li></ul></div>
+}

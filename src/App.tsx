@@ -79,6 +79,7 @@ const CustomisationStudioPage = lazy(() => import('./pages/AddAll').then((m) => 
 const AccessMatrixPage = lazy(() => import('./pages/AddAll').then((m) => ({ default: m.AccessMatrixPage })))
 const FirstAidHubPage = lazy(() => import('./pages/FirstAid').then((m) => ({ default: m.FirstAidHubPage })))
 const MedicationReferencePage = lazy(() => import('./pages/MedicationReference').then((m) => ({ default: m.MedicationReferencePage })))
+const CompetitorGapCentre = lazy(() => import('./pages/CompetitorGaps').then((m) => ({ default: m.CompetitorGapCentre })))
 const BillingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.BillingPage })))
 const PricingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.PricingPage })))
 const ExpansionPanel = lazy(() => import('./components/ExpansionPanel').then((m) => ({ default: m.ExpansionPanel })))
@@ -3890,23 +3891,29 @@ export default function App() {
           onSave={saveCustomCode} onNavigate={go} toast={toast} onPreview={setCodePreview} />
       ) : <div className="card p-5">Select an organisation first — code applies per organisation.</div>
       case 'hubs': return <HubsPage />
-      case 'ai': return <AiPage />
+      case 'ai': return <div className="space-y-5"><AiPage /><CompetitorGapCentre {...careCtx} initial="AI note check" /></div>
       case 'design': return <DesignPage />
       case 'api': return <ApiPage />
       case 'ParticipantDetail': return <ParticipantDetailPage />
-      case 'roster-optimiser': return <RosterOptimiserPage {...careCtx} />
-      case 'claims-centre': return <ClaimsCentrePage {...careCtx} />
-      case 'payroll-centre': return <PayrollCentrePage {...careCtx} />
+      case 'roster-optimiser': return <div className="space-y-5"><RosterOptimiserPage {...careCtx} /><CompetitorGapCentre {...careCtx} initial="Vacant shifts" /></div>
+      case 'gap-claiming': return <CompetitorGapCentre {...careCtx} initial="Claiming & PRODA file" />
+      case 'gap-schads': return <CompetitorGapCentre {...careCtx} initial="SCHADS" />
+      case 'gap-offline': return <CompetitorGapCentre {...careCtx} initial="Offline queue" />
+      case 'gap-family': return <CompetitorGapCentre {...careCtx} initial="Family portal" />
+      case 'gap-vacant': return <CompetitorGapCentre {...careCtx} initial="Vacant shifts" />
+      case 'gap-ai': return <CompetitorGapCentre {...careCtx} initial="AI note check" />
+      case 'claims-centre': return <div className="space-y-5"><ClaimsCentrePage {...careCtx} /><CompetitorGapCentre {...careCtx} initial="Claiming & PRODA file" /></div>
+      case 'payroll-centre': return <div className="space-y-5"><PayrollCentrePage {...careCtx} /><CompetitorGapCentre {...careCtx} initial="SCHADS" /></div>
       case 'behaviour-centre': return <BehaviourCentrePage {...careCtx} />
-      case 'emar': return <MedicationCentrePage {...careCtx} />
+      case 'emar': return <div className="space-y-5"><MedicationCentrePage {...careCtx} /><CompetitorGapCentre {...careCtx} initial="eMAR depth" /></div>
       case 'crm': return <PipelinePage kind="crm" {...careCtx} />
       case 'recruitment': return <PipelinePage kind="recruitment" {...careCtx} />
       case 'quality': return <PipelinePage kind="quality" {...careCtx} />
-      case 'offline': return <OfflineCentrePage {...careCtx} />
+      case 'offline': return <div className="space-y-5"><OfflineCentrePage {...careCtx} /><CompetitorGapCentre {...careCtx} initial="Offline queue" /></div>
       case 'accessibility': return <AccessibilityCentrePage {...careCtx} />
-      case 'integrations': return <IntegrationsCentrePage {...careCtx} />
+      case 'integrations': return <div className="space-y-5"><IntegrationsCentrePage {...careCtx} /><CompetitorGapCentre {...careCtx} initial="Integrations" /></div>
       case 'alerts-centre': return <AlertsCentrePage {...careCtx} />
-      case 'family-portal': return <FamilyPortalPage {...careCtx} />
+      case 'family-portal': return <div className="space-y-5"><FamilyPortalPage {...careCtx} /><CompetitorGapCentre {...careCtx} initial="Family portal" /></div>
       case 'form-library': return <FormLibraryPage {...careCtx} />
       case 'ultimate-elite': return <UltimateElitePage orgId={currentOrg?.id} orgName={currentOrg?.name} role={myRole} demo={demo} readOnly={readOnlyPreview} />
       case 'voice-notes': return <VoiceNotesPage {...careCtx} />
@@ -4001,6 +4008,7 @@ export default function App() {
           if (alias === 'medication-reference') return <MedicationReferencePage {...careCtx} />
           if (alias === 'family-portal') return <FamilyPortalPage {...careCtx} />
           if (alias === 'form-library') return <FormLibraryPage {...careCtx} />
+          if (alias.startsWith('gap-')) return <CompetitorGapCentre {...careCtx} initial={alias==='gap-claiming'?'Claiming & PRODA file':alias==='gap-schads'?'SCHADS':alias==='gap-offline'?'Offline queue':alias==='gap-family'?'Family portal':alias==='gap-vacant'?'Vacant shifts':alias==='gap-ai'?'AI note check':'Integrations'} />
         }
         if (def) return (
           <GenericPage def={def} orgId={currentOrg?.id} orgName={currentOrg?.name} demo={demo}

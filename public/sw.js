@@ -4,7 +4,7 @@
 // health detail on a lock screen): title/body/url/tag only — the sender is
 // responsible for that, this worker just renders what it is given and
 // refuses cross-origin click targets.
-const CACHE = 'forgesync-shell-v5'
+const CACHE = 'forgesync-shell-v6'
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg']
 
 self.addEventListener('install', (e) => {
