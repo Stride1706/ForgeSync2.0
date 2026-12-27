@@ -4580,7 +4580,6 @@ export default function App() {
             <div className="min-w-0">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-extrabold leading-tight truncate">{currentOrg?.name ?? 'ForgeSync'}</span>
-                {currentOrg && <span className="hidden xl:inline-flex shrink-0 rounded-full border border-white/25 bg-white/10 px-2 py-0.5"><PoweredByForgeSync dark compact /></span>}
               </div>
               <div className="text-[12px] text-white/75 leading-tight truncate" aria-label="Breadcrumb">
                 {(() => {
@@ -4588,7 +4587,7 @@ export default function App() {
                   const core = CORE_PAGE_LABELS[page]
                   const label = def?.label ?? core?.label ?? 'Home'
                   const group = def?.group ?? core?.group ?? 'Home'
-                  return <>{group} <span aria-hidden>›</span> <span className="font-bold text-white">{label}</span>
+                  return <>{group !== label && <>{group} <span aria-hidden>›</span> </>}<span className="font-bold text-white">{label}</span>
                     {currentOrg ? ` · ${sectorLabel(currentOrg.sector)}` : ''}{demo ? ' · Demo' : ''}</>
                 })()}
               </div>
