@@ -1,8 +1,9 @@
 // Shared ForgeSync UI primitives (extracted from App.tsx, 2026-12-23
 // modernisation). Presentational only — no data, auth or tenancy logic.
-import type { ReactNode } from 'react'
-import { CheckCircle2, Flame, HeartHandshake, Plus, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { CheckCircle2, HeartHandshake, Plus, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { Dialogue } from './widgets'
+import { FORGESYNC_LOGO_URL, LOGO_FALLBACK_SRC } from './ForgeSyncLogo'
 
 export type Toast = { id: number; kind: 'success' | 'error'; text: string }
 
@@ -29,11 +30,15 @@ export const HEROES: Record<string, string> = {
   default: 'linear-gradient(120deg,#1e3a8a,#2563eb 55%,#06b6d4)',
 }
 export function LogoMark({ size = 40 }: { size?: number }) {
+  // Default ForgeSync logo (Base44 original asset, Michael's own app,
+  // loaded from his Base44 storage URL; /icon.svg flame on error).
+  // Organisation logo overrides this wherever an org logo is set.
+  const [src, setSrc] = useState(FORGESYNC_LOGO_URL)
   return (
-    <div className="rounded-2xl flex items-center justify-center shrink-0 text-white font-black"
-      style={{ width: size, height: size, background: 'linear-gradient(135deg,#f59e0b,#f97316)', boxShadow: '0 8px 18px rgba(245,158,11,.4)', fontSize: size * 0.42 }}>
-      <Flame size={size * 0.58} strokeWidth={2.4} />
-    </div>
+    <img src={src} alt="ForgeSync logo" width={size} height={size}
+      onError={() => { if (src !== LOGO_FALLBACK_SRC) setSrc(LOGO_FALLBACK_SRC) }}
+      className="rounded-2xl shrink-0 object-cover bg-white"
+      style={{ width: size, height: size, boxShadow: '0 8px 18px rgba(15,42,90,.35)' }} />
   )
 }
 export function Hero({ gradient, eyebrow, title, subtitle, stats, cta }: {

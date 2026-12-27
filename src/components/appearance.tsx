@@ -8,19 +8,24 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Accessibility, Award, BarChart3, Baby, Bell, BookOpen, Brain, Briefcase,
   Building2, CalendarClock, CalendarRange, Camera, Car, Check, CircleUserRound,
-  ClipboardList, Clock3, Code2, Download, Eye, FileText, Flag, Flame,
+  ClipboardList, Clock3, Code2, Copy, Download, Eye, FileText, Flag, Flame,
   FolderOpen, Globe, GraduationCap, HandCoins, Heart, HeartHandshake,
   History, Home, Image as ImageIcon, ImagePlus, KeyRound, LayoutDashboard,
-  LayoutGrid, Leaf, ListChecks, Lock, Mail, MapPin, MessageCircle,
-  MessagesSquare, Palette, Phone, Pill, Receipt, RotateCcw, Settings,
+  LayoutGrid, Leaf, ListChecks, Lock, Mail, MapPin, MessageCircle, Moon,
+  MessagesSquare, Palette, Phone, Pill, Plus, Receipt, RotateCcw, Settings,
   ShieldAlert, ShieldCheck, Siren, Sparkles, Star, Stethoscope, Sun, Target,
   Trash2, TrendingUp, Upload, Users, Video, Wallet, Wrench, Zap,
   type LucideIcon,
 } from 'lucide-react'
 import {
-  APPEARANCE_PRESETS, GROUP_ICON_CHOICES, GROUP_SYMBOL_CHOICES,
-  defaultAppearance, gradientWhiteContrast, groupIconFor, isHexColour,
-  type LogoShape, type OrgAppearance,
+  APPEARANCE_PRESETS, DENSITY_PAD, FONT_STACKS, GROUP_ICON_CHOICES,
+  GROUP_SYMBOL_CHOICES, MAX_SAVED_SCHEMES, ROLE_ACCENT_ROLES,
+  appearanceFromSettings, applySavedScheme, buttonRadiusFor,
+  defaultAppearance, effectiveAppearance, fontStackFor,
+  gradientWhiteContrast, groupIconFor, isHexColour, newSchemeId,
+  parseSchemeImport, schemeFromAppearance, surfaceStops, textOn,
+  type ButtonStyle, type Density, type LogoShape, type OrgAppearance,
+  type SavedScheme, type SurfaceStyle,
 } from '../lib/appearance'
 import { Badge, Field } from './ui'
 import { Avatar } from './widgets'
@@ -52,21 +57,24 @@ export function GroupIcon({ symbol, size = 15 }: { symbol: string; size?: number
 const shapeRadius = (shape: LogoShape) =>
   shape === 'circle' ? '999px' : shape === 'square' ? '6px' : '16px'
 
-/** Organisation logo with initials fallback. */
-export function OrgLogo({ orgName, appearance, size, logoText }: {
+/** Organisation logo with initials fallback. dark=true prefers the
+ *  dark-surface logo variant when one is set. */
+export function OrgLogo({ orgName, appearance, size, logoText, dark }: {
   orgName: string; appearance?: OrgAppearance; size?: number; logoText?: string
+  dark?: boolean
 }) {
   const px = size ?? appearance?.logoSize ?? 44
   const shape = appearance?.logoShape ?? 'rounded'
   const pad = appearance?.logoPadding ?? 4
-  if (appearance?.logoUrl) {
+  const logoUrl = (dark && appearance?.logoUrlDark) || appearance?.logoUrl
+  if (logoUrl) {
     return (
       <span className="inline-flex items-center justify-center shrink-0 overflow-hidden"
         style={{
           width: px, height: px, borderRadius: shapeRadius(shape),
-          background: appearance.logoBg || 'rgba(255,255,255,.18)', padding: pad,
+          background: appearance?.logoBg || 'rgba(255,255,255,.18)', padding: pad,
         }}>
-        <img src={appearance.logoUrl} alt={`${orgName} logo`}
+        <img src={logoUrl} alt={`${orgName} logo`}
           className="max-w-full max-h-full object-contain" draggable={false} />
       </span>
     )
@@ -216,8 +224,55 @@ function ColourField({ label, value, disabled, onChange }: {
   )
 }
 
-/** The one appearance panel: presets, colours, group symbols, logo.
- *  Parent keys it by organisation id so drafts never cross organisations. */
+/** Colour field where '' means "inherit / use the organisation accent". */
+function OptionalColourField({ label, value, fallback, disabled, onChange }: {
+  label: string; value: string; fallback: string; disabled?: boolean
+  onChange: (v: string) => void
+}) {
+  return (
+    <Field label={label}
+      error={value && !isHexColour(value) ? 'Use a hex colour like #2563eb, or clear it.' : undefined}>
+      <span className="flex gap-2">
+        <input type="color" className="w-12 h-11 rounded-lg border shrink-0"
+          style={{ borderColor: 'var(--border)' }} disabled={disabled}
+          value={isHexColour(value) ? value : isHexColour(fallback) ? fallback : '#2563eb'}
+          aria-label={`${label} picker`}
+          onChange={(e) => onChange(e.target.value)} />
+        <input className="input min-w-0" disabled={disabled} value={value} spellCheck={false}
+          placeholder={fallback} aria-label={`${label} hex`}
+          onChange={(e) => onChange(e.target.value)} />
+        <button type="button" className="btn-ghost !py-2 shrink-0" disabled={disabled || !value}
+          onClick={() => onChange('')}>Clear</button>
+      </span>
+    </Field>
+  )
+}
+
+/** Small segmented choice — wraps cleanly on a phone. */
+function Segmented<T extends string>({ label, value, options, disabled, onChange }: {
+  label: string; value: T; options: { id: T; label: string }[]
+  disabled?: boolean; onChange: (v: T) => void
+}) {
+  return (
+    <Field label={label}>
+      <span className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
+        {options.map((o) => (
+          <button key={o.id} type="button" disabled={disabled}
+            aria-pressed={value === o.id}
+            className={`pill ${value === o.id ? 'pill-active' : ''}`}
+            onClick={() => onChange(o.id)}>
+            {o.label}
+          </button>
+        ))}
+      </span>
+    </Field>
+  )
+}
+
+/** The one appearance panel: schemes library, colours, typography &
+ *  layout, role accents, dark pairing, group symbols, logo variants,
+ *  wordmark and branding preview. Parent keys it by organisation id so
+ *  drafts never cross organisations. */
 export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, onPreview, onSave }: {
   orgName: string; appearance: OrgAppearance; groups: string[]
   readOnly: boolean; demo: boolean
@@ -230,7 +285,11 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
   const [error, setError] = useState('')
   const [savedNote, setSavedNote] = useState('')
   const [iconGroup, setIconGroup] = useState(groups[0] ?? 'Home')
+  const [schemeName, setSchemeName] = useState('')
+  const [schemeNote, setSchemeNote] = useState('')
+  const [previewDark, setPreviewDark] = useState(false)
   const importRef = useRef<HTMLInputElement>(null)
+  const schemeImportRef = useRef<HTMLInputElement>(null)
 
   // Live preview: draft colours apply to the real shell while editing.
   useEffect(() => { onPreview(draft) }, [draft]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -240,7 +299,60 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
   const sidebarContrast = gradientWhiteContrast(draft.sidebarFrom, draft.sidebarTo)
   const headerContrast = gradientWhiteContrast(draft.headerFrom, draft.headerTo)
   const coloursValid = [draft.sidebarFrom, draft.sidebarTo, draft.headerFrom, draft.headerTo, draft.accent]
-    .every(isHexColour) && (draft.logoBg === '' || isHexColour(draft.logoBg))
+    .every(isHexColour)
+    && (draft.logoBg === '' || isHexColour(draft.logoBg))
+    && (draft.wordmark.colour === '' || isHexColour(draft.wordmark.colour))
+    && Object.values(draft.roleAccents).every(isHexColour)
+  const preview = effectiveAppearance(draft, previewDark)
+  const [pvSidebarFrom, pvSidebarTo] = surfaceStops(preview.sidebarFrom, preview.sidebarTo, preview.sidebarStyle)
+  const [pvHeaderFrom, pvHeaderTo] = surfaceStops(preview.headerFrom, preview.headerTo, preview.headerStyle)
+
+  // ── Saved schemes (stored inside this org's appearance on Save) ──
+  function saveCurrentAsScheme() {
+    if (!coloursValid) { setError('Fix the highlighted colours first — hex like #2563eb.'); return }
+    if (draft.savedSchemes.length >= MAX_SAVED_SCHEMES) {
+      setError(`Scheme library is full (${MAX_SAVED_SCHEMES}). Delete one before saving another.`); return
+    }
+    const fallback = APPEARANCE_PRESETS.find((p) => p.id === draft.preset)?.label
+      ?? `Scheme ${draft.savedSchemes.length + 1}`
+    const scheme = schemeFromAppearance(schemeName || fallback, draft)
+    patch({ savedSchemes: [...draft.savedSchemes, scheme], preset: `scheme:${scheme.id}` })
+    setSchemeName(''); setError('')
+    setSchemeNote(`“${scheme.name}” added to this organisation's scheme library as a draft — press Save appearance to keep it.`)
+  }
+  function duplicateScheme(s: SavedScheme) {
+    if (draft.savedSchemes.length >= MAX_SAVED_SCHEMES) {
+      setError(`Scheme library is full (${MAX_SAVED_SCHEMES}). Delete one before duplicating.`); return
+    }
+    const copy: SavedScheme = {
+      ...s, id: newSchemeId(), name: `${s.name} copy`.slice(0, 60),
+      roleAccents: { ...s.roleAccents },
+    }
+    patch({ savedSchemes: [...draft.savedSchemes, copy] })
+    setSchemeNote(`Duplicated as “${copy.name}” — rename it inline if you like, then Save appearance.`)
+  }
+  function downloadJson(filename: string, data: unknown) {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob); a.download = filename; a.click()
+    URL.revokeObjectURL(a.href)
+  }
+  const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'scheme'
+  async function importSchemes(file: File | undefined) {
+    if (!file) return
+    try {
+      const incoming = parseSchemeImport(JSON.parse(await file.text()) as unknown)
+      const room = MAX_SAVED_SCHEMES - draft.savedSchemes.length
+      if (room <= 0) throw new Error(`Scheme library is full (${MAX_SAVED_SCHEMES}) — delete one first.`)
+      // Fresh ids so an import can never overwrite an existing scheme.
+      const added = incoming.slice(0, room).map((s) => ({ ...s, id: newSchemeId() }))
+      patch({ savedSchemes: [...draft.savedSchemes, ...added] })
+      setError('')
+      setSchemeNote(`Imported ${added.length} scheme${added.length === 1 ? '' : 's'}`
+        + (incoming.length > added.length ? ` (${incoming.length - added.length} left out — library full)` : '')
+        + ' as a draft — press Save appearance to keep them.')
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+  }
 
   async function save() {
     if (!coloursValid) { setError('Fix the highlighted colours first — hex like #2563eb.'); return }
@@ -256,19 +368,19 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
   }
 
   function exportBundle() {
-    const blob = new Blob([JSON.stringify({ forgesyncAppearance: 1, orgName, appearance: draft }, null, 2)],
-      { type: 'application/json' })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `${orgName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-appearance.json`
-    a.click(); URL.revokeObjectURL(a.href)
+    downloadJson(`${slug(orgName)}-appearance.json`,
+      { forgesyncAppearance: 1, orgName, appearance: draft })
   }
   async function importBundle(file: File | undefined) {
     if (!file) return
     try {
-      const parsed = JSON.parse(await file.text()) as { appearance?: OrgAppearance }
-      if (!parsed.appearance) throw new Error('That file is not a ForgeSync appearance export.')
-      setDraft({ ...defaultAppearance(), ...parsed.appearance })
+      const parsed = JSON.parse(await file.text()) as { appearance?: unknown }
+      if (!parsed.appearance || typeof parsed.appearance !== 'object') {
+        throw new Error('That file is not a ForgeSync appearance export. For a single scheme, use Import scheme in the Schemes library.')
+      }
+      // Fully validated/clamped — an import can never smuggle in
+      // malformed colours, scripts or oversized scheme libraries.
+      setDraft(appearanceFromSettings({ appearance: parsed.appearance }))
       setLogoBlob(null); setError('')
       setSavedNote('Imported as a draft — preview it, then Save to apply to this organisation.')
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
@@ -281,16 +393,22 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
           <Palette size={19} /> Appearance — {orgName}
         </h2>
         <p className="text-sm mt-1" style={muted}>
-          Colours, section symbols and logo for {orgName} only. Changes preview live on the
-          sidebar and header as you pick; Save keeps them for everyone in this organisation.
+          Schemes, colours, typography, layout, section symbols, logo and wordmark for
+          {' '}{orgName} only. Changes preview live on the sidebar and header as you pick;
+          Save keeps them for everyone in this organisation.
           Other organisations keep their own look.
           {demo ? ' Demo mode: saved on this device, labelled demo.' : ''}
           {readOnly ? ' Read-only for your role — Org Admins can edit appearance.' : ''}
         </p>
       </div>
 
-      <section aria-label="Theme presets">
-        <h3 className="font-extrabold mb-3">Theme presets</h3>
+      <section aria-label="Schemes library">
+        <h3 className="font-extrabold mb-1.5">Schemes library</h3>
+        <p className="text-sm mb-3" style={muted}>
+          Start from a preset (dark schemes are marked), tweak the colours and style below,
+          then save the result as your own named scheme for {orgName}. Saved schemes live
+          inside this organisation&apos;s appearance — other organisations never see them.
+        </p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {APPEARANCE_PRESETS.map((p) => (
             <button key={p.id} type="button" disabled={readOnly} aria-pressed={draft.preset === p.id}
@@ -311,11 +429,111 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
                 }} />
                 <span className="block w-8 h-2 rounded-full mt-2.5 ml-2" style={{ background: p.accent }} />
               </span>
-              <span className="block text-[13px] font-bold mt-2">{p.label}</span>
+              <span className="block text-[13px] font-bold mt-2">
+                {p.label}{p.dark ? ' 🌙' : ''}
+              </span>
               {draft.preset === p.id && <span className="text-[12px] font-bold" style={{ color: 'var(--primary)' }}>Selected</span>}
             </button>
           ))}
         </div>
+        {!readOnly && (
+          <div className="flex flex-wrap gap-2 mt-4 items-end">
+            <div className="flex-1 min-w-[180px]">
+              <Field label="Save current colours & style as a scheme">
+                <input className="input" value={schemeName} maxLength={60}
+                  placeholder="Scheme name — e.g. Winter roster"
+                  aria-label="New scheme name"
+                  onChange={(e) => setSchemeName(e.target.value)} />
+              </Field>
+            </div>
+            <button type="button" className="btn-ghost" onClick={saveCurrentAsScheme}>
+              <Plus size={15} /> Save current as scheme
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => schemeImportRef.current?.click()}>
+              <Upload size={15} /> Import scheme JSON
+            </button>
+            <input ref={schemeImportRef} type="file" accept="application/json" className="hidden"
+              aria-label="Import scheme JSON"
+              onChange={(e) => { void importSchemes(e.target.files?.[0]); e.target.value = '' }} />
+          </div>
+        )}
+        {schemeNote && (
+          <p className="text-sm font-semibold flex items-center gap-1.5 mt-3" role="status">
+            <Check size={15} color="#16a34a" /> {schemeNote}
+          </p>
+        )}
+        {draft.savedSchemes.length > 0 ? (
+          <ul className="space-y-2.5 mt-4" aria-label="Saved schemes">
+            {draft.savedSchemes.map((s) => (
+              <li key={s.id} className="rounded-2xl border p-3"
+                style={{
+                  borderColor: draft.preset === `scheme:${s.id}` ? 'var(--primary)' : 'var(--border)',
+                  borderWidth: draft.preset === `scheme:${s.id}` ? 2 : 1,
+                  background: 'var(--surface)',
+                }}>
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="flex shrink-0" aria-hidden>
+                    {[s.sidebarFrom, s.sidebarTo, s.headerFrom, s.headerTo, s.accent].map((c, i) => (
+                      <span key={i} className="w-6 h-9 border border-white/40"
+                        style={{
+                          background: c,
+                          borderRadius: i === 0 ? '10px 0 0 10px' : i === 4 ? '0 10px 10px 0' : 0,
+                        }} />
+                    ))}
+                  </span>
+                  <span className="flex-1 min-w-[140px]">
+                    <input className="input !py-1.5 font-bold" value={s.name} maxLength={60}
+                      disabled={readOnly} aria-label={`Scheme name ${s.name}`}
+                      onChange={(e) => patch({
+                        savedSchemes: draft.savedSchemes.map((x) =>
+                          x.id === s.id ? { ...x, name: e.target.value.slice(0, 60) } : x),
+                      })} />
+                    <span className="block text-[12px] mt-1" style={muted}>
+                      {s.density} · radius {s.cornerRadius}px · {s.buttonStyle} buttons
+                      {draft.preset === `scheme:${s.id}` ? ' · currently applied' : ''}
+                      {draft.darkPresetId === s.id ? ' · dark pairing' : ''}
+                    </span>
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2 mt-2.5">
+                  {!readOnly && (
+                    <button type="button" className="btn-ghost !py-1.5"
+                      onClick={() => { patch(applySavedScheme(draft, s)); setSchemeNote(`“${s.name}” applied as a draft — preview it, then Save appearance.`) }}>
+                      <Check size={14} /> Apply
+                    </button>
+                  )}
+                  {!readOnly && (
+                    <button type="button" className="btn-ghost !py-1.5" onClick={() => duplicateScheme(s)}>
+                      <Copy size={14} /> Duplicate
+                    </button>
+                  )}
+                  <button type="button" className="btn-ghost !py-1.5"
+                    onClick={() => downloadJson(`${slug(s.name)}-scheme.json`,
+                      { forgesyncScheme: 1, scheme: s })}>
+                    <Download size={14} /> Export
+                  </button>
+                  {!readOnly && (
+                    <button type="button" className="btn-ghost !py-1.5"
+                      onClick={() => {
+                        patch({
+                          savedSchemes: draft.savedSchemes.filter((x) => x.id !== s.id),
+                          darkPresetId: draft.darkPresetId === s.id ? '' : draft.darkPresetId,
+                        })
+                        setSchemeNote(`“${s.name}” removed from the library as a draft — Save appearance to keep the removal.`)
+                      }}>
+                      <Trash2 size={14} /> Delete
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm mt-3" style={muted}>
+            No saved schemes yet — pick a preset or your own colours, name it above and save it
+            here for reuse (seasonal looks, a calmer night-shift scheme, and so on).
+          </p>
+        )}
       </section>
 
       <section aria-label="Custom colours">
@@ -343,22 +561,22 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
         <div className="rounded-2xl mt-4 overflow-hidden border" style={{ borderColor: 'var(--border)' }} aria-label="Appearance preview">
           <div className="flex">
             <div className="w-40 shrink-0 p-3 space-y-1.5 text-[12px] font-bold"
-              style={{ background: `linear-gradient(175deg,${draft.sidebarFrom},${draft.sidebarTo})`, color: '#fff' }}>
+              style={{ background: `linear-gradient(175deg,${pvSidebarFrom},${pvSidebarTo})`, color: textOn(pvSidebarFrom) }}>
               <div className="flex items-center gap-2">
-                <OrgLogo orgName={orgName} appearance={draft} size={30} />
+                <OrgLogo orgName={orgName} appearance={preview} size={30} dark={previewDark} />
                 <span className="truncate">{orgName}</span>
               </div>
               {groups.slice(0, 4).map((g) => (
                 <div key={g} className="flex items-center gap-1.5 rounded-lg px-2 py-1"
-                  style={g === groups[1] ? { background: draft.accent, color: '#0f172a' } : undefined}>
-                  <GroupIcon symbol={groupIconFor(draft, g)} size={13} />
+                  style={g === groups[1] ? { background: preview.accent, color: textOn(preview.accent) } : undefined}>
+                  <GroupIcon symbol={groupIconFor(preview, g)} size={13} />
                   <span className="truncate uppercase tracking-wide text-[10px]">{g}</span>
                 </div>
               ))}
             </div>
             <div className="flex-1 min-w-0">
-              <div className="px-4 py-3 text-white font-extrabold text-sm truncate"
-                style={{ background: `linear-gradient(90deg,${draft.headerFrom},${draft.headerTo})` }}>
+              <div className="px-4 py-3 font-extrabold text-sm truncate"
+                style={{ background: `linear-gradient(90deg,${pvHeaderFrom},${pvHeaderTo})`, color: textOn(pvHeaderFrom) }}>
                 {orgName} · header preview
               </div>
               <div className="p-4 text-sm" style={muted}>
@@ -368,6 +586,135 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
             </div>
           </div>
         </div>
+      </section>
+
+      <section aria-label="Typography and layout">
+        <h3 className="font-extrabold mb-1.5">Typography &amp; layout</h3>
+        <p className="text-sm mb-3" style={muted}>
+          Font, text size, spacing density, corner roundness and how the sidebar, header and
+          buttons are painted — for everyone in {orgName}. Fonts are system stacks, so nothing
+          downloads and it works offline. Personal accessibility settings (larger text, high
+          contrast) still sit on top for each person.
+        </p>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <Field label="Font">
+            <select className="input" disabled={readOnly} value={draft.fontFamily}
+              style={{ fontFamily: fontStackFor(draft.fontFamily) }}
+              onChange={(e) => patch({ fontFamily: e.target.value })}>
+              {FONT_STACKS.map((f) => (
+                <option key={f.id} value={f.id} style={{ fontFamily: f.stack }}>{f.label}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label={`Text size — ${Math.round(draft.fontScale * 100)}%`}>
+            <input type="range" min={0.85} max={1.3} step={0.05} disabled={readOnly}
+              className="w-full mt-3" value={draft.fontScale} aria-label="Text size scale"
+              onChange={(e) => patch({ fontScale: Number(e.target.value) })} />
+          </Field>
+          <Field label={`Corner radius — ${draft.cornerRadius}px`}>
+            <input type="range" min={0} max={28} step={1} disabled={readOnly}
+              className="w-full mt-3" value={draft.cornerRadius} aria-label="Corner radius"
+              onChange={(e) => patch({ cornerRadius: Number(e.target.value) })} />
+          </Field>
+          <Segmented<Density> label="Density" value={draft.density} disabled={readOnly}
+            options={[
+              { id: 'compact', label: 'Compact' },
+              { id: 'comfortable', label: 'Comfortable' },
+              { id: 'spacious', label: 'Spacious' },
+            ]}
+            onChange={(density) => patch({ density })} />
+          <Segmented<SurfaceStyle> label="Sidebar style" value={draft.sidebarStyle} disabled={readOnly}
+            options={[
+              { id: 'gradient', label: 'Gradient' },
+              { id: 'solid', label: 'Solid' },
+              { id: 'light', label: 'Light tint' },
+            ]}
+            onChange={(sidebarStyle) => patch({ sidebarStyle })} />
+          <Segmented<SurfaceStyle> label="Header style" value={draft.headerStyle} disabled={readOnly}
+            options={[
+              { id: 'gradient', label: 'Gradient' },
+              { id: 'solid', label: 'Solid' },
+              { id: 'light', label: 'Light tint' },
+            ]}
+            onChange={(headerStyle) => patch({ headerStyle })} />
+          <Segmented<ButtonStyle> label="Button style" value={draft.buttonStyle} disabled={readOnly}
+            options={[
+              { id: 'rounded', label: 'Rounded' },
+              { id: 'pill', label: 'Pill' },
+              { id: 'square', label: 'Square' },
+            ]}
+            onChange={(buttonStyle) => patch({ buttonStyle })} />
+        </div>
+        <p className="text-sm mt-3" style={{ fontFamily: fontStackFor(draft.fontFamily), fontSize: `${draft.fontScale}rem` }}>
+          Preview text at {Math.round(draft.fontScale * 100)}% — participant notes, roster
+          times and medication prompts will read like this.
+        </p>
+      </section>
+
+      <section aria-label="Role accents">
+        <h3 className="font-extrabold mb-1.5">Role accents</h3>
+        <p className="text-sm mb-3" style={muted}>
+          Optional accent colour per role — the active menu item and highlights pick up the
+          signed-in person&apos;s role colour. Leave a role clear to use the organisation
+          accent ({draft.accent}).
+        </p>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {ROLE_ACCENT_ROLES.map((role) => (
+            <OptionalColourField key={role.id} label={role.label}
+              value={draft.roleAccents[role.id] ?? ''} fallback={draft.accent}
+              disabled={readOnly}
+              onChange={(v) => {
+                const roleAccents = { ...draft.roleAccents }
+                if (v) roleAccents[role.id] = v; else delete roleAccents[role.id]
+                patch({ roleAccents })
+              }} />
+          ))}
+        </div>
+      </section>
+
+      <section aria-label="Dark mode pairing">
+        <h3 className="font-extrabold mb-1.5 flex items-center gap-2">
+          <Moon size={17} /> Dark mode pairing
+        </h3>
+        <p className="text-sm mb-3" style={muted}>
+          When someone switches ForgeSync to dark mode, these colours take over for
+          {' '}{orgName} — handy for night shift. Pick a dark preset or one of your saved
+          schemes, or leave it off to keep the same colours day and night.
+        </p>
+        <div className="grid sm:grid-cols-2 gap-4 items-end">
+          <Field label="Dark scheme">
+            <select className="input" disabled={readOnly} value={draft.darkPresetId}
+              onChange={(e) => patch({ darkPresetId: e.target.value })}>
+              <option value="">Same colours in dark mode</option>
+              <optgroup label="Dark presets">
+                {APPEARANCE_PRESETS.filter((p) => p.dark).map((p) => (
+                  <option key={p.id} value={p.id}>{p.label}</option>
+                ))}
+              </optgroup>
+              <optgroup label="All presets">
+                {APPEARANCE_PRESETS.filter((p) => !p.dark).map((p) => (
+                  <option key={p.id} value={p.id}>{p.label}</option>
+                ))}
+              </optgroup>
+              {draft.savedSchemes.length > 0 && (
+                <optgroup label="Your saved schemes">
+                  {draft.savedSchemes.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </Field>
+          <Segmented<'light' | 'dark'> label="Branding preview mode"
+            value={previewDark ? 'dark' : 'light'}
+            options={[{ id: 'light', label: 'Light preview' }, { id: 'dark', label: 'Dark preview' }]}
+            onChange={(v) => setPreviewDark(v === 'dark')} />
+        </div>
+        {draft.darkPresetId && !previewDark && (
+          <p className="text-[12px] mt-2" style={muted}>
+            Switch the branding preview to Dark (below) to see the paired scheme and dark logo.
+          </p>
+        )}
       </section>
 
       <section aria-label="Section symbols">
@@ -433,7 +780,7 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
       </section>
 
       <section aria-label="Organisation logo">
-        <h3 className="font-extrabold mb-3">Organisation logo</h3>
+        <h3 className="font-extrabold mb-3">Organisation logo, dark variant &amp; wordmark</h3>
         <ImageUploadField
           label={`${orgName} logo`}
           hint={draft.logoUrl
@@ -475,12 +822,193 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
             </span>
           </Field>
         </div>
+        <div className="mt-5">
+          <ImageUploadField
+            label={`${orgName} logo — dark variant`}
+            hint={draft.logoUrlDark
+              ? 'Dark variant set. It shows on dark surfaces (dark mode, dark sidebar) instead of the main logo.'
+              : 'Optional. A light/white version of your logo for dark surfaces — without it, the main logo is used everywhere.'}
+            currentUrl={draft.logoUrlDark}
+            preview={(
+              <span className="inline-flex items-center justify-center rounded-2xl shrink-0"
+                style={{ width: 64, height: 64, background: '#0f172a', padding: 6 }}>
+                <OrgLogo orgName={orgName} appearance={draft} size={52} dark />
+              </span>
+            )}
+            maxDim={512} format="png" disabled={readOnly}
+            onImage={(img) => patch({ logoUrlDark: img.dataUrl })}
+            onRemove={() => patch({ logoUrlDark: '' })} />
+          <p className="text-[12px] mt-2" style={muted}>
+            The dark variant is stored as a compressed image in this organisation&apos;s
+            settings (the main logo uses the storage bucket when available).
+          </p>
+        </div>
+
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-5">
+          <Field label="Browser-tab favicon">
+            <label className="flex items-center gap-2.5 min-h-[44px] text-sm font-semibold cursor-pointer">
+              <input type="checkbox" className="w-5 h-5" disabled={readOnly}
+                checked={draft.faviconFromLogo}
+                onChange={(e) => patch({ faviconFromLogo: e.target.checked })} />
+              Use our logo as the favicon
+            </label>
+          </Field>
+          <Field label="Wordmark">
+            <label className="flex items-center gap-2.5 min-h-[44px] text-sm font-semibold cursor-pointer">
+              <input type="checkbox" className="w-5 h-5" disabled={readOnly}
+                checked={draft.wordmark.show}
+                onChange={(e) => patch({ wordmark: { ...draft.wordmark, show: e.target.checked } })} />
+              Show wordmark beside the logo
+            </label>
+          </Field>
+          <Field label="Wordmark text">
+            <input className="input" disabled={readOnly || !draft.wordmark.show}
+              value={draft.wordmark.text} maxLength={80} placeholder={orgName}
+              style={{ fontFamily: fontStackFor(draft.wordmark.font) }}
+              onChange={(e) => patch({ wordmark: { ...draft.wordmark, text: e.target.value } })} />
+          </Field>
+          <Field label="Wordmark font">
+            <select className="input" disabled={readOnly || !draft.wordmark.show}
+              value={draft.wordmark.font}
+              style={{ fontFamily: fontStackFor(draft.wordmark.font) }}
+              onChange={(e) => patch({ wordmark: { ...draft.wordmark, font: e.target.value } })}>
+              {FONT_STACKS.map((f) => (
+                <option key={f.id} value={f.id} style={{ fontFamily: f.stack }}>{f.label}</option>
+              ))}
+            </select>
+          </Field>
+          <OptionalColourField label="Wordmark colour (clear = inherit)"
+            value={draft.wordmark.colour} fallback="#ffffff"
+            disabled={readOnly || !draft.wordmark.show}
+            onChange={(colour) => patch({ wordmark: { ...draft.wordmark, colour } })} />
+        </div>
+        {draft.faviconFromLogo && !draft.logoUrl && (
+          <p className="text-sm font-semibold mt-3 rounded-xl px-3.5 py-2.5" role="alert"
+            style={{ background: '#fef3c7', color: '#92400e' }}>
+            Favicon is on but no logo is uploaded yet — the ForgeSync favicon stays until
+            you add one.
+          </p>
+        )}
         <p className="text-[12px] mt-3" style={muted}>
           Logos are public-facing branding: saved to the org-branding storage bucket
           (path <code>{'{organisation-id}'}/logo.png</code>) when available, otherwise as a
           compressed image in this organisation&apos;s settings. Never upload participant or
           staff photos as a logo — those belong on their records.
         </p>
+      </section>
+
+      <section aria-label="Branding preview">
+        <h3 className="font-extrabold mb-1.5">Branding preview{previewDark ? ' — dark pairing' : ''}</h3>
+        <p className="text-sm mb-3" style={muted}>
+          How {orgName} branding reads on the sign-in card and organisation card with the
+          current draft{previewDark ? ' in dark mode' : ''}. The real sidebar and header are
+          previewing live too.
+        </p>
+        <div className="grid sm:grid-cols-2 gap-4">
+          {/* Login card mock */}
+          <div className="overflow-hidden border"
+            style={{
+              borderColor: 'var(--border)', borderRadius: preview.cornerRadius,
+              background: previewDark ? '#0f172a' : 'var(--surface)',
+              color: previewDark ? '#f1f5f9' : 'var(--text)',
+              fontFamily: fontStackFor(preview.fontFamily),
+            }}>
+            <div style={{
+              background: `linear-gradient(120deg,${pvHeaderFrom},${pvHeaderTo})`,
+              color: textOn(pvHeaderFrom), padding: DENSITY_PAD[preview.density] + 4,
+            }}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <OrgLogo orgName={orgName} appearance={preview} size={40} dark={previewDark} />
+                <span className="min-w-0">
+                  <span className="block font-extrabold truncate"
+                    style={{
+                      fontFamily: fontStackFor(preview.wordmark.font),
+                      color: preview.wordmark.colour || undefined,
+                      fontSize: `${1.05 * preview.fontScale}rem`,
+                    }}>
+                    {preview.wordmark.show ? (preview.wordmark.text || orgName) : orgName}
+                  </span>
+                  <span className="block text-[12px] opacity-85">Sign in to ForgeSync</span>
+                </span>
+              </div>
+            </div>
+            <div style={{ padding: DENSITY_PAD[preview.density] + 4 }}>
+              <div className="rounded-lg border px-3 py-2.5 text-sm mb-2.5"
+                style={{ borderColor: previewDark ? '#334155' : 'var(--border)', borderRadius: Math.min(preview.cornerRadius, 14) }}>
+                you@example.org.au
+              </div>
+              <div className="rounded-lg border px-3 py-2.5 text-sm mb-3"
+                style={{ borderColor: previewDark ? '#334155' : 'var(--border)', borderRadius: Math.min(preview.cornerRadius, 14) }}>
+                ••••••••
+              </div>
+              <span className="inline-flex items-center justify-center font-bold text-sm px-4 py-2.5"
+                style={{
+                  background: preview.accent, color: textOn(preview.accent),
+                  borderRadius: buttonRadiusFor(preview),
+                }}>
+                Sign in
+              </span>
+            </div>
+          </div>
+          {/* Organisation card mock */}
+          <div className="overflow-hidden border"
+            style={{
+              borderColor: 'var(--border)', borderRadius: preview.cornerRadius,
+              background: previewDark ? '#111827' : 'var(--surface)',
+              color: previewDark ? '#f1f5f9' : 'var(--text)',
+              fontFamily: fontStackFor(preview.fontFamily),
+            }}>
+            <div className="flex">
+              <div className="w-24 shrink-0"
+                style={{
+                  background: `linear-gradient(175deg,${pvSidebarFrom},${pvSidebarTo})`,
+                  color: textOn(pvSidebarFrom), padding: DENSITY_PAD[preview.density],
+                }}>
+                <OrgLogo orgName={orgName} appearance={preview} size={34} dark={previewDark} />
+                {groups.slice(0, 3).map((g, i) => (
+                  <div key={g} className="flex items-center gap-1 mt-2 px-1.5 py-1 text-[10px] font-bold uppercase tracking-wide"
+                    style={i === 1
+                      ? { background: preview.accent, color: textOn(preview.accent), borderRadius: buttonRadiusFor(preview) }
+                      : undefined}>
+                    <GroupIcon symbol={groupIconFor(preview, g)} size={11} />
+                    <span className="truncate">{g}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="flex-1 min-w-0" style={{ padding: DENSITY_PAD[preview.density] + 4 }}>
+                <div className="font-extrabold truncate"
+                  style={{
+                    fontFamily: fontStackFor(preview.wordmark.font),
+                    color: preview.wordmark.colour || undefined,
+                    fontSize: `${preview.fontScale}rem`,
+                  }}>
+                  {preview.wordmark.show ? (preview.wordmark.text || orgName) : orgName}
+                </div>
+                <p className="text-[13px] mt-1" style={{ color: previewDark ? '#cbd5e1' : 'var(--muted)' }}>
+                  Organisation card · {preview.density} density · {preview.buttonStyle} buttons
+                </p>
+                <div className="flex flex-wrap gap-1.5 mt-3">
+                  {ROLE_ACCENT_ROLES.filter((r) => preview.roleAccents[r.id]).map((r) => (
+                    <span key={r.id} className="badge"
+                      style={{
+                        background: preview.roleAccents[r.id],
+                        color: textOn(preview.roleAccents[r.id]),
+                      }}>
+                      {r.label}
+                    </span>
+                  ))}
+                  <span className="inline-flex items-center font-bold text-[13px] px-3 py-1.5"
+                    style={{
+                      background: preview.accent, color: textOn(preview.accent),
+                      borderRadius: buttonRadiusFor(preview),
+                    }}>
+                    Open
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
 
       {error && <p className="text-sm font-semibold text-red-600" role="alert">{error}</p>}
@@ -500,8 +1028,8 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
         )}
         {!readOnly && (
           <button type="button" className="btn-ghost" disabled={saving}
-            onClick={() => { setDraft({ ...defaultAppearance(), logoUrl: draft.logoUrl, logoSource: draft.logoSource }); setSavedNote('Reset to ForgeSync defaults as a draft — Save to apply. Logo kept; remove it above if wanted.') }}>
-            <RotateCcw size={15} /> Reset colours &amp; symbols
+            onClick={() => { setDraft({ ...defaultAppearance(), logoUrl: draft.logoUrl, logoSource: draft.logoSource, logoUrlDark: draft.logoUrlDark, savedSchemes: draft.savedSchemes }); setSavedNote('Reset to ForgeSync defaults as a draft — Save to apply. Logos and your saved schemes are kept.') }}>
+            <RotateCcw size={15} /> Reset colours, style &amp; symbols
           </button>
         )}
         <button type="button" className="btn-ghost" onClick={exportBundle}>
@@ -572,7 +1100,13 @@ export function PersonalColoursPanel({ orgName, orgAppearance, personal, onSaveP
       <div className="flex flex-wrap gap-2">
         <button type="button" className="btn-primary"
           disabled={![draft.sidebarFrom, draft.sidebarTo, draft.accent].every(isHexColour)}
-          onClick={() => onSavePersonal({ ...orgAppearance, ...draft, groupIcons: orgAppearance.groupIcons, logoUrl: orgAppearance.logoUrl, logoSource: orgAppearance.logoSource })}>
+          onClick={() => onSavePersonal({
+            ...orgAppearance, ...draft,
+            groupIcons: orgAppearance.groupIcons, logoUrl: orgAppearance.logoUrl,
+            logoSource: orgAppearance.logoSource, logoUrlDark: orgAppearance.logoUrlDark,
+            savedSchemes: orgAppearance.savedSchemes, wordmark: orgAppearance.wordmark,
+            faviconFromLogo: orgAppearance.faviconFromLogo,
+          })}>
           Use my colours on this device
         </button>
         {personal && (

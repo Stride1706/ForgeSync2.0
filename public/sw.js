@@ -4,7 +4,7 @@
 // health detail on a lock screen): title/body/url/tag only — the sender is
 // responsible for that, this worker just renders what it is given and
 // refuses cross-origin click targets.
-const CACHE = 'forgesync-shell-v3'
+const CACHE = 'forgesync-shell-v5'
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg']
 
 self.addEventListener('install', (e) => {
@@ -67,7 +67,7 @@ self.addEventListener('push', (e) => {
   const body = typeof payload.body === 'string' ? payload.body.slice(0, 500) : 'You have a new update.'
   const options = {
     body,
-    icon: '/icon.svg',
+    icon: 'https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/object/public/base44-prod/public/698d38df04fe7972e8dde764/e16e90c46_Designer.png',
     badge: '/icon.svg',
     tag: typeof payload.tag === 'string' && payload.tag ? payload.tag.slice(0, 64) : 'forgesync',
     renotify: false,

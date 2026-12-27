@@ -15,6 +15,12 @@ import {
   ShieldCheck, Smartphone, Sparkles, Timer, Trash2, TriangleAlert, Upload, WifiOff,
   type LucideIcon,
 } from 'lucide-react'
+import { Dialogue } from '../components/widgets'
+import {
+  backupFilename, backupKeyForOrg, buildOrgBackup, isBackupAdmin,
+  logBackupAudit, previewRestore, restoreDeviceEntries,
+  type RestorePreview,
+} from '../lib/orgBackup'
 
 export interface UltimateEliteProps {
   orgId?: string
@@ -203,21 +209,9 @@ interface SecurityPrefs {
   mfaPrompt: boolean; sessionMinutes: number; reauthSensitive: boolean
   deviceReview: boolean; lastReauthTest?: string; auditReviewed: Record<string, boolean>
 }
-const BACKUP_APP = 'forgesync-backup'
-const backupAllowKey = (key: string) =>
-  key.startsWith('fs-') && !/secret|password|token|api[-_]?key/i.test(key)
-// Tenant isolation: a backup labelled for one organisation must not carry
-// another organisation's device data. Org-scoped keys embed the org id;
-// only this org's keys plus global device prefs are exported/restored.
-const GLOBAL_PREF_KEYS = new Set(['fs-theme', 'fs-text-scale', 'fs-reduced-motion',
-  'fs-high-contrast', 'fs-pinned-pages', 'fs-recent-pages', 'fs-demo-role'])
-const backupKeyForOrg = (key: string, orgId?: string) => {
-  if (!backupAllowKey(key)) return false
-  if (GLOBAL_PREF_KEYS.has(key)) return true
-  if (!orgId) return false
-  return key.includes(`:${orgId}:`) || key.includes(`:${orgId}`) ||
-    key.includes(`-${orgId}-`) || key.endsWith(`:${orgId}`)
-}
+// Backup export / restore preview logic lives in src/lib/orgBackup.ts:
+// org-scoped, admin-only, secret-stripped, checksum-verified, and a backup
+// for another organisation is refused rather than re-scoped.
 
 function SecurityTab(ctx: TabCtx) {
   const online = useOnline()
@@ -228,9 +222,11 @@ function SecurityTab(ctx: TabCtx) {
     { mfaPrompt: true, sessionMinutes: 60, reauthSensitive: true, deviceReview: false, auditReviewed: {} }, ctx.readOnly)
   const [reauthOpen, setReauthOpen] = useState(false)
   const [importText, setImportText] = useState('')
-  const [importReport, setImportReport] = useState<{ ok: boolean; lines: string[]; entries?: { key: string; value: string }[] } | null>(null)
-  const [restoreConfirm, setRestoreConfirm] = useState(false)
+  const [preview, setPreview] = useState<RestorePreview | null>(null)
+  const [restoreOpen, setRestoreOpen] = useState(false)
+  const [backupBusy, setBackupBusy] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
+  const backupAdmin = isBackupAdmin(ctx.role)
 
   useEffect(() => {
     let live = true
@@ -250,58 +246,69 @@ function SecurityTab(ctx: TabCtx) {
   const patch = (p: Partial<SecurityPrefs>) => setPrefs((prev) => ({ ...prev, ...p }))
 
   const exportBackup = async () => {
-    const entries = scanStorage((k) => backupKeyForOrg(k, ctx.orgId)).map((e) => ({ key: e.key, value: e.raw }))
-    const payload = JSON.stringify(entries)
-    const backup = {
-      app: BACKUP_APP, version: 1, exportedAt: new Date().toISOString(),
-      organisationId: ctx.orgId ?? null, organisationName: ctx.orgName ?? null,
-      scope: 'Device-local ForgeSync data only (preferences, queues, checklists). Live organisation records live in the database and are backed up there — this file is not a full database backup.',
-      entryCount: entries.length, checksumSha256: await sha256Hex(payload), entries,
-    }
-    downloadText(`forgesync-backup-${orgScope(ctx.orgId)}-${new Date().toISOString().slice(0, 10)}.json`,
-      JSON.stringify(backup, null, 2), 'application/json')
-    ctx.notify('success', `Backup downloaded — ${entries.length} device-local entries, checksum included. Store it somewhere private: it can contain queued notes.`)
+    if (!backupAdmin) { ctx.notify('error', 'Organisation backup is admin only — a Developer or Org Admin must run it.'); return }
+    setBackupBusy('export')
+    try {
+      const bundle = await buildOrgBackup({
+        orgId: ctx.orgId, orgName: ctx.orgName, role: ctx.role, demo: ctx.demo,
+        deviceEntries: scanStorage((k) => backupKeyForOrg(k, ctx.orgId))
+          .map((e) => ({ key: e.key, value: e.raw })),
+      })
+      downloadText(backupFilename(ctx.orgName, ctx.orgId),
+        JSON.stringify(bundle, null, 2), 'application/json')
+      const audited = await logBackupAudit(ctx.orgId, 'backup_exported', {
+        organisationName: ctx.orgName ?? null, totalRows: bundle.manifest.totalRows,
+        deviceEntries: bundle.manifest.deviceEntryCount,
+        skippedTables: bundle.manifest.skippedTables.map((t) => t.table),
+        checksumSha256: bundle.checksumSha256,
+      }, ctx.demo)
+      ctx.notify('success',
+        `Backup downloaded for ${ctx.orgName ?? 'this organisation'} — ${bundle.manifest.totalRows} live rows across ` +
+        `${Object.keys(bundle.manifest.tableCounts).length} tables plus ${bundle.manifest.deviceEntryCount} device entries, ` +
+        `checksum included${bundle.manifest.skippedTables.length ? `, ${bundle.manifest.skippedTables.length} table(s) skipped (see manifest in the file)` : ''}. ` +
+        (ctx.demo ? 'Demo bundle: device/demo entries only. '
+          : audited ? 'Export recorded in the audit log. '
+            : 'Warning: the audit-log entry could not be recorded — check the Audit Trail. ') +
+        'Store it somewhere private: it contains care records.')
+    } catch (e) {
+      ctx.notify('error', e instanceof Error ? e.message : 'Backup export failed.')
+    } finally { setBackupBusy('') }
   }
 
   const validateImport = async (text: string) => {
-    const lines: string[] = []
-    let parsed: Record<string, unknown>
-    try { parsed = JSON.parse(text) as Record<string, unknown> }
-    catch { setImportReport({ ok: false, lines: ['Not valid JSON — nothing was changed.'] }); return }
-    if (parsed.app !== BACKUP_APP) lines.push(`App marker is "${String(parsed.app ?? 'missing')}", expected "${BACKUP_APP}".`)
-    if (parsed.version !== 1) lines.push(`Unsupported backup version: ${String(parsed.version ?? 'missing')} (expected 1).`)
-    if (parsed.organisationId && ctx.orgId && parsed.organisationId !== ctx.orgId)
-      lines.push(`WARNING: backup belongs to organisation ${String(parsed.organisationId)}, you are in ${ctx.orgId}. Restoring would mix organisations.`)
-    const rawEntries = Array.isArray(parsed.entries) ? parsed.entries : []
-    if (!Array.isArray(parsed.entries)) lines.push('No entries array found.')
-    const entries: { key: string; value: string }[] = []
-    let rejected = 0
-    for (const e of rawEntries) {
-      const rec = e as { key?: unknown; value?: unknown }
-      if (typeof rec.key === 'string' && typeof rec.value === 'string' && backupKeyForOrg(rec.key, ctx.orgId)) entries.push({ key: rec.key, value: rec.value })
-      else rejected++
-    }
-    if (rejected) lines.push(`${rejected} entr${rejected === 1 ? 'y' : 'ies'} rejected (not an allowed ForgeSync device key, or looks like a secret).`)
-    if (typeof parsed.checksumSha256 === 'string') {
-      const actual = await sha256Hex(JSON.stringify(rawEntries))
-      lines.push(actual === parsed.checksumSha256
-        ? 'Checksum verified — file matches what was exported.'
-        : 'Checksum MISMATCH — file was edited or corrupted since export. Do not restore unless you know why.')
-      if (actual !== parsed.checksumSha256) { setImportReport({ ok: false, lines, entries }); return }
-    } else lines.push('No checksum in file — integrity cannot be verified.')
-    lines.push(`${entries.length} restorable entries found. Exported ${fmtDT(typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null)} for ${String(parsed.organisationName ?? 'unknown organisation')}.`)
-    const fatal = lines.some((l) => l.startsWith('App marker') || l.startsWith('Unsupported') || l.startsWith('No entries'))
-    setImportReport({ ok: !fatal && entries.length > 0, lines, entries })
-    setRestoreConfirm(false)
+    setBackupBusy('preview')
+    try {
+      const report = await previewRestore(text, {
+        orgId: ctx.orgId, orgName: ctx.orgName, role: ctx.role, demo: ctx.demo,
+      })
+      setPreview(report)
+      setRestoreOpen(false)
+      await logBackupAudit(ctx.orgId,
+        report.ok ? 'backup_restore_previewed' : 'backup_restore_refused', {
+          backupOrganisationId: report.organisationId,
+          totalRows: report.totalRows, deviceEntries: report.deviceEntries.length,
+          conflicts: report.conflicts, fatal: report.fatal,
+        }, ctx.demo)
+    } catch (e) {
+      ctx.notify('error', e instanceof Error ? e.message : 'Restore preview failed.')
+    } finally { setBackupBusy('') }
   }
 
-  const restore = () => {
-    if (!importReport?.entries || ctx.readOnly) return
-    let written = 0
-    for (const e of importReport.entries) {
-      try { localStorage.setItem(e.key, e.value); written++ } catch { /* quota */ }
-    }
-    ctx.notify('success', `Restored ${written} device-local entries. Reload ForgeSync so every page picks them up.`)
+  const restore = async () => {
+    if (!preview?.ok || ctx.readOnly || !backupAdmin) return
+    const written = restoreDeviceEntries(preview.deviceEntries, ctx.orgId)
+    const audited = await logBackupAudit(ctx.orgId, 'backup_restored_device_entries', {
+      backupOrganisationId: preview.organisationId, exportedAt: preview.exportedAt,
+      deviceEntriesWritten: written, liveRowsPreviewOnly: preview.totalRows,
+    }, ctx.demo)
+    setRestoreOpen(false)
+    ctx.notify('success',
+      `Restored ${written} device entries for ${ctx.orgName ?? 'this organisation'}. ` +
+      (preview.totalRows
+        ? `${preview.totalRows} live rows were previewed only and were NOT imported — live recovery uses Supabase backups / a reviewed import. `
+        : '') +
+      (ctx.demo ? '' : audited ? 'Restore recorded in the audit log. ' : 'Warning: the audit-log entry could not be recorded. ') +
+      'Reload ForgeSync so every page picks the restored settings up.')
     setProbe((p) => p + 1)
   }
 
@@ -343,14 +350,59 @@ function SecurityTab(ctx: TabCtx) {
         </div>
       </Section>
 
+      <Section title="Trust, privacy & where your data lives" icon={ShieldCheck}
+        sub="Plain-English data map. This is a design statement to verify against the live system, not a certification, accreditation or legal privacy policy."
+        badge={<Pill text="NO FALSE CLAIMS" tone="amber" />}>
+        <div className="p-4 rounded-2xl border-2 mb-4" style={{ borderColor: '#f59e0b' }} role="note">
+          <p className="font-extrabold flex items-center gap-2">
+            <TriangleAlert size={17} color="#b45309" />Before real care data goes in
+          </p>
+          <p className="text-sm mt-1" style={muted}>
+            Real care data should wait until the support-worker isolation live test passes — signing in as a real
+            support worker and proving they can see only their assigned participants and shifts, and nothing from
+            another organisation. That live test is <b style={{ color: 'var(--text)' }}>pending as at 27 December 2026</b>.
+            Until it passes, use labelled demo/test data only. The same applies to each new migration: code in the
+            repo is not protection until it is applied in Supabase and tested live.
+          </p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm min-w-[620px]">
+            <thead><tr className="text-left" style={muted}><th className="py-2 pr-3">What</th><th className="py-2 pr-3">Where it lives</th><th className="py-2">What that means</th></tr></thead>
+            <tbody>
+              {[
+                ['Live care records, rosters, memberships', 'Supabase (Postgres + Auth)', 'Row-level security scopes every record to one organisation; support workers are further limited to assigned participants/shifts.'],
+                ['The app itself (pages, code, PWA shell)', 'Cloudflare Pages', 'Cloudflare serves the app shell only. Care records are not stored in the app bundle; they are fetched from Supabase after sign-in.'],
+                ['Offline queues, preferences, checklists', 'This device (browser storage)', 'Org-scoped keys on the device, included in the backup export below. Clearing browser data or losing the device loses unsynced queue items.'],
+                ['Passwords, invite tokens, API keys', 'Supabase Auth / server secrets — never in exports', 'Backups exclude secret-bearing tables and strip secret-named fields. If a key ever appears in client code or a file, rotate it.'],
+                ['Organisation custom code', 'Organisation settings, run sandboxed', 'Custom JS runs in a sandboxed iframe with no same-origin access; ?safe-mode=1 disables custom code, layouts and appearance.'],
+                ['Backups you download here', 'Wherever you store the JSON file', 'The file contains care records for one organisation. Treat it like a care record: private storage, limited access, delete old copies.'],
+              ].map(([what, where, means]) => (
+                <tr key={what} className="border-t" style={{ borderColor: 'var(--border)' }}>
+                  <td className="py-2.5 pr-3 font-bold">{what}</td>
+                  <td className="py-2.5 pr-3">{where}</td>
+                  <td className="py-2.5" style={muted}>{means}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <ul className="space-y-2 text-sm mt-4" style={muted}>
+          <li>• <b style={{ color: 'var(--text)' }}>Not claimed:</b> no security certification, no penetration-test result, no data-residency guarantee and no point-in-time recovery promise is made on this page. Database backup/retention depends on the Supabase plan in use — check it in the Supabase console.</li>
+          <li>• <b style={{ color: 'var(--text)' }}>Audit trail:</b> key actions (including backup export, restore preview/refusal and device restore) are written to the organisation audit log when live. It is evidence, not a guarantee that every screen view is recorded.</li>
+          <li>• <b style={{ color: 'var(--text)' }}>Your obligations still apply:</b> privacy consent, NDIS Practice Standards, worker screening and reportable-incident duties sit with the provider; ForgeSync records the evidence, it does not discharge the obligation.</li>
+        </ul>
+      </Section>
+
       <div className="grid lg:grid-cols-2 gap-5 items-start">
         <Section title="Privacy & security design" icon={Lock}
           sub="How ForgeSync is built to protect care data. Each line is a design commitment to verify in the live app — not a certification claim.">
           <ul className="space-y-2.5 text-sm">
             {[
-              ['Owner-approved access', 'Nobody joins an organisation without an invite or owner approval; roles are assigned, never self-claimed.'],
-              ['Organisation isolation', 'Every live record is organisation-scoped and row-level-security enforced, so one provider can never read another\u2019s data.'],
-              ['Support workers see less', 'Assigned participants and shifts only — no billing, no payroll exports, no admin centres (this page enforces that too).'],
+              ['Owner-approved access', 'Nobody joins an organisation without an invite or owner approval; roles are assigned, never self-claimed. Invitations are bound to the invited email — a forwarded link cannot be accepted by a different account (migration 0018).'],
+              ['Organisation isolation', 'Every live record is organisation-scoped and row-level-security (RLS) enforced in Supabase, so one provider cannot read another\u2019s data through the app or the API.'],
+              ['Support workers see less', 'Support workers are assigned-only: their assigned participants and shifts, plus Forge AI and the First Aid Hub — no billing, no payroll exports, no admin centres (this page enforces that too).'],
+              ['Custom code is sandboxed', 'Organisation custom JavaScript runs only inside a sandboxed iframe (allow-scripts, no same-origin access) and can talk to the app only through navigate/toast messages. Trusted main-thread JS is deliberately not shipped.'],
+              ['Safe-mode escape hatch', 'Adding ?safe-mode=1 to the URL disables all custom code, custom layouts and organisation appearance for that visit — the way back in if an organisation\u2019s own customisation breaks its app.'],
               ['Secrets stay server-side', 'AI, Stripe and push private keys belong in server secrets, never in the browser bundle. If a key ever appears in client code, rotate it.'],
               ['Offline cache stays clean', 'The service worker caches the app shell only — API and auth responses are never cached on shared devices.'],
               ['Demo data is labelled', 'Sample rows always say DEMO. Nothing demo is ever presented as a real participant, worker or payment.'],
@@ -423,63 +475,125 @@ function SecurityTab(ctx: TabCtx) {
         </div>
       </Section>
 
-      <Section title="Backup export & restore (device data)" icon={Database}
-        sub="Exports this device\u2019s ForgeSync preferences, queues and checklists as checksummed JSON. Live organisation records are backed up in the database — never rely on a browser file as your only copy of care records."
-        badge={<Pill text="JSON · SHA-256 CHECKSUM" tone="blue" />}>
+      <Section title="Organisation backup & restore preview" icon={Database}
+        sub="Admin-only JSON bundle for the selected organisation: its live rows from allowlisted tables (scoped by organisation, RLS-enforced, secrets/tokens/keys excluded) plus this device\u2019s org-scoped entries, with a SHA-256 checksum and a manifest of anything skipped. Restore previews counts and conflicts first and refuses a backup belonging to another organisation."
+        badge={<Pill text={backupAdmin ? 'ADMIN ONLY · JSON · SHA-256' : 'ADMIN ONLY'} tone="blue" />}>
+        {!backupAdmin && (
+          <div className="p-4 rounded-2xl border border-amber-300 bg-amber-50 text-amber-800 text-sm font-medium mb-4" role="note">
+            Backup and restore are admin only. Your role ({roleLabel(ctx.role)}) can read this page, but a Developer
+            or Org Admin of {ctx.orgName ?? 'this organisation'} must run an export or restore — the file contains care records.
+          </div>
+        )}
         <div className="flex flex-wrap gap-3">
-          <button type="button" className="btn-primary" onClick={exportBackup}><Download size={16} />Download backup JSON</button>
-          <button type="button" className="btn-ghost" disabled={ctx.readOnly} onClick={() => fileRef.current?.click()}><Upload size={16} />Choose backup file…</button>
+          <button type="button" className="btn-primary" disabled={!backupAdmin || !!backupBusy} onClick={exportBackup}>
+            <Download size={16} />{backupBusy === 'export' ? 'Exporting…' : `Download backup JSON${ctx.orgName ? ` — ${ctx.orgName}` : ''}`}
+          </button>
+          <button type="button" className="btn-ghost" disabled={!backupAdmin || ctx.readOnly || !!backupBusy}
+            onClick={() => fileRef.current?.click()}><Upload size={16} />Choose backup file to preview…</button>
           <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" aria-label="Backup file"
             onChange={async (e) => {
               const f = e.target.files?.[0]
               if (!f) return
-              if (f.size > 5 * 1024 * 1024) { ctx.notify('error', 'File is over 5 MB — refusing to load it.'); return }
+              if (f.size > 25 * 1024 * 1024) { ctx.notify('error', 'File is over 25 MB — refusing to load it in the browser.'); return }
               const text = await f.text()
               setImportText(text)
               await validateImport(text)
             }} />
         </div>
         <ol className="list-decimal pl-5 text-sm space-y-1.5 mt-4" style={muted}>
-          <li><b style={{ color: 'var(--text)' }}>Export</b> before switching devices, clearing browser data, or handing a shared device to someone else.</li>
-          <li><b style={{ color: 'var(--text)' }}>Store privately</b> — queued offline notes can be inside. Treat the file like a care record.</li>
-          <li><b style={{ color: 'var(--text)' }}>Restore</b> on the new device: sign in, open this tab, choose the file, read the validation report, then confirm. Only allowed ForgeSync device keys are written; secret-looking keys are rejected.</li>
+          <li><b style={{ color: 'var(--text)' }}>Export</b> before switching devices, clearing browser data, or handing a shared device to someone else. The file is named for this organisation and the export is audit-logged when live.</li>
+          <li><b style={{ color: 'var(--text)' }}>Store privately</b> — the bundle contains this organisation\u2019s care records and queued offline notes. Treat the file like a care record. It contains no passwords, invite tokens or API keys.</li>
+          <li><b style={{ color: 'var(--text)' }}>Preview before restore</b> — choose the file and read the counts, conflicts and warnings. A backup for a different organisation is refused outright; it is never merged or re-scoped into the selected organisation.</li>
+          <li><b style={{ color: 'var(--text)' }}>Honest restore limit</b> — confirming a restore writes back <b style={{ color: 'var(--text)' }}>device entries only</b> (preferences, queues, checklists; demo bundles restore the same way). Live table rows are preview-only: a browser import cannot safely respect foreign-key order, memberships/roles or audit history. Live disaster recovery uses Supabase database backups or a deliberate, reviewed import.</li>
           <li><b style={{ color: 'var(--text)' }}>Reload</b> after restoring so every page re-reads its settings, then check the Offline tab for any queued items.</li>
         </ol>
-        <label className="block text-sm font-bold mt-4">…or paste backup JSON to validate
-          <textarea className="input mt-1.5" rows={4} value={importText} disabled={ctx.readOnly}
-            onChange={(e) => setImportText(e.target.value)} placeholder='{"app":"forgesync-backup", …}' />
+        <label className="block text-sm font-bold mt-4">…or paste backup JSON to preview
+          <textarea className="input mt-1.5" rows={4} value={importText} disabled={!backupAdmin || ctx.readOnly}
+            onChange={(e) => setImportText(e.target.value)} placeholder='{"app":"forgesync-org-backup", …}' />
         </label>
-        <button type="button" className="btn-ghost mt-3" disabled={ctx.readOnly || !importText.trim()}
-          onClick={() => validateImport(importText)}><ClipboardCheck size={16} />Validate import</button>
-        {importReport && (
-          <div className="mt-4 p-4 rounded-2xl border" style={{ borderColor: importReport.ok ? '#16a34a' : '#dc2626' }} role="status">
+        <button type="button" className="btn-ghost mt-3"
+          disabled={!backupAdmin || ctx.readOnly || !importText.trim() || !!backupBusy}
+          onClick={() => validateImport(importText)}>
+          <ClipboardCheck size={16} />{backupBusy === 'preview' ? 'Previewing…' : 'Preview restore'}
+        </button>
+        {preview && (
+          <div className="mt-4 p-4 rounded-2xl border" style={{ borderColor: preview.ok ? '#16a34a' : '#dc2626' }} role="status">
             <p className="font-extrabold flex items-center gap-2">
-              {importReport.ok ? <CheckCircle2 size={17} color="#16a34a" /> : <TriangleAlert size={17} color="#dc2626" />}
-              {importReport.ok ? 'Backup validated — ready to restore' : 'Backup not safe to restore'}
+              {preview.ok ? <CheckCircle2 size={17} color="#16a34a" /> : <TriangleAlert size={17} color="#dc2626" />}
+              {preview.ok ? 'Restore preview — check the counts, then confirm' : 'Restore refused — nothing was changed'}
             </p>
-            <ul className="text-sm mt-2 space-y-1" style={muted}>
-              {importReport.lines.map((l) => <li key={l}>• {l}</li>)}
+            <p className="text-sm mt-1" style={muted}>
+              Backup for {preview.organisationName ?? preview.organisationId ?? 'unknown organisation'}
+              {preview.demo ? ' (DEMO bundle)' : ''}, exported {fmtDT(preview.exportedAt)}.
+              Checksum: {preview.checksum === 'verified' ? 'verified — file matches what was exported'
+                : preview.checksum === 'mismatch' ? 'MISMATCH — edited or corrupted since export' : 'not present — integrity unverified'}.
+            </p>
+            {preview.fatal.map((l) => (
+              <p key={l} className="text-sm font-semibold mt-2" style={{ color: '#b91c1c' }}>• {l}</p>
+            ))}
+            {preview.warnings.map((l) => (
+              <p key={l} className="text-sm mt-2" style={{ color: '#b45309' }}>• {l}</p>
+            ))}
+            <div className="overflow-x-auto mt-3">
+              <table className="w-full text-sm min-w-[520px]">
+                <thead><tr className="text-left" style={muted}><th className="py-2 pr-3">Section</th><th className="py-2 pr-3">Rows / entries</th><th className="py-2">Restore behaviour</th></tr></thead>
+                <tbody>
+                  {preview.sections.map((sec) => (
+                    <tr key={sec.name} className="border-t" style={{ borderColor: 'var(--border)' }}>
+                      <td className="py-2 pr-3 font-bold">{sec.name}</td>
+                      <td className="py-2 pr-3">{sec.count}</td>
+                      <td className="py-2" style={muted}>{sec.note ?? ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <ul className="text-sm mt-3 space-y-1" style={muted}>
+              <li>• Overwrite warning: {preview.deviceOverwrites} device entr{preview.deviceOverwrites === 1 ? 'y' : 'ies'} on this device would be overwritten with different values.</li>
+              {preview.conflictsChecked
+                ? preview.conflicts.length
+                  ? preview.conflicts.map((c) => (
+                    <li key={c.table}>• Conflict: {c.existing} of {c.incoming} incoming “{c.table}” rows already exist in {ctx.orgName ?? 'this organisation'} — a live import would clash/overwrite those records.</li>
+                  ))
+                  : <li>• No live id conflicts found in the selected organisation.</li>
+                : <li>• Live conflict check not run ({ctx.demo ? 'demo mode' : 'no live rows to compare'}).</li>}
+              <li>• Live rows ({preview.totalRows}) are preview-only and will not be imported by confirming below.</li>
             </ul>
-            {importReport.entries && importReport.entries.length > 0 && (
-              <p className="text-[13px] mt-2 break-all" style={muted}>
-                Keys: {importReport.entries.slice(0, 12).map((e) => e.key).join(', ')}
-                {importReport.entries.length > 12 ? ` …and ${importReport.entries.length - 12} more` : ''}
-              </p>
-            )}
-            {importReport.ok && (
-              <>
-                <label className="flex items-start gap-2 text-sm font-semibold mt-3">
-                  <input type="checkbox" style={{ width: 18, height: 18 }} checked={restoreConfirm}
-                    onChange={(e) => setRestoreConfirm(e.target.checked)} />
-                  I understand this overwrites matching device settings and queues on this device.
-                </label>
-                <button type="button" className="btn-primary mt-3" disabled={!restoreConfirm || ctx.readOnly} onClick={restore}>
-                  <Upload size={16} />Restore validated entries
-                </button>
-              </>
+            {preview.ok && (
+              <button type="button" className="btn-primary mt-4" disabled={ctx.readOnly || !backupAdmin}
+                onClick={() => setRestoreOpen(true)}>
+                <Upload size={16} />Review & confirm restore…
+              </button>
             )}
           </div>
         )}
+        <Dialogue open={restoreOpen && !!preview?.ok} title="Confirm restore" size="medium" dirty={false}
+          onClose={() => setRestoreOpen(false)}
+          footer={(
+            <div className="flex flex-wrap gap-2 justify-end">
+              <button type="button" className="btn-ghost" onClick={() => setRestoreOpen(false)}>Cancel — change nothing</button>
+              <button type="button" className="btn-primary" disabled={ctx.readOnly || !backupAdmin} onClick={restore}>
+                <Upload size={16} />Restore device entries
+              </button>
+            </div>
+          )}>
+          {preview && (
+            <div className="space-y-3 text-sm">
+              <p>
+                Restore the backup for <b>{preview.organisationName ?? ctx.orgName ?? 'this organisation'}</b>{' '}
+                (exported {fmtDT(preview.exportedAt)}) into the selected organisation?
+              </p>
+              <ul className="space-y-1.5" style={muted}>
+                <li>• <b style={{ color: 'var(--text)' }}>{preview.deviceEntries.length} device entries</b> will be written on this device; {preview.deviceOverwrites} overwrite different current values.</li>
+                <li>• <b style={{ color: 'var(--text)' }}>{preview.totalRows} live rows</b> across {preview.sections.filter((x) => x.name !== 'device entries').length} sections are preview-only and will <b style={{ color: 'var(--text)' }}>not</b> be imported.</li>
+                {preview.conflicts.map((c) => (
+                  <li key={c.table}>• {c.existing} of {c.incoming} “{c.table}” rows already exist here — noted for a reviewed live import, not overwritten now.</li>
+                ))}
+                <li>• The restore is audit-logged when live. Reload ForgeSync afterwards.</li>
+              </ul>
+            </div>
+          )}
+        </Dialogue>
       </Section>
     </div>
   )
@@ -1382,7 +1496,7 @@ const LIVE_TESTS: string[] = [
   'Push: subscribe phone → server send arrives with app closed',
   'Payroll CSV downloaded → imports into Xero/MYOB/EH/KeyPay test file',
   'Calendar .ics downloads and imports into Google/Outlook',
-  'Backup JSON exported → validated → restored on a second browser',
+  'Organisation backup JSON exported → restore previewed (counts/conflicts) → device entries restored on a second browser; live-row recovery via Supabase backup tested',
   'AI assistant answers; usage meter moves; quota warning triggers',
   'Stripe test checkout completes; plan limits apply; cancel returns to free state',
   'Second organisation created → zero data visible across organisations',
@@ -1395,11 +1509,11 @@ const SALES_SECTIONS: { title: string; body: string }[] = [
   { title: 'Feature block: Care records that hold up', body: 'Progress notes, incidents, behaviour support, eMAR and goals — with an audit trail that shows who did what, when. Built for reportable-incident timelines and NDIS audits.' },
   { title: 'Feature block: Support workers see less, on purpose', body: 'Assigned participants and shifts only. No billing, no payroll, no admin. Less risk, less training, fewer phone calls to the office.' },
   { title: 'Feature block: AI that knows its limits', body: 'Note assist, summaries and roster suggestions with per-organisation quotas, per-user caps and a usage meter you can actually read. Your data stays your data.' },
-  { title: 'Trust & security block', body: 'Organisation-isolated data with row-level security, owner-approved invites, MFA prompts for admins, offline capture that syncs when coverage returns, and demo data that is always labelled demo. No silent sends, no shared logins.' },
+  { title: 'Trust & security block', body: 'Organisation-isolated data with row-level security in Supabase, owner-approved email-bound invites, support workers limited to assigned participants and shifts, sandboxed custom code with a safe-mode escape hatch, and demo data that is always labelled demo. No silent sends, no shared logins. Real care data waits until the support-worker isolation live test passes.' },
   { title: 'Pricing teaser', body: 'Starter $49/month for small providers, Growth $149 for the full ecosystem, Scale $349 for multi-site teams. Per organisation, AUD, 14-day trial, annual plans two months free.' },
   { title: 'FAQ: Can workers use it without coverage?', body: 'Yes. Notes, clocks and incident drafts queue on the device and sync when the worker is back in range, with clear conflict rules.' },
   { title: 'FAQ: Do we need to change payroll systems?', body: 'No. ForgeSync exports timesheet CSVs shaped for Xero, MYOB, Employment Hero and KeyPay — reconcile and import in the system you already pay for.' },
-  { title: 'FAQ: Who can see participant records?', body: 'Only people the owner approves, in the role they were given. Support workers see assigned participants only, and every view and edit is audit-logged.' },
+  { title: 'FAQ: Who can see participant records?', body: 'Only people the owner approves, in the role they were given. Support workers see assigned participants and shifts only, and key actions are written to the organisation audit log.' },
   { title: 'Testimonial placeholder (do not publish)', body: '[Replace with a real, permissioned quote from a pilot provider before publishing. Never invent testimonials, client counts or savings figures.]' },
 ]
 

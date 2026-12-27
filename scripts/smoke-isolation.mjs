@@ -228,7 +228,7 @@ check('appearance presets incl. light + custom colour pickers',
   && /type="color"/.test(appearanceUi))
 check('contrast guard present', /contrastRatio/.test(appearanceLib) && /Contrast warning/.test(appearanceUi))
 check('safe-mode disables appearance (vars removed)',
-  /applyAppearance\(effectiveAppearance, !!currentOrg && !safeMode\)/.test(app)
+  /applyAppearance\(effectiveAppearance, !!currentOrg && !safeMode/.test(app)
   && /removeProperty/.test(appearanceLib))
 check('appearance edit gated to admin/owner',
   /Only Org Admins \/ the platform owner can change appearance/.test(app)
@@ -322,6 +322,169 @@ check('MODULE_KEYS matches PAGE_GROUPS',
   ['Home', 'Today', 'People', 'Operations', 'Safety & Compliance', 'Money & Funding',
     'Learning & Training', 'Communication & Documents', 'Forge AI', 'Administration',
     'Developer Tools'].every((g) => customCode.includes(`'${g}'`) && registry.includes(`'${g}'`)))
+
+
+// Invite email binding (migration 0018) + org backup/restore + trust wording
+const mig18Path = 'supabase/migrations/0018_invite_email_match.sql'
+check('migration 0018 exists', existsSync(join(root, mig18Path)), mig18Path)
+const mig18 = existsSync(join(root, mig18Path)) ? read(mig18Path) : ''
+check('0018 accept_invitation verifies signed-in email matches invited email (case-insensitive)',
+  /lower\(btrim\(coalesce\(my_email/.test(mig18) && /lower\(btrim\(inv\.email\)\)/.test(mig18)
+  && /different email address\. Sign out and sign in with the invited email/.test(mig18))
+check('0018 keeps revoked/accepted/expired checks and membership upsert',
+  /inv\.status = 'revoked'/.test(mig18) && /inv\.status = 'accepted'/.test(mig18)
+  && /inv\.expires_at <= now\(\)/.test(mig18)
+  && /insert into public\.memberships/.test(mig18) && /on conflict \(organisation_id, user_id\) do update/.test(mig18))
+check('0018 get_invitation masks email + returns email_match for non-matching users',
+  /email_match boolean/.test(mig18) && /•••@/.test(mig18)
+  && /drop function if exists public\.get_invitation\(text\)/.test(mig18))
+check('0018 grants invite functions to authenticated only (revoke public, anon)',
+  /revoke execute on function public\.get_invitation\(text\) from public, anon/.test(mig18)
+  && /revoke execute on function public\.accept_invitation\(text\) from public, anon/.test(mig18)
+  && /grant execute on function public\.get_invitation\(text\) to authenticated/.test(mig18)
+  && /grant execute on function public\.accept_invitation\(text\) to authenticated/.test(mig18)
+  && !/grant execute[^;]*to anon/.test(mig18))
+check('invite landing handles email_match/masked email and blocks mismatched accept',
+  /email_match\?: boolean/.test(app) && /inviteInfo\.email_match === false/.test(app)
+  && /sign in with the invited email/.test(app)
+  && /inviteInfo\.status !== 'pending' \|\| wrongEmail/.test(app)
+  && !/Accepting will add this account/.test(app))
+
+const orgBackup = read('src/lib/orgBackup.ts')
+const ultimate = read('src/pages/UltimateElite.tsx')
+check('org backup is admin-only in lib and UI (developer/org_admin)',
+  /isBackupAdmin/.test(orgBackup) && /Organisation backup is admin only/.test(orgBackup)
+  && /backupAdmin/.test(ultimate) && /Backup and restore are admin only/.test(ultimate))
+check('org backup queries are org-scoped and foreign rows dropped',
+  /\.eq\(scopeColumn, orgId\)/.test(orgBackup) && /foreignRowsDropped/.test(orgBackup)
+  && /owner === orgId/.test(orgBackup))
+check('org backup excludes secret-bearing tables and strips secret fields/values',
+  ['invitations', 'calendar_feed_tokens', 'push_subscriptions', 'integration_connections', 'audit_log']
+    .every((t) => orgBackup.includes(`${t}:`))
+  && /SECRET_FIELD/.test(orgBackup) && /SECRET_VALUE/.test(orgBackup)
+  && /\[redacted secret\]/.test(orgBackup))
+check('org backup bundle is named for the organisation with checksum + manifest',
+  /forgesync-backup-\$\{orgSlug/.test(orgBackup) && /checksumSha256/.test(orgBackup)
+  && /skippedTables/.test(orgBackup) && /excludedTables/.test(orgBackup))
+check('restore preview: counts, conflicts, overwrite warning, checksum refusal',
+  /sections\.push/.test(orgBackup) && /conflictsChecked/.test(orgBackup)
+  && /deviceOverwrites/.test(orgBackup) && /Checksum mismatch/.test(orgBackup)
+  && /Overwrite warning/.test(ultimate))
+check('restore refuses another organisation (never re-scoped/merged)',
+  /Restore refused — a backup is never/.test(orgBackup)
+  && /different organisation/.test(orgBackup) && /Refusing the whole restore/.test(orgBackup))
+check('restore confirm is an in-app Dialogue; live rows preview-only, device entries written',
+  /<Dialogue open=\{restoreOpen/.test(ultimate) && /Confirm restore/.test(ultimate)
+  && /restoreDeviceEntries/.test(orgBackup)
+  && /Live rows .* preview-only/.test(ultimate)
+  && !/window\.confirm/.test(ultimate))
+check('backup export/preview/restore audit-logged via log_audit with correct params',
+  /rpc\('log_audit'/.test(orgBackup) && /p_metadata: metadata/.test(orgBackup)
+  && /p_risk: 'high'/.test(orgBackup)
+  && /'backup_exported'/.test(ultimate) && /'backup_restored_device_entries'/.test(ultimate)
+  && /backup_restore_refused/.test(ultimate))
+check('trust wording: Supabase/Cloudflare, RLS, safe-mode, sandbox, assigned-only',
+  /Supabase \(Postgres \+ Auth\)/.test(ultimate) && /Cloudflare Pages/.test(ultimate)
+  && /row-level-security \(RLS\)/.test(ultimate) && /\?safe-mode=1/.test(ultimate)
+  && /sandboxed iframe \(allow-scripts, no same-origin/.test(ultimate)
+  && /support workers are assigned-only/i.test(ultimate))
+check('trust wording: real care data waits for support-worker isolation live test (pending 2026-12-27)',
+  /Real care data should wait until the support-worker isolation live test passes/.test(ultimate)
+  && /pending as at 27 December 2026/.test(ultimate)
+  && /support-worker isolation live test passes/.test(registry))
+check('no false trust claims (certification/PITR/residency/every-view-audited)',
+  /Not claimed:/.test(ultimate)
+  && !/Point-in-time recovery options/.test(registry)
+  && !/Australian data-residency confirmation/.test(registry)
+  && !/every view and edit is audit-logged/.test(ultimate))
+
+
+// Task B: push sender + calendar feed + AI quotas (Worker)
+check('worker push: RFC 8291 encryption + VAPID ES256 implemented',
+  /encryptPushPayload/.test(worker) && /Content-Encoding: aes128gcm/.test(worker)
+  && /signVapidJwt/.test(worker) && /alg: 'ES256'/.test(worker)
+  && /vapid t=/.test(worker))
+check('worker push: org-admin auth, org-scoped subscriptions, dead endpoints disabled',
+  /handlePushSend/.test(worker) && /requireBillingAdmin\(request, billing, organisationId\)/.test(worker)
+  && /push_subscriptions\?select=id,endpoint,keys,failure_count&organisation_id=eq\./.test(worker)
+  && /disabled_at/.test(worker))
+check('worker push: de-identified payload allowlist + participant-name redaction, fail-closed status',
+  /shapePushPayload/.test(worker) && /a participant/.test(worker)
+  && /senderReady: cfg\.senderReady|senderReady: push\.senderReady/.test(worker)
+  && !/senderReady: false, setup: pushSetupList/.test(worker))
+check('worker calendar: HMAC org+user+expiry token, membership re-check, de-identified ICS',
+  /mintCalendarToken/.test(worker) && /verifyCalendarToken/.test(worker)
+  && /buildIcsCalendar/.test(worker) && /Support shift/.test(worker)
+  && /calendar_feed_tokens\?select=revoked_at/.test(worker)
+  && /\/api\/calendar\/token/.test(worker))
+check('worker calendar: shifts query is organisation-scoped',
+  /shifts\?select=id,starts_at,ends_at,status,location,worker_id,participant_id&organisation_id=eq\./.test(worker))
+check('worker AI quotas: membership-verified org, 429 on cap, usage ledger, honest status',
+  /checkAiQuota/.test(worker) && /quotaDecision/.test(worker)
+  && /ai_org_quotas/.test(worker) && /ai_usage_events/.test(worker)
+  && /quotaEnforcement/.test(worker) && /429/.test(worker))
+check('worker status exposes configured booleans only (no secret values)',
+  /push: \{ configured: push\.configured, senderReady: push\.senderReady \}/.test(worker)
+  && !/publicKey: cfg\.privateKey/.test(worker)
+  && /configured: true, senderReady: true, publicKey: cfg\.publicKey/.test(worker))
+check('app sends organisation_id + session token for AI quota verification',
+  /organisation_id: orgId/.test(app) && /authorization: `Bearer \$\{session.access_token\}`/.test(app))
+check('alerts centre reads live push status and stores subscription org-scoped',
+  /\/api\/push\/status/.test(addAllPage)
+  && /from\('push_subscriptions'\)\.upsert/.test(addAllPage)
+  && /organisation_id: ctx\.orgId/.test(addAllPage))
+check('calendar sync can mint private feed via worker token endpoint',
+  /\/api\/calendar\/token/.test(addAllPage))
+
+// ── Personalisation + intake (2026-12-27) ─────────────────────────────────
+const appearanceLib227 = read('src/lib/appearance.ts')
+const appearancePanel27 = read('src/components/appearance.tsx')
+const avatarLib27 = read('src/lib/avatar.ts')
+const avatarEditor27 = read('src/components/AvatarEditor.tsx')
+const pIntake27 = read('src/lib/participantIntake.ts') + read('src/components/ParticipantIntake.tsx')
+const wIntake27 = read('src/lib/workerIntake.ts') + read('src/components/WorkerIntake.tsx')
+const mig1927 = read('supabase/migrations/0019_intake_personalisation.sql')
+const mig2027 = read('supabase/migrations/0020_worker_intake.sql')
+check('appearance: >=14 presets incl dark, saved schemes import/export',
+  (appearanceLib227.match(/dark: true/g) || []).length >= 4 && /savedSchemes/.test(appearanceLib227)
+  && /parseSchemeImport/.test(appearanceLib227) && /Import scheme/.test(appearancePanel27))
+check('appearance: typography/density/radius/styles/role accents/dark pairing/wordmark/favicon',
+  /fontFamily/.test(appearanceLib227) && /density/.test(appearanceLib227) && /cornerRadius/.test(appearanceLib227)
+  && /sidebarStyle/.test(appearanceLib227) && /roleAccents/.test(appearanceLib227)
+  && /darkPresetId/.test(appearanceLib227) && /wordmark/.test(appearanceLib227) && /faviconFromLogo/.test(appearanceLib227))
+check('appearance applied with dark + role, safe-mode bypass retained',
+  /applyAppearance\(effectiveAppearance, !!currentOrg && !safeMode, theme === 'dark', myRole\)/.test(app))
+check('default ForgeSync logo: Base44 URL deployed, local master kept, favicon/manifest/SW wired, org logo overrides',
+  existsSync(join(root, 'public/forgesync-logo.png'))
+  && /FORGESYNC_LOGO_URL/.test(read('src/components/ForgeSyncLogo.tsx'))
+  && /e16e90c46_Designer\.png/.test(read('src/components/ForgeSyncLogo.tsx'))
+  && /e16e90c46_Designer\.png/.test(read('index.html'))
+  && /e16e90c46_Designer\.png/.test(read('public/manifest.webmanifest'))
+  && /e16e90c46_Designer\.png/.test(read('public/sw.js'))
+  && !/forgesync-(logo|icon-)/.test(read('index.html') + read('public/manifest.webmanifest') + read('public/sw.js'))
+  && /LOGO_FALLBACK_SRC = '\/icon\.svg'/.test(read('src/components/ForgeSyncLogo.tsx'))
+  && /img-src 'self' data: blob: https:/.test(read('public/_worker.js'))
+  && /effectiveAppearance\.logoUrl/.test(app))
+check('avatar editor: crop/zoom/shape/ring/filter/validation',
+  /AvatarStyle/.test(avatarLib27) && /validateAvatarFile/.test(avatarLib27)
+  && /zoom/i.test(avatarEditor27) && /ring/i.test(avatarEditor27) && /filter/i.test(avatarEditor27))
+check('avatar editor wired for own profile + participant photo',
+  /AvatarEditor/.test(app) && /saveMyAvatar/.test(app) && /saveParticipantPhoto/.test(app))
+check('participant intake: wizard, statuses, duplicate, completeness, masked NDIS, draft',
+  /enquiry/.test(pIntake27) && /waitlist/.test(pIntake27) && /findDuplicateParticipants/.test(pIntake27)
+  && /maskNdisNumber/.test(pIntake27) && /intakeCompleteness/.test(pIntake27) && /localStorage/.test(pIntake27))
+check('participant intake admin/coordinator only in App + migration RLS manager-only',
+  /showParticipantIntake && currentOrg && canWrite/.test(app)
+  && /participant_intakes/.test(mig1927) && /org_admin/.test(mig1927) && /coordinator/.test(mig1927))
+check('worker intake: credentials expiry, checklist, sensitive masked, export excludes sensitive',
+  /WWVP|Working with Vulnerable/.test(wIntake27) && /expiryAlerts/.test(wIntake27)
+  && /exportSafeSummary/.test(wIntake27) && /sensitive_data/.test(mig2027))
+check('worker intake admin/coordinator only in App, sensitive never in draft',
+  /showWorkerIntake && currentOrg && canWrite/.test(app) && /stripSensitive/.test(wIntake27))
+check('intake migrations: RLS + isolation + no anon',
+  /enable row level security/i.test(mig1927) && /enable row level security/i.test(mig2027)
+  && /prevent_organisation_change/.test(mig1927 + mig2027))
+
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)

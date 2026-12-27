@@ -141,6 +141,17 @@ export function AlertsCentrePage(ctx: AddCtx) {
   }))
   const [pushState, setPushState] = useState<string>(() =>
     typeof Notification === 'undefined' ? 'unsupported' : Notification.permission)
+  // Honest sender status from the Worker (never assumed): configured +
+  // senderReady only when VAPID keys and Supabase env are set server-side.
+  const [pushServer, setPushServer] = useState<{ configured: boolean; senderReady: boolean; publicKey: string | null } | null>(null)
+  useEffect(() => {
+    let live = true
+    fetch('/api/push/status')
+      .then((r) => r.json().catch(() => null))
+      .then((d) => { if (live && d) setPushServer({ configured: !!d.configured, senderReady: !!d.senderReady, publicKey: d.publicKey ?? null }) })
+      .catch(() => { if (live) setPushServer({ configured: false, senderReady: false, publicKey: null }) })
+    return () => { live = false }
+  }, [])
   const visible = alerts.filter((a) => ctx.role !== 'support_worker' || a.kind !== 'uncovered-shift')
     .filter((a) => !dismissed.includes(a.id))
     .filter((a) => filter === 'all' || a.kind === filter)
@@ -154,10 +165,37 @@ export function AlertsCentrePage(ctx: AddCtx) {
     const perm = await Notification.requestPermission()
     setPushState(perm)
     if (perm !== 'granted') { ctx.toast('error', 'Notification permission was not granted.'); return }
-    // Readiness only: a real subscription needs VAPID keys + a sender service.
-    // We record readiness locally and never fake a subscription.
     saveOrg(ctx.orgId, 'push-ready', { at: new Date().toISOString(), permission: perm })
-    ctx.toast('success', 'Browser permission granted. Web push sending activates once VAPID keys and the sender are configured — in-app alerts work now.')
+    // Real subscription only when the Worker reports a ready sender and we
+    // are live in an organisation; stored against user + organisation (RLS).
+    const userId = ctx.actualUserId ?? ctx.userId
+    if (pushServer?.senderReady && pushServer.publicKey && !ctx.demo && supabase && ctx.orgId && userId && !ctx.readOnly) {
+      try {
+        const reg = (await navigator.serviceWorker.getRegistration()) ?? (await navigator.serviceWorker.register('/sw.js'))
+        await navigator.serviceWorker.ready
+        const key = pushServer.publicKey.replace(/-/g, '+').replace(/_/g, '/')
+        const raw = atob(key + '='.repeat((4 - (key.length % 4)) % 4))
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: Uint8Array.from([...raw].map((c) => c.charCodeAt(0))) as BufferSource,
+        })
+        const json = sub.toJSON()
+        const { error } = await supabase.from('push_subscriptions').upsert({
+          user_id: userId, organisation_id: ctx.orgId, endpoint: sub.endpoint,
+          keys: json.keys, user_agent: navigator.userAgent,
+          last_seen_at: new Date().toISOString(), disabled_at: null, failure_count: 0,
+        }, { onConflict: 'endpoint' })
+        if (error) throw new Error(error.message)
+        ctx.toast('success', 'Web push is on for this device and organisation. Notifications stay de-identified (no participant names).')
+        return
+      } catch (err) {
+        ctx.toast('error', `Push subscription failed: ${err instanceof Error ? err.message : 'unknown error'}. In-app alerts still work.`)
+        return
+      }
+    }
+    ctx.toast('success', pushServer?.senderReady
+      ? 'Browser permission granted. Sign in live in an organisation to store a push subscription — in-app alerts work now.'
+      : 'Browser permission granted. Web push sending activates once VAPID keys are configured on the server — in-app alerts work now.')
   }
 
   return (
@@ -227,11 +265,12 @@ export function AlertsCentrePage(ctx: AddCtx) {
             <h2 className="font-extrabold">Web push readiness</h2>
             <div className="flex flex-wrap gap-2 mt-2">
               <Pill text={`Browser permission: ${pushState}`} tone={pushState === 'granted' ? 'green' : 'amber'} />
-              <Pill text="Sender: not configured" tone="slate" />
+              <Pill text={pushServer === null ? 'Sender: checking…' : pushServer.senderReady ? 'Sender: ready' : 'Sender: not configured'} tone={pushServer?.senderReady ? 'green' : 'slate'} />
             </div>
             <p className="text-sm mt-2" style={muted}>
-              ForgeSync is push-ready (service worker + subscription table in migration 0009).
-              Sending needs VAPID keys and a sender service — deliberately not faked.
+              {pushServer?.senderReady
+                ? 'The server sender is ready (VAPID configured). Enabling notifications subscribes this device and stores the subscription against you and this organisation. Payloads are de-identified — no participant names on lock screens.'
+                : 'ForgeSync is push-ready (service worker + subscription table in migration 0009). Sending needs VAPID keys on the server — deliberately not faked.'}
             </p>
             <button className="btn-ghost w-full mt-3" onClick={enablePush}><Bell size={16} /> Enable browser notifications</button>
           </div>
@@ -648,6 +687,32 @@ export function CalendarSyncPage(ctx: AddCtx) {
   const mine = shifts.filter((s) => s.worker_id === ctx.userId || s.worker === ctx.userName)
   const chosen = ctx.role === 'support_worker' ? mine : scope === 'mine' && mine.length ? mine : shifts
   const orgName = ctx.orgName ?? 'ForgeSync'
+  const [feedUrl, setFeedUrl] = useState('')
+  const [feedBusy, setFeedBusy] = useState(false)
+  async function mintFeed() {
+    if (ctx.demo || !supabase || !ctx.orgId) {
+      ctx.toast('error', 'Sign in live in an organisation to mint a private calendar feed.')
+      return
+    }
+    setFeedBusy(true)
+    try {
+      const { data } = await supabase.auth.getSession()
+      const res = await fetch('/api/calendar/token', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          ...(data.session?.access_token ? { authorization: `Bearer ${data.session.access_token}` } : {}),
+        },
+        body: JSON.stringify({ organisation_id: ctx.orgId, scope: 'my_shifts' }),
+      })
+      const body = await res.json().catch(() => null)
+      if (!res.ok || !body?.feedPath) throw new Error(body?.error || `Feed request failed (${res.status})`)
+      setFeedUrl(`${window.location.origin}${body.feedPath}`)
+      ctx.toast('success', 'Private calendar feed created. Subscribe to the URL below — shift titles stay de-identified.')
+    } catch (err) {
+      ctx.toast('error', err instanceof Error ? err.message : 'Could not create the calendar feed.')
+    } finally { setFeedBusy(false) }
+  }
   return (
     <div className="space-y-5">
       <Head ctx={ctx} title="Calendar Sync"
@@ -664,9 +729,22 @@ export function CalendarSyncPage(ctx: AddCtx) {
           </button>
         </div>
         <p className="text-sm mt-3" style={muted}>
-          Live two-way sync needs a private calendar feed endpoint (token table in migration 0009, tokens stored hashed).
-          Until that endpoint is deployed, re-download the .ics after roster changes — event IDs are stable, so imports update rather than duplicate.
+          The .ics download is one-way; event IDs are stable, so re-imports update rather than duplicate.
+          For a live feed that updates itself, mint your private feed URL below (de-identified shift titles,
+          expires in 90 days, revocable). It needs CALENDAR_FEED_SECRET on the server — if it is not set,
+          minting says so honestly instead of faking a feed.
         </p>
+        <div className="flex flex-wrap items-center gap-3 mt-3">
+          <button className="btn-ghost" disabled={feedBusy || ctx.readOnly} onClick={mintFeed}>
+            <CalendarRange size={16} /> {feedBusy ? 'Creating feed…' : 'Create my private calendar feed'}
+          </button>
+          {feedUrl && (
+            <>
+              <input className="input flex-1 min-w-[240px]" readOnly value={feedUrl} aria-label="Private calendar feed URL" onFocus={(e) => e.target.select()} />
+              <button className="btn-ghost" onClick={() => { navigator.clipboard?.writeText(feedUrl); ctx.toast('success', 'Feed URL copied. Treat it like a password.') }}>Copy URL</button>
+            </>
+          )}
+        </div>
       </div>
       <div className="card p-2 sm:p-3">
         {chosen.slice(0, 20).map((s) => (

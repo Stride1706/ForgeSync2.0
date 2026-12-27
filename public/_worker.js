@@ -10,7 +10,9 @@
 //
 // Hardening (2026-12-20, docs/SECURITY-LIVE-TEST-2026-12-20.md): security
 // headers + CSP on EVERY response, in-memory per-IP rate limits, fail-closed
-// push/calendar endpoints (no fake sends, no demo calendar data), /api/status.
+// real Web Push sender (RFC 8291/8292, fail-closed without VAPID keys),
+// tokenised org-scoped calendar feed, per-org AI quotas (migration 0013),
+// /api/status with honest configured booleans (never secret values).
 
 // Default models (free-tier friendly). Override per-deployment with the
 // CF_AI_MODEL / GROQ_MODEL / GEMINI_MODEL environment variables.
@@ -137,7 +139,7 @@ async function callCloudflare(env, cfg, system, messages) {
   )
   const reply = (result?.response ?? result?.result?.response ?? '').toString().trim()
   if (!reply) throw new Error('empty response')
-  return { reply, model: cfg.model, provider: 'cloudflare' }
+  return { reply, model: cfg.model, provider: 'cloudflare', tokens: Number(result?.usage?.total_tokens) || null }
 }
 
 async function callGroq(env, cfg, system, messages) {
@@ -162,7 +164,7 @@ async function callGroq(env, cfg, system, messages) {
   const data = await res.json().catch(() => null)
   const reply = (data?.choices?.[0]?.message?.content ?? '').toString().trim()
   if (!reply) throw new Error('empty response')
-  return { reply, model: data?.model || cfg.model, provider: 'groq' }
+  return { reply, model: data?.model || cfg.model, provider: 'groq', tokens: Number(data?.usage?.total_tokens) || null }
 }
 
 async function callGemini(env, cfg, system, messages) {
@@ -193,7 +195,7 @@ async function callGemini(env, cfg, system, messages) {
     .join('')
     .trim()
   if (!reply) throw new Error('empty response')
-  return { reply, model: cfg.model, provider: 'gemini' }
+  return { reply, model: cfg.model, provider: 'gemini', tokens: Number(data?.usageMetadata?.totalTokenCount) || null }
 }
 
 const PROVIDER_CALLS = { cloudflare: callCloudflare, groq: callGroq, gemini: callGemini }
@@ -241,6 +243,30 @@ async function handleAi(request, env) {
   }
 
   const context = typeof payload?.context === 'string' ? payload.context.trim().slice(0, MAX_CONTEXT_CHARS) : ''
+  // Per-organisation AI quota (migration 0013). organisation_id is
+  // client-supplied and only trusted after membership verification inside
+  // checkAiQuota; without org/env/tables this preserves prior behaviour.
+  const organisationId = typeof payload?.organisation_id === 'string' ? payload.organisation_id : ''
+  const promptChars = totalChars + context.length
+  const quotaCtx = await checkAiQuota(request, env, organisationId, estimateTokens(promptChars))
+  if (!quotaCtx.allowed) {
+    if (quotaCtx.decision && !quotaCtx.decision.allowed) {
+      await recordAiUsage(quotaCtx, {
+        status: 'quota_exceeded', promptChars,
+        estimatedTokens: estimateTokens(promptChars),
+        errorCode: quotaCtx.decision.reason,
+      })
+      const d = quotaCtx.decision
+      const what = d.reason === 'daily-request-limit' ? `daily AI request limit (${d.limit})`
+        : d.reason === 'monthly-request-limit' ? `monthly AI request limit (${d.limit})`
+        : `monthly AI token limit (${d.limit})`
+      return json({
+        error: `This organisation has reached its ${what}. Forge AI will be available again when the quota resets, or an organisation admin can raise the limit.`,
+        quota: { enforced: true, reason: d.reason, limit: d.limit, used: d.used },
+      }, 429)
+    }
+    return quotaCtx.errorResponse
+  }
   const brainHits = retrieveBrain(messages[messages.length - 1].content, 3)
   const sources = brainHits.map((h) => ({ source: h.source, heading: h.heading, score: h.score }))
   let system = SYSTEM_PROMPT
@@ -261,16 +287,29 @@ async function handleAi(request, env) {
   // from one provider may be provider-specific (model/param), so we still
   // try the next provider once — but never loop or retry the same provider.
   const tried = []
+  const startedAt = Date.now()
   for (const name of available) {
     tried.push(PROVIDER_LABELS[name])
     try {
       const result = await PROVIDER_CALLS[name](env, config[name], system, messages)
-      return json({ ...result, sources })
+      await recordAiUsage(quotaCtx, {
+        status: 'ok', provider: result.provider, model: result.model,
+        promptChars, completionChars: result.reply.length,
+        estimatedTokens: result.tokens || estimateTokens(promptChars + result.reply.length),
+        latencyMs: Date.now() - startedAt,
+      })
+      const { tokens, ...publicResult } = result
+      return json({ ...publicResult, sources, quota: { enforced: quotaCtx.enforced } })
     } catch {
       // No upstream details, keys or stack traces leak to the client.
       continue
     }
   }
+  await recordAiUsage(quotaCtx, {
+    status: 'error', promptChars,
+    estimatedTokens: estimateTokens(promptChars),
+    latencyMs: Date.now() - startedAt, errorCode: 'all-providers-failed',
+  })
   return json(
     {
       error: `AI is unavailable right now — tried ${tried.join(', ')} (free-tier limits may be used up). Try again later.`,
@@ -908,12 +947,280 @@ function withSecurityHeaders(response, request, env) {
   })
 }
 
+// PURE-START (extracted by scripts/test-worker-pure.mjs — no env, no fetch,
+// only WebCrypto; keep it that way so the tests exercise the shipped code)
+function b64urlEncode(bytes) {
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+function b64urlDecode(text) {
+  const s = String(text || '').replace(/-/g, '+').replace(/_/g, '/')
+  const padded = s + '='.repeat((4 - (s.length % 4)) % 4)
+  const bin = atob(padded)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+function concatBytes(parts) {
+  const total = parts.reduce((n, p) => n + p.length, 0)
+  const out = new Uint8Array(total)
+  let off = 0
+  for (const p of parts) { out.set(p, off); off += p.length }
+  return out
+}
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// Push payload shaping + de-identification. Allowlist ONLY: title/body/url/
+// tag/urgency survive; every other field a caller sends is stripped, so
+// participant records can never ride along. redactTerms (participant names
+// for the organisation, fetched server-side) are replaced wherever they
+// appear in title/body — lock screens must not name participants.
+function shapePushPayload(input, redactTerms = []) {
+  const src = input && typeof input === 'object' ? input : {}
+  let title = typeof src.title === 'string' ? src.title.trim() : ''
+  let body = typeof src.body === 'string' ? src.body.trim() : ''
+  const url = typeof src.url === 'string' && src.url ? src.url : '/'
+  const tag = typeof src.tag === 'string' && src.tag.trim()
+    ? src.tag.trim().replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 64) : 'forgesync'
+  const urgency = ['low', 'normal', 'high', 'critical'].includes(src.urgency) ? src.urgency : 'normal'
+  if (!title || title.length > 120) return { ok: false, error: 'title is required (max 120 characters).' }
+  if (body.length > 500) return { ok: false, error: 'body is too long (max 500 characters).' }
+  if (/[\r\n]/.test(title) || /[\r\n]/.test(body)) return { ok: false, error: 'title/body must be single-line.' }
+  if (!url.startsWith('/') || url.startsWith('//') || url.includes('\\')) {
+    return { ok: false, error: 'url must be a same-origin path starting with /.' }
+  }
+  const terms = [...new Set(redactTerms.flatMap((t) => {
+    const name = String(t || '').trim()
+    if (!name) return []
+    // Full name plus each name part of 4+ letters (short parts like "Will"
+    // or "May" would mangle ordinary sentences).
+    return [name, ...name.split(/\s+/).filter((p) => p.length >= 4)]
+  }))].sort((a, b) => b.length - a.length)
+  for (const term of terms) {
+    const re = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+    title = title.replace(re, 'a participant')
+    body = body.replace(re, 'a participant')
+  }
+  return { ok: true, payload: { title, body, url, tag, urgency } }
+}
+
+// VAPID (RFC 8292): ES256 JWT, aud = push-service origin, exp <= 24h.
+function vapidClaims(endpoint, subject, nowSec) {
+  return { aud: new URL(endpoint).origin, exp: nowSec + 12 * 3600, sub: subject }
+}
+async function signVapidJwt({ endpoint, subject, publicKey, privateKey, nowSec }) {
+  const pub = b64urlDecode(publicKey)
+  if (pub.length !== 65 || pub[0] !== 0x04) throw new Error('VAPID_PUBLIC_KEY is not an uncompressed P-256 point.')
+  const priv = b64urlDecode(privateKey)
+  if (priv.length !== 32) throw new Error('VAPID_PRIVATE_KEY is not a 32-byte P-256 scalar (base64url).')
+  const key = await crypto.subtle.importKey('jwk', {
+    kty: 'EC', crv: 'P-256',
+    x: b64urlEncode(pub.slice(1, 33)), y: b64urlEncode(pub.slice(33, 65)),
+    d: b64urlEncode(priv),
+  }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign'])
+  const enc = new TextEncoder()
+  const head = b64urlEncode(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })))
+  const claims = b64urlEncode(enc.encode(JSON.stringify(vapidClaims(endpoint, subject, nowSec))))
+  const signingInput = `${head}.${claims}`
+  // WebCrypto ECDSA returns raw r||s — exactly the JWS ES256 signature form.
+  const sig = new Uint8Array(await crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(signingInput)))
+  return `${signingInput}.${b64urlEncode(sig)}`
+}
+
+// RFC 8291 payload encryption, aes128gcm content encoding (RFC 8188):
+// ephemeral ECDH P-256 + HKDF-SHA256 + AES-128-GCM, single record.
+async function encryptPushPayload({ p256dh, auth, payload }) {
+  const uaPublic = b64urlDecode(p256dh)
+  const authSecret = b64urlDecode(auth)
+  if (uaPublic.length !== 65 || uaPublic[0] !== 0x04) throw new Error('Subscription p256dh key is invalid.')
+  if (authSecret.length < 16) throw new Error('Subscription auth secret is invalid.')
+  const plain = typeof payload === 'string' ? new TextEncoder().encode(payload) : payload
+  const recordSize = 4096
+  if (plain.length + 1 + 16 > recordSize) throw new Error('Push payload too large for one record.')
+  const asKeys = await crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', asKeys.publicKey))
+  const uaKey = await crypto.subtle.importKey('raw', uaPublic,
+    { name: 'ECDH', namedCurve: 'P-256' }, false, [])
+  const shared = await crypto.subtle.deriveBits(
+    { name: 'ECDH', public: uaKey }, asKeys.privateKey, 256)
+  const enc = new TextEncoder()
+  const hkdf = async (ikm, salt, info, bits) => {
+    const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits'])
+    return new Uint8Array(await crypto.subtle.deriveBits(
+      { name: 'HKDF', hash: 'SHA-256', salt, info }, k, bits))
+  }
+  // IKM = HKDF(shared, salt=auth_secret, info="WebPush: info\0"||ua||as)
+  const ikm = await hkdf(shared, authSecret,
+    concatBytes([enc.encode('WebPush: info\0'), uaPublic, asPublic]), 256)
+  const salt = crypto.getRandomValues(new Uint8Array(16))
+  const cek = await hkdf(ikm, salt, enc.encode('Content-Encoding: aes128gcm\0'), 128)
+  const nonce = await hkdf(ikm, salt, enc.encode('Content-Encoding: nonce\0'), 96)
+  const aesKey = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt'])
+  // Plaintext record: payload || 0x02 (final-record delimiter, no padding).
+  const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: nonce }, aesKey, concatBytes([plain, new Uint8Array([2])])))
+  const header = new Uint8Array(16 + 4 + 1 + asPublic.length)
+  header.set(salt, 0)
+  new DataView(header.buffer).setUint32(16, recordSize)
+  header[20] = asPublic.length
+  header.set(asPublic, 21)
+  return concatBytes([header, ciphertext])
+}
+
+// --- Calendar (ICS) ---------------------------------------------------------
+function icsEscape(text) {
+  return String(text ?? '')
+    .replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,')
+    .replace(/\r\n|\r|\n/g, '\\n')
+}
+function icsDate(iso) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return null
+  return d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+}
+function foldIcsLine(line) {
+  // RFC 5545: fold at 75 octets with CRLF + single space.
+  const enc = new TextEncoder()
+  if (enc.encode(line).length <= 75) return line
+  const parts = []
+  let current = ''
+  let bytes = 0
+  for (const ch of line) {
+    const n = enc.encode(ch).length
+    if (bytes + n > 74 && current) { parts.push(current); current = ' '; bytes = 1 }
+    current += ch; bytes += n
+  }
+  if (current) parts.push(current)
+  return parts.join('\r\n')
+}
+// One shift -> one VEVENT. De-identified by default: "Support shift", no
+// participant name, no location. includeDetails (admin/coordinator-minted
+// tokens only) adds the participant name + location the roster already shows.
+function shiftToIcsEvent(shift, { includeDetails = false, participantName = '' } = {}) {
+  const start = icsDate(shift.starts_at)
+  const end = icsDate(shift.ends_at)
+  if (!start || !end) return null
+  const title = includeDetails && participantName
+    ? `Support shift — ${participantName}` : 'Support shift'
+  const lines = [
+    'BEGIN:VEVENT',
+    `UID:shift-${shift.id}@forgesync`,
+    `DTSTART:${start}`,
+    `DTEND:${end}`,
+    `SUMMARY:${icsEscape(title)}`,
+    `STATUS:${String(shift.status || '').toLowerCase() === 'cancelled' ? 'CANCELLED' : 'CONFIRMED'}`,
+  ]
+  if (includeDetails && shift.location) lines.push(`LOCATION:${icsEscape(shift.location)}`)
+  lines.push('DESCRIPTION:ForgeSync roster shift. Open ForgeSync for details.', 'END:VEVENT')
+  return lines
+}
+function buildIcsCalendar({ calendarName = 'ForgeSync', description = '', shifts = [], includeDetails = false, participantNames = {}, now = new Date() }) {
+  const lines = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ForgeSync//Calendar Feed//EN',
+    'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    `X-WR-CALNAME:${icsEscape(calendarName)}`,
+  ]
+  if (description) lines.push(`X-WR-CALDESC:${icsEscape(description)}`)
+  for (const shift of shifts) {
+    const event = shiftToIcsEvent(shift, {
+      includeDetails,
+      participantName: participantNames[shift.participant_id] || '',
+    })
+    if (!event) continue
+    // DTSTAMP after UID for stable, valid ordering.
+    event.splice(2, 0, `DTSTAMP:${icsDate(now.toISOString())}`)
+    lines.push(...event)
+  }
+  lines.push('END:VCALENDAR', '')
+  return lines.map(foldIcsLine).join('\r\n')
+}
+// Calendar feed token: v2.<base64url JSON {org,user,exp,scope,details}>.
+// <base64url HMAC-SHA256>. The secret never appears in the URL; expiry and
+// scope are inside the signed payload, so they cannot be edited client-side.
+async function hmacSha256(secret, text) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text)))
+}
+async function mintCalendarToken(secret, payload) {
+  const body = b64urlEncode(new TextEncoder().encode(JSON.stringify(payload)))
+  const sig = b64urlEncode(await hmacSha256(secret, `forgesync-calendar-feed:v2.${body}`))
+  return `v2.${body}.${sig}`
+}
+async function verifyCalendarToken(secret, token, nowSec) {
+  const parts = String(token || '').split('.')
+  if (parts.length !== 3 || parts[0] !== 'v2') return null
+  const expected = b64urlEncode(await hmacSha256(secret, `forgesync-calendar-feed:v2.${parts[1]}`))
+  if (expected.length !== parts[2].length) return null
+  let diff = 0
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ parts[2].charCodeAt(i)
+  if (diff !== 0) return null
+  let payload
+  try { payload = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1]))) } catch { return null }
+  if (!UUID_RE.test(payload.org || '') || !UUID_RE.test(payload.user || '')) return null
+  if (!Number.isFinite(payload.exp) || payload.exp <= nowSec) return null
+  if (!['my_shifts', 'org'].includes(payload.scope)) return null
+  return { org: payload.org, user: payload.user, exp: payload.exp,
+    scope: payload.scope, details: payload.details === true }
+}
+
+// --- AI quotas ---------------------------------------------------------------
+function estimateTokens(chars) { return Math.max(1, Math.ceil((Number(chars) || 0) / 4)) }
+// Aggregate ai_usage_events rows into today/this-month counters. Boundaries
+// are Australia/Sydney local days/months (the organisations are Australian),
+// not UTC. quota_exceeded rows never count (they would self-lock the org).
+function aggregateAiUsage(events, now = new Date(), timeZone = 'Australia/Sydney') {
+  const parts = (d) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-AU', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(d).map((x) => [x.type, x.value]))
+    return { day: `${p.year}-${p.month}-${p.day}`, month: `${p.year}-${p.month}` }
+  }
+  const today = parts(now)
+  const usage = { dailyRequests: 0, monthlyRequests: 0, monthlyTokens: 0 }
+  for (const e of events || []) {
+    if (!e || e.status === 'quota_exceeded') continue
+    const when = new Date(e.created_at)
+    if (Number.isNaN(when.getTime())) continue
+    const p = parts(when)
+    if (p.month !== today.month) continue
+    usage.monthlyRequests += 1
+    if (e.status === 'ok') usage.monthlyTokens += Number(e.estimated_tokens) || 0
+    if (p.day === today.day) usage.dailyRequests += 1
+  }
+  return usage
+}
+const DEFAULT_AI_QUOTA = { enabled: true, daily_request_limit: 200, monthly_request_limit: 1000, monthly_token_limit: 1000000 }
+function quotaDecision(quota, usage, estimatedTokens = 0) {
+  const q = quota || DEFAULT_AI_QUOTA
+  // enabled=false on the quota row means quotas are switched off for that
+  // organisation (documented choice; it is not an AI kill switch).
+  if (q.enabled === false) return { allowed: true, enforced: false, reason: 'quotas-disabled' }
+  const daily = Number(q.daily_request_limit)
+  const monthly = Number(q.monthly_request_limit)
+  const tokens = Number(q.monthly_token_limit)
+  if (Number.isFinite(daily) && usage.dailyRequests >= daily) {
+    return { allowed: false, enforced: true, reason: 'daily-request-limit', limit: daily, used: usage.dailyRequests }
+  }
+  if (Number.isFinite(monthly) && usage.monthlyRequests >= monthly) {
+    return { allowed: false, enforced: true, reason: 'monthly-request-limit', limit: monthly, used: usage.monthlyRequests }
+  }
+  if (Number.isFinite(tokens) && usage.monthlyTokens + estimatedTokens > tokens) {
+    return { allowed: false, enforced: true, reason: 'monthly-token-limit', limit: tokens, used: usage.monthlyTokens }
+  }
+  return { allowed: true, enforced: true, reason: 'within-quota' }
+}
+// PURE-END
+
 // --- In-memory rate limiting ----------------------------------------------
 // Fixed-window per IP per bucket. This lives in the Worker isolate's memory:
 // it resets on cold start and is NOT shared across Cloudflare locations, so
 // it blunts bursts/abuse from one source but is not a hard global quota.
-// Durable quotas belong in ai_usage_events / ai_org_quotas (migration 0013)
-// enforced server-side; see docs/SECURITY-LIVE-TEST-2026-12-20.md.
+// Durable per-organisation quotas live in ai_usage_events / ai_org_quotas
+// (migration 0013) and are enforced in handleAi when org context verifies.
 const RATE_LIMITS = {
   ai: { limit: 30, windowMs: 60_000 },        // POST /api/ai
   billing: { limit: 10, windowMs: 60_000 },   // checkout + portal (shared)
@@ -958,30 +1265,43 @@ function rateLimit(request, bucket) {
   return new Response(res.body, { status: 429, headers })
 }
 
-// --- Web push (fail-closed; sender NOT implemented yet) --------------------
-// Subscriptions live in public.push_subscriptions (migration 0009/0013) and
-// the service worker already handles push/notificationclick, but there is no
-// server-side sender: nothing is ever "sent" from here until a real VAPID
-// sender (RFC 8291 payload encryption + ES256 VAPID JWT) is implemented and
-// tested. Until then: missing keys -> 503 with setup steps; keys present ->
-// 501 sender-not-configured after auth/validation. Never a fake success.
+// --- Web push (real sender; fail-closed without keys/env) ------------------
+// Subscriptions live in public.push_subscriptions (migration 0009/0013:
+// endpoint, keys {p256dh, auth}, organisation_id, user_id, disabled_at,
+// failure_count). Sending is RFC 8291 aes128gcm encryption + RFC 8292 VAPID
+// ES256 JWT, implemented above with WebCrypto — no dependency. Payloads are
+// de-identified by shapePushPayload (allowlist + participant-name redaction
+// using names fetched server-side only). Without VAPID keys or Supabase
+// service env: 503, nothing sent, status says so. Never a fake success.
 function pushConfig(env) {
   const publicKey = envValue(env, 'VAPID_PUBLIC_KEY')
   const privateKey = envValue(env, 'VAPID_PRIVATE_KEY')
   const subject = envValue(env, 'VAPID_SUBJECT')
   const missing = []
-  if (!/^[A-Za-z0-9_-]{80,}$/.test(publicKey)) missing.push('VAPID_PUBLIC_KEY')
-  if (!privateKey) missing.push('VAPID_PRIVATE_KEY')
+  let pubOk = false
+  let privOk = false
+  try { const p = b64urlDecode(publicKey); pubOk = p.length === 65 && p[0] === 0x04 } catch { pubOk = false }
+  try { privOk = b64urlDecode(privateKey).length === 32 } catch { privOk = false }
+  if (!pubOk) missing.push('VAPID_PUBLIC_KEY')
+  if (!privOk) missing.push('VAPID_PRIVATE_KEY')
   if (!/^(mailto:[^@\s]+@[^@\s]+|https:\/\/\S+)$/.test(subject)) missing.push('VAPID_SUBJECT')
-  return { publicKey, subject, missing, configured: missing.length === 0 }
+  const billing = billingConfig(env) // reuse SUPABASE_URL / SERVICE_ROLE config
+  const supabaseReady = !!(billing.supabaseUrl && billing.serviceKey)
+  if (!supabaseReady) missing.push('SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY')
+  return {
+    publicKey, privateKey, subject, missing, supabaseReady,
+    configured: missing.length === 0,
+    // Sender is implemented; it is ready exactly when keys + storage exist.
+    senderReady: missing.length === 0,
+  }
 }
 function pushSetupList(cfg) {
   return [
-    'Generate a VAPID key pair (e.g. `npx web-push generate-vapid-keys`) — do not reuse keys from any other app.',
+    'Generate a VAPID key pair once (e.g. `npx web-push generate-vapid-keys`) — do not reuse keys from any other app.',
     ...cfg.missing.map((name) =>
       `Add ${name} as an encrypted Cloudflare Pages secret${name === 'VAPID_SUBJECT' ? ' (mailto:you@example.com or an https: URL)' : ''}.`),
-    'Apply migration 0013_ultimate_elite.sql so push_subscriptions/notification_preferences exist with RLS.',
-    'Implement + test the sender (see docs/SECURITY-LIVE-TEST-2026-12-20.md) — keys alone do not send anything; /api/push/send returns 501 until then.',
+    'Apply migrations 0009/0013 so push_subscriptions exists with RLS; users subscribe from the app (service worker + PushManager) and the subscription is stored against their organisation.',
+    'Test on a real phone: subscribe, send as an organisation admin, confirm delivery with the app closed. Keys alone do not prove delivery.',
   ]
 }
 
@@ -994,10 +1314,36 @@ function handlePushStatus(env) {
     }, 503)
   }
   return json({
-    configured: true, senderReady: false, publicKey: cfg.publicKey,
-    missing: [], setup: pushSetupList(cfg),
-    note: 'VAPID keys are set, but no push sender is implemented yet; /api/push/send returns 501 and delivers nothing.',
+    configured: true, senderReady: true, publicKey: cfg.publicKey,
+    missing: [], setup: [],
+    note: 'VAPID sender is implemented (RFC 8291 + ES256). Delivery still needs a live phone test per push service.',
   })
+}
+
+async function sendOnePush(cfg, subscription, payload) {
+  const endpoint = subscription.endpoint
+  if (!/^https:\/\//.test(endpoint || '')) return { ok: false, gone: false, status: 0 }
+  const jwt = await signVapidJwt({
+    endpoint, subject: cfg.subject, publicKey: cfg.publicKey,
+    privateKey: cfg.privateKey, nowSec: Math.floor(Date.now() / 1000),
+  })
+  const body = await encryptPushPayload({
+    p256dh: subscription.keys?.p256dh, auth: subscription.keys?.auth,
+    payload: JSON.stringify(payload),
+  })
+  const res = await withTimeout((signal) => fetch(endpoint, {
+    method: 'POST',
+    signal,
+    headers: {
+      authorization: `vapid t=${jwt}, k=${cfg.publicKey}`,
+      'content-encoding': 'aes128gcm',
+      'content-type': 'application/octet-stream',
+      ttl: '86400',
+      urgency: payload.urgency === 'critical' ? 'high' : payload.urgency,
+    },
+    body,
+  }), 10_000)
+  return { ok: res.status >= 200 && res.status < 300, gone: res.status === 404 || res.status === 410, status: res.status }
 }
 
 async function handlePushSend(request, env) {
@@ -1005,23 +1351,15 @@ async function handlePushSend(request, env) {
   let body
   try { body = await readJsonBody(request) } catch { return json({ error: 'Expected a JSON body.' }, 400) }
   const organisationId = String(body.organisation_id || '')
-  const title = typeof body.title === 'string' ? body.title.trim() : ''
-  const text = typeof body.body === 'string' ? body.body.trim() : ''
-  const targetUrl = typeof body.url === 'string' && body.url ? body.url : '/'
-  const tag = typeof body.tag === 'string' ? body.tag.slice(0, 64) : undefined
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(organisationId)) {
+  const targetUserId = body.user_id ? String(body.user_id) : ''
+  if (!UUID_RE.test(organisationId)) {
     return json({ error: 'organisation_id (uuid) is required.' }, 400)
   }
-  if (!title || title.length > 120) return json({ error: 'title is required (max 120 characters).' }, 400)
-  if (text.length > 500) return json({ error: 'body is too long (max 500 characters).' }, 400)
-  // Same-origin path only: no open-redirect via notification click.
-  if (!targetUrl.startsWith('/') || targetUrl.startsWith('//') || targetUrl.includes('\\')) {
-    return json({ error: 'url must be a same-origin path starting with /.' }, 400)
+  if (targetUserId && !UUID_RE.test(targetUserId)) {
+    return json({ error: 'user_id must be a uuid when supplied.' }, 400)
   }
-  if (/[\r\n]/.test(title) || /[\r\n]/.test(text)) {
-    return json({ error: 'title/body must be single-line.' }, 400)
-  }
-  void tag // validated for the future sender payload; unused until it exists
+  const shaped = shapePushPayload(body)
+  if (!shaped.ok) return json({ error: shaped.error }, 400)
   const cfg = pushConfig(env)
   if (!cfg.configured) {
     return json({
@@ -1029,30 +1367,78 @@ async function handlePushSend(request, env) {
       missing: cfg.missing, setup: pushSetupList(cfg),
     }, 503)
   }
-  const billing = billingConfig(env) // reuse SUPABASE_URL / SERVICE_ROLE config
-  if (!billing.supabaseUrl || !billing.serviceKey) {
-    return json({
-      error: 'Push sender cannot verify the caller: SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are not set. Nothing was sent.',
-      setup: pushSetupList(cfg),
-    }, 503)
-  }
+  const billing = billingConfig(env)
+  // Organisation admin (or developer) only, verified against Supabase.
   const auth = await requireBillingAdmin(request, billing, organisationId)
   if (auth.error) return auth.error
+  let subscriptions
+  let participantNames
+  try {
+    const userFilter = targetUserId ? `&user_id=eq.${encodeURIComponent(targetUserId)}` : ''
+    subscriptions = await supabaseRest(billing,
+      `push_subscriptions?select=id,endpoint,keys,failure_count&organisation_id=eq.${encodeURIComponent(organisationId)}${userFilter}&disabled_at=is.null&limit=500`)
+    // Names are fetched server-side ONLY to redact them out of the payload.
+    // If this lookup fails we fail closed rather than risk a named lock
+    // screen notification.
+    const participants = await supabaseRest(billing,
+      `participants?select=display_name&organisation_id=eq.${encodeURIComponent(organisationId)}&limit=1000`)
+    participantNames = (Array.isArray(participants) ? participants : [])
+      .map((p) => p.display_name).filter(Boolean)
+  } catch (e) {
+    return json({
+      error: 'Push storage is unavailable (push_subscriptions/participants lookup failed). Nothing was sent.',
+      detail: e.message || undefined, setup: pushSetupList(cfg),
+    }, 503)
+  }
+  const redacted = shapePushPayload(body, participantNames)
+  if (!redacted.ok) return json({ error: redacted.error }, 400)
+  const payload = redacted.payload
+  const subs = Array.isArray(subscriptions) ? subscriptions : []
+  let sent = 0
+  let failed = 0
+  let gone = 0
+  for (let i = 0; i < subs.length; i += 10) {
+    const batch = subs.slice(i, i + 10)
+    const results = await Promise.all(batch.map(async (sub) => {
+      try { return { sub, ...(await sendOnePush(cfg, sub, payload)) } }
+      catch { return { sub, ok: false, gone: false, status: 0 } }
+    }))
+    for (const r of results) {
+      if (r.ok) { sent += 1; continue }
+      if (r.gone) gone += 1; else failed += 1
+      // Bookkeeping (migration 0013): disable dead endpoints, count failures.
+      try {
+        await supabaseRest(billing, `push_subscriptions?id=eq.${encodeURIComponent(r.sub.id)}&organisation_id=eq.${encodeURIComponent(organisationId)}`, {
+          method: 'PATCH',
+          headers: { prefer: 'return=minimal' },
+          body: JSON.stringify({
+            failure_count: (Number(r.sub.failure_count) || 0) + 1,
+            ...(r.gone ? { disabled_at: new Date().toISOString() } : {}),
+            updated_at: new Date().toISOString(),
+          }),
+        })
+      } catch { /* best effort; the send result above is what we report */ }
+    }
+  }
   return json({
-    error: 'Push sender is not implemented yet (VAPID keys alone do not deliver). Nothing was sent.',
-    senderReady: false, setup: pushSetupList(cfg),
-  }, 501)
+    sent, failed, gone, total: subs.length,
+    note: subs.length === 0
+      ? 'No active push subscriptions for this organisation (or user). Nothing was sent.'
+      : 'Counts are push-service acceptances (2xx), not proof a person saw the notification.',
+  })
 }
 
-// --- Calendar feed (fail-closed; empty calendar only) ----------------------
-// Honest scope: this is an operator-token feed returning an EMPTY calendar.
-// It does not read shifts and must not be sold as a personal roster feed.
-// Token = hex HMAC-SHA256(CALENDAR_FEED_SECRET, "forgesync-calendar-feed:v1")
-// so the secret itself never appears in a URL/log; rotating the secret
-// revokes the feed. Per-user feeds are the roadmap: look up
-// sha256(token) in public.calendar_feed_tokens (hashed, revocable, expiring)
-// via the service role, check active membership, then emit that worker's
-// shifts with de-identified titles. See docs/SECURITY-LIVE-TEST-2026-12-20.md.
+// --- Calendar feed (tokenised, org-scoped, de-identified) ------------------
+// Token = v2 HMAC-signed payload {org, user, exp, scope, details} minted by
+// POST /api/calendar/token for a signed-in active member. GET feed verifies
+// the signature + expiry, re-checks active membership, honours revocation
+// rows in calendar_feed_tokens (sha256(token) hash only), then emits that
+// organisation's shifts (own shifts by default; whole-org only when an
+// admin/coordinator minted scope=org). Titles are "Support shift" unless
+// details=true was minted by an admin/coordinator. The legacy operator
+// token (hex HMAC of the v1 message) still returns the empty calendar for
+// backwards compatibility — it carries no organisation, so no shifts.
+// Without CALENDAR_FEED_SECRET (>=32 chars) or Supabase env: 503.
 const CALENDAR_FEED_MESSAGE = 'forgesync-calendar-feed:v1'
 function timingSafeEqual(a, b) {
   if (a.length !== b.length) return false
@@ -1061,41 +1447,99 @@ function timingSafeEqual(a, b) {
   return diff === 0
 }
 async function calendarFeedToken(secret) {
-  const key = await crypto.subtle.importKey(
-    'raw', new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(CALENDAR_FEED_MESSAGE))
-  return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  const mac = await hmacSha256(secret, CALENDAR_FEED_MESSAGE)
+  return [...mac].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
-async function handleCalendarFeed(request, env, url) {
+function calendarConfig(env) {
   const secret = envValue(env, 'CALENDAR_FEED_SECRET')
-  if (secret.length < 32) {
-    return json({
-      error: 'Calendar feed is not configured.',
-      setup: [
-        'Add CALENDAR_FEED_SECRET (at least 32 random characters) as an encrypted Cloudflare Pages secret.',
-        'Derive the feed token: hex HMAC-SHA256 of "forgesync-calendar-feed:v1" keyed with the secret (command in docs/SECURITY-LIVE-TEST-2026-12-20.md).',
-        'Subscribe to /api/calendar/feed?token=<derived-token>. The feed is currently an empty calendar — personal shift feeds are not implemented yet.',
-      ],
-    }, 503)
+  const billing = billingConfig(env)
+  const supabaseReady = !!(billing.supabaseUrl && billing.serviceKey)
+  return {
+    secret, billing, supabaseReady,
+    configured: secret.length >= 32 && supabaseReady,
+    missing: [
+      ...(secret.length >= 32 ? [] : ['CALENDAR_FEED_SECRET']),
+      ...(supabaseReady ? [] : ['SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY']),
+    ],
   }
-  const token = (url.searchParams.get('token') || '').trim().toLowerCase()
-  const expected = await calendarFeedToken(secret)
-  if (!token || !timingSafeEqual(token, expected)) {
-    return json({ error: 'Invalid calendar feed token.' }, 401)
+}
+function calendarSetupList(cfg) {
+  return [
+    ...cfg.missing.map((name) => name === 'CALENDAR_FEED_SECRET'
+      ? 'Add CALENDAR_FEED_SECRET (at least 32 random characters) as an encrypted Cloudflare Pages secret. Rotating it revokes every feed token.'
+      : `Add ${name} as encrypted Cloudflare Pages secrets so the feed can read shifts.`),
+    'Apply migrations 0009/0013 so calendar_feed_tokens exists (hashed, revocable tokens).',
+    'Signed-in members mint a personal feed URL from Calendar Sync (POST /api/calendar/token); subscribe to that URL in Google/Outlook/Apple Calendar.',
+  ]
+}
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function handleCalendarToken(request, env) {
+  if (!sameOrigin(request)) return json({ error: 'Cross-origin requests are not allowed.' }, 403)
+  const cfg = calendarConfig(env)
+  if (!cfg.configured) {
+    return json({ error: 'Calendar feed is not configured.', missing: cfg.missing, setup: calendarSetupList(cfg) }, 503)
   }
-  const ics = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'PRODID:-//ForgeSync//Calendar Feed//EN',
-    'CALSCALE:GREGORIAN',
-    'METHOD:PUBLISH',
-    'X-WR-CALNAME:ForgeSync',
-    'X-WR-CALDESC:ForgeSync calendar feed. No events yet — personal shift feeds are not implemented.',
-    'END:VCALENDAR',
-    '',
-  ].join('\r\n')
-  return new Response(ics, {
+  let body
+  try { body = await readJsonBody(request) } catch { return json({ error: 'Expected a JSON body.' }, 400) }
+  const organisationId = String(body.organisation_id || '')
+  if (!UUID_RE.test(organisationId)) return json({ error: 'organisation_id (uuid) is required.' }, 400)
+  const scope = body.scope === 'org' ? 'org' : 'my_shifts'
+  const details = body.include_details === true
+  const days = Math.min(365, Math.max(1, Number(body.expires_days) || 90))
+  const user = await billingUser(request, cfg.billing)
+  if (!user) return json({ error: 'Sign in first to mint a calendar feed.' }, 401)
+  let membership
+  try {
+    membership = await billingMembership(cfg.billing, user.id, organisationId)
+  } catch {
+    return json({ error: 'Membership check unavailable. No token was minted.' }, 503)
+  }
+  if (!membership) return json({ error: 'You are not an active member of this organisation.' }, 403)
+  const privileged = ['developer', 'org_admin', 'coordinator'].includes(membership.role)
+  if ((scope === 'org' || details) && !privileged) {
+    return json({ error: 'Only organisation admins/coordinators can mint whole-organisation or detailed (named) feeds.' }, 403)
+  }
+  const exp = Math.floor(Date.now() / 1000) + days * 86400
+  const token = await mintCalendarToken(cfg.secret, {
+    org: organisationId, user: user.id, exp, scope, details,
+  })
+  // Record the hash for revocation (best effort: the HMAC + expiry +
+  // membership re-check still gate the feed if this insert is unavailable).
+  let recorded = false
+  try {
+    await supabaseRest(cfg.billing, 'calendar_feed_tokens', {
+      method: 'POST',
+      headers: { prefer: 'return=minimal' },
+      body: JSON.stringify({
+        user_id: user.id, organisation_id: organisationId,
+        token_hash: await sha256Hex(token),
+        label: scope === 'org' ? 'Organisation shifts feed' : 'My shifts feed',
+        scope: 'my_shifts',
+        expires_at: new Date(exp * 1000).toISOString(),
+      }),
+    })
+    recorded = true
+  } catch { recorded = false }
+  return json({
+    token,
+    feedPath: `/api/calendar/feed?token=${encodeURIComponent(token)}`,
+    scope, includeDetails: details, expiresAt: new Date(exp * 1000).toISOString(),
+    recorded,
+    note: 'Treat this URL as a password: anyone holding it can read the feed until it expires or is revoked.',
+  })
+}
+
+async function handleCalendarFeed(request, env, url) {
+  const cfg = calendarConfig(env)
+  if (cfg.secret.length < 32) {
+    return json({ error: 'Calendar feed is not configured.', missing: cfg.missing, setup: calendarSetupList(cfg) }, 503)
+  }
+  const token = (url.searchParams.get('token') || '').trim()
+  const icsResponse = (ics) => new Response(ics, {
     status: 200,
     headers: {
       'content-type': 'text/calendar; charset=utf-8',
@@ -1103,22 +1547,164 @@ async function handleCalendarFeed(request, env, url) {
       'cache-control': 'private, no-store',
     },
   })
+  // Legacy operator token: empty calendar only (no organisation in token).
+  if (/^[0-9a-f]{64}$/i.test(token) && timingSafeEqual(token.toLowerCase(), await calendarFeedToken(cfg.secret))) {
+    return icsResponse(buildIcsCalendar({
+      description: 'ForgeSync calendar feed. Legacy operator token — mint a personal feed from Calendar Sync for shifts.',
+      shifts: [],
+    }))
+  }
+  const payload = await verifyCalendarToken(cfg.secret, token, Math.floor(Date.now() / 1000))
+  if (!payload) return json({ error: 'Invalid or expired calendar feed token.' }, 401)
+  if (!cfg.supabaseReady) {
+    return json({ error: 'Calendar feed cannot read shifts: Supabase env is not set.', missing: cfg.missing, setup: calendarSetupList(cfg) }, 503)
+  }
+  try {
+    // Revocation: a recorded token that was revoked/expired is dead even
+    // though its HMAC still verifies. No row = stateless token, still gated
+    // by signature, expiry and the membership re-check below.
+    const rows = await supabaseRest(cfg.billing,
+      `calendar_feed_tokens?select=revoked_at,expires_at&token_hash=eq.${await sha256Hex(token)}&limit=1`)
+    const row = Array.isArray(rows) ? rows[0] : null
+    if (row && (row.revoked_at || (row.expires_at && new Date(row.expires_at) <= new Date()))) {
+      return json({ error: 'This calendar feed token has been revoked or has expired.' }, 401)
+    }
+    const membership = await billingMembership(cfg.billing, payload.user, payload.org)
+    if (!membership) return json({ error: 'Feed owner is no longer an active member of this organisation.' }, 403)
+    const from = new Date(Date.now() - 7 * 86400_000).toISOString()
+    const to = new Date(Date.now() + 90 * 86400_000).toISOString()
+    const workerFilter = payload.scope === 'my_shifts'
+      ? `&worker_id=eq.${encodeURIComponent(payload.user)}` : ''
+    const shifts = await supabaseRest(cfg.billing,
+      `shifts?select=id,starts_at,ends_at,status,location,worker_id,participant_id&organisation_id=eq.${encodeURIComponent(payload.org)}${workerFilter}&starts_at=gte.${encodeURIComponent(from)}&starts_at=lte.${encodeURIComponent(to)}&order=starts_at.asc&limit=500`)
+    const shiftRows = Array.isArray(shifts) ? shifts : []
+    let participantNames = {}
+    if (payload.details && shiftRows.length) {
+      const ids = [...new Set(shiftRows.map((s) => s.participant_id).filter(Boolean))]
+      if (ids.length) {
+        const people = await supabaseRest(cfg.billing,
+          `participants?select=id,display_name&organisation_id=eq.${encodeURIComponent(payload.org)}&id=in.(${ids.map(encodeURIComponent).join(',')})&limit=500`)
+        participantNames = Object.fromEntries(
+          (Array.isArray(people) ? people : []).map((p) => [p.id, p.display_name]))
+      }
+    }
+    return icsResponse(buildIcsCalendar({
+      calendarName: payload.scope === 'org' ? 'ForgeSync — organisation shifts' : 'ForgeSync — my shifts',
+      description: payload.details
+        ? 'ForgeSync roster feed (detailed: participant names included — keep this URL private).'
+        : 'ForgeSync roster feed (de-identified shift titles).',
+      shifts: shiftRows,
+      includeDetails: payload.details,
+      participantNames,
+    }))
+  } catch (e) {
+    return json({ error: 'Calendar feed is temporarily unavailable.', detail: e.message || undefined }, 503)
+  }
+}
+
+// --- AI quotas (migration 0013: ai_org_quotas + ai_usage_events) -----------
+// Org context arrives as payload.organisation_id (client-supplied), so it is
+// only trusted after the caller's Supabase user token verifies active
+// membership of that organisation. No org / no Supabase env / tables
+// unreachable => preserve previous behaviour (no enforcement) and report
+// quotaEnforcement:false. Org supplied but caller unverifiable while the
+// quota system is configured => fail closed (403), so nobody can burn or
+// probe another organisation's quota. Counts/codes only are recorded —
+// never prompt or response text.
+async function aiQuotaProbe(env) {
+  const billing = billingConfig(env)
+  if (!billing.supabaseUrl || !billing.serviceKey) return false
+  try {
+    await supabaseRest(billing, 'ai_org_quotas?select=organisation_id&limit=1')
+    return true
+  } catch { return false }
+}
+async function checkAiQuota(request, env, organisationId, estimatedPromptTokens) {
+  const billing = billingConfig(env)
+  const off = { enforced: false, allowed: true, billing, userId: null }
+  if (!organisationId || !UUID_RE.test(organisationId)) return off
+  if (!billing.supabaseUrl || !billing.serviceKey) return off
+  const user = await billingUser(request, billing)
+  if (!user) {
+    return { ...off, allowed: false, errorResponse: json({
+      error: 'Sign in to use Forge AI for this organisation (quota check needs your session).',
+    }, 401) }
+  }
+  let membership
+  try {
+    membership = await billingMembership(billing, user.id, organisationId)
+  } catch {
+    return off // membership store unreachable: preserve previous behaviour
+  }
+  if (!membership) {
+    return { ...off, userId: user.id, allowed: false, errorResponse: json({
+      error: 'You are not an active member of this organisation.',
+    }, 403) }
+  }
+  try {
+    const quotaRows = await supabaseRest(billing,
+      `ai_org_quotas?select=*&organisation_id=eq.${encodeURIComponent(organisationId)}&limit=1`)
+    const quota = Array.isArray(quotaRows) ? quotaRows[0] ?? null : null
+    // This month's events (Sydney month start is within 14h of UTC month
+    // start; fetch from 2 days before UTC month start and aggregate exactly).
+    const now = new Date()
+    const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) - 2 * 86400_000).toISOString()
+    const events = await supabaseRest(billing,
+      `ai_usage_events?select=status,estimated_tokens,created_at&organisation_id=eq.${encodeURIComponent(organisationId)}&created_at=gte.${encodeURIComponent(since)}&order=created_at.desc&limit=10000`)
+    const usage = aggregateAiUsage(Array.isArray(events) ? events : [], now)
+    const decision = quotaDecision(quota, usage, estimatedPromptTokens)
+    return {
+      enforced: decision.enforced, allowed: decision.allowed, billing,
+      userId: user.id, organisationId, decision, usage,
+    }
+  } catch {
+    return { ...off, userId: user.id } // tables unreachable: no enforcement
+  }
+}
+async function recordAiUsage(quotaCtx, fields) {
+  if (!quotaCtx?.organisationId || !quotaCtx.billing?.supabaseUrl) return
+  try {
+    await supabaseRest(quotaCtx.billing, 'ai_usage_events', {
+      method: 'POST',
+      headers: { prefer: 'return=minimal' },
+      body: JSON.stringify({
+        organisation_id: quotaCtx.organisationId,
+        user_id: quotaCtx.userId || null,
+        provider: ['cloudflare', 'groq', 'gemini'].includes(fields.provider) ? fields.provider : 'other',
+        model: fields.model || null,
+        feature: 'assistant',
+        status: fields.status,
+        prompt_chars: fields.promptChars || 0,
+        completion_chars: fields.completionChars || 0,
+        estimated_tokens: fields.estimatedTokens || 0,
+        latency_ms: fields.latencyMs ?? null,
+        error_code: fields.errorCode || null,
+      }),
+    })
+  } catch { /* ledger write is best effort; never fail the answer for it */ }
 }
 
 // --- Health / status --------------------------------------------------------
-function handleStatus(env) {
+async function handleStatus(env) {
   const ai = providerConfig(env)
   const billing = billingConfig(env)
   const push = pushConfig(env)
+  const calendar = calendarConfig(env)
+  const quotaEnforcement = await aiQuotaProbe(env)
   return json({
     ok: true,
     service: 'forgesync',
     time: new Date().toISOString(),
     features: {
       ai: ai.cloudflare.configured || ai.groq.configured || ai.gemini.configured,
+      // True only when Supabase service env is set AND ai_org_quotas answers.
+      aiQuota: { configured: quotaEnforcement, quotaEnforcement },
       billing: billing.connected,
-      push: { configured: push.configured, senderReady: false },
-      calendarFeed: { configured: envValue(env, 'CALENDAR_FEED_SECRET').length >= 32, events: 'none-yet' },
+      push: { configured: push.configured, senderReady: push.senderReady },
+      calendarFeed: {
+        configured: calendar.configured,
+        events: calendar.configured ? 'org-shifts' : 'none',
+      },
     },
   })
 }
@@ -1140,6 +1726,7 @@ async function routeRequest(request, env) {
         brain: BRAIN_CHUNKS.length > 0,
         brainChunks: BRAIN_CHUNKS.length,
         aiConfigured: providers.cloudflare || providers.groq || providers.gemini,
+        quotaEnforcement: await aiQuotaProbe(env),
         providers,
         model: config.cloudflare.model,
         models: { cloudflare: config.cloudflare.model, groq: config.groq.model, gemini: config.gemini.model },
@@ -1184,6 +1771,10 @@ async function routeRequest(request, env) {
     if (url.pathname === '/api/push/send') {
       if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
       return rateLimit(request, 'push') || handlePushSend(request, env)
+    }
+    if (url.pathname === '/api/calendar/token') {
+      if (request.method !== 'POST') return json({ error: 'Method not allowed. Use POST.' }, 405)
+      return rateLimit(request, 'calendar') || handleCalendarToken(request, env)
     }
     if (url.pathname === '/api/calendar/feed') {
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405)
