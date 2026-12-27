@@ -3769,7 +3769,7 @@ export default function App() {
       'organisation-profile': ['developer', 'org_admin', 'coordinator'],
       'organisation-settings': ['developer', 'org_admin'], 'code-studio': ['developer', 'org_admin'],
       hubs: ['developer', 'org_admin', 'coordinator'],
-      ai: ['developer', 'org_admin', 'coordinator'],
+      ai: ['developer', 'org_admin', 'coordinator', 'support_worker'],
       design: ['developer', 'org_admin'], api: ['developer', 'org_admin'],
       'alerts-centre': ['developer', 'org_admin', 'coordinator', 'support_worker'],
       'family-portal': ['developer', 'org_admin', 'coordinator', 'participant', 'family'], 'voice-notes': ['developer', 'org_admin', 'coordinator', 'support_worker'],

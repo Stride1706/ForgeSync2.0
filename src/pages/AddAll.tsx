@@ -504,7 +504,7 @@ export function VoiceNotesPage(ctx: AddCtx) {
     if (!participant || draft.trim().length < 5) { ctx.toast('error', 'Write or dictate a note first.'); return }
     const row: ProgressNote = {
       id: uid(), participant: participant.name, body: draft.trim(),
-      source: usedVoice ? 'voice' : 'typed', at: new Date().toISOString(), by: ctx.userName ?? 'You',
+      source: usedVoice ? 'voice' : 'manual', at: new Date().toISOString(), by: ctx.userName ?? 'You',
     }
     setNotes((n) => [row, ...n]); setDraft(''); setUsedVoice(false)
     const live = await liveInsert(ctx, 'progress_notes', {

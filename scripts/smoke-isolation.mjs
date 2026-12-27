@@ -619,3 +619,5 @@ check('form count substantiated 26x14x3=1092',
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)
+// 2026-12-28 worker live test fixes
+assert(support.includes("'ForgeAI'") && support.includes("'ai'"), 'worker Forge AI allowlisted')

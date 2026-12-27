@@ -32,7 +32,7 @@ export const SUPPORT_WORKER_CORE_PAGES = [
   'accessibility',
   'security-centre',
   'WorkerDetail',
-  'form-library', 'ultimate-elite',
+  'form-library', 'ultimate-elite', 'ai',
 ] as const
 
 export const SUPPORT_WORKER_REGISTRY_PAGES = [
@@ -83,7 +83,7 @@ export const SUPPORT_WORKER_REGISTRY_PAGES = [
   'AvailableShifts',
   'MobilePatrolDashboard',
   'MyImpact',
-  'ClinicalHospitalHandoverHub',
+  'ClinicalHospitalHandoverHub', 'ForgeAI',
 ] as const
 
 const SUPPORT_CORE = new Set<string>(SUPPORT_WORKER_CORE_PAGES)
