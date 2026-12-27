@@ -922,6 +922,7 @@ function withSecurityHeaders(response, request, env) {
         "form-action 'none'",
       ].join('; ')
     : contentSecurityPolicy(env))
+  headers.delete('access-control-allow-origin') // no wildcard ACAO (audit)
   headers.set('x-content-type-options', 'nosniff')
   // No X-Frame-Options on the sandbox page: SAMEORIGIN blocks the
   // opaque-origin sandboxed iframe; frame-ancestors above is the gate.
@@ -1808,6 +1809,17 @@ async function routeRequest(request, env) {
       return json({ error: 'Not found.' }, 404)
     }
 
+    // Proper 404s: Pages ASSETS itself falls back to index.html with 200
+    // for unknown paths, so allowlist known routes before fetching assets.
+    const KNOWN = /^\/(|privacy|terms|security|accessibility|contact|faq|sandbox(\.html)?|robots\.txt|sitemap\.xml|manifest\.webmanifest|sw\.js|icon\.svg|\.well-known\/security\.txt|assets\/.+)$/
+    if (request.method === 'GET' && !KNOWN.test(url.pathname)) {
+      const accept404 = request.headers.get('accept') || ''
+      if (!accept404.includes('text/html')) {
+        return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+      }
+      return new Response(`<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><title>Page not found — ForgeSync</title><meta name="robots" content="noindex"></head><body style="font-family:system-ui;max-width:640px;margin:4rem auto;padding:0 1rem;line-height:1.6"><h1>Page not found</h1><p>That ForgeSync page does not exist.</p><p><a href="/">Home</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/contact">Contact</a></p></body></html>`,
+        { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } })
+    }
     // Static assets. The SPA lives at / (invite etc. are query params);
     // public pages are real static files. Unknown routes are proper 404s,
     // not a soft-200 app shell (audit 2026-12-28).
