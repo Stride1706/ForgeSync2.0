@@ -484,6 +484,28 @@ check('worker intake admin/coordinator only in App, sensitive never in draft',
 check('intake migrations: RLS + isolation + no anon',
   /enable row level security/i.test(mig1927) && /enable row level security/i.test(mig2027)
   && /prevent_organisation_change/.test(mig1927 + mig2027))
+// Live retest fixes 2026-12-27: draft must survive panel remounts
+// (bespoke pages recreated per App render + preview state change),
+// no effect may sync draft back from saved appearance props.
+check('appearance draft: per-org cache survives remount, no prop-sync reset effect',
+  /appearanceDraftCache/.test(appearancePanel27) && /personalDraftCache/.test(appearancePanel27)
+  && /appearanceDraftCache\.get\(cacheKey\) \?\? appearance/.test(appearancePanel27)
+  && /appearanceDraftCache\.set\(cacheKey, value\)/.test(appearancePanel27)
+  && !/useEffect\(\(\) => \{ setDraft\(personal/.test(appearancePanel27)
+  && /orgId=\{currentOrg\.id\}/.test(app))
+// Intake dialogs must render in the signed-in shell, not the auth
+// branch: their render position is after the auth Toasts and beside
+// the main-shell Toasts, and buttons set the same state.
+check('intake wizards: buttons set state AND dialogs render in main shell',
+  /onClick=\{\(\) => setShowParticipantIntake\(true\)\}/.test(app)
+  && /onClick=\{\(\) => setShowWorkerIntake\(true\)\}/.test(app)
+  && app.indexOf('{showParticipantIntake &&') > app.indexOf('<Toasts')
+  && app.indexOf('{showWorkerIntake &&') > app.indexOf('<Toasts')
+  && /<ParticipantIntake key=\{currentOrg\.id\}/.test(app)
+  && /<WorkerIntake key=\{currentOrg\.id\}/.test(app))
+check('header logo: ForgeSync LogoMark tile, org logo overrides when set',
+  /currentOrg && effectiveAppearance\.logoUrl && !safeMode\s*\n\s*\? <OrgLogo[^>]*size=\{40\}/.test(app)
+  && /: <LogoMark size=\{40\} \/>/.test(app))
 
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')

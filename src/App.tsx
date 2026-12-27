@@ -2922,7 +2922,7 @@ export default function App() {
         <OrgProfileForm org={currentOrg} profile={profileFor(currentOrg.id)} sectors={SECTORS}
           readOnly={readOnlyPreview || (!actualIsAdmin && !isPlatformOwner && live)} demo={demo}
           onSave={(patch, profile) => saveOrgProfile(currentOrg, patch, profile)} />
-        <AppearancePanel key={currentOrg.id} orgName={currentOrg.name}
+        <AppearancePanel key={currentOrg.id} orgId={currentOrg.id} orgName={currentOrg.name}
           appearance={appearanceFor(currentOrg.id)} groups={PAGE_GROUPS}
           readOnly={readOnlyPreview || (!actualIsAdmin && !isPlatformOwner && live)} demo={demo}
           onPreview={setAppearancePreview}
@@ -2955,12 +2955,12 @@ export default function App() {
         <OrgProfileForm org={currentOrg} profile={profileFor(currentOrg.id)} sectors={SECTORS}
           readOnly={readOnlyPreview || (!actualIsAdmin && !isPlatformOwner && live)} demo={demo}
           onSave={(patch, profile) => saveOrgProfile(currentOrg, patch, profile)} />
-        <AppearancePanel key={currentOrg.id} orgName={currentOrg.name}
+        <AppearancePanel key={currentOrg.id} orgId={currentOrg.id} orgName={currentOrg.name}
           appearance={appearanceFor(currentOrg.id)} groups={PAGE_GROUPS}
           readOnly={readOnlyPreview || (!actualIsAdmin && !isPlatformOwner && live)} demo={demo}
           onPreview={setAppearancePreview}
           onSave={(a, blob) => saveAppearance(currentOrg, a, blob)} />
-        <PersonalColoursPanel orgName={currentOrg.name}
+        <PersonalColoursPanel key={currentOrg.id} orgId={currentOrg.id} orgName={currentOrg.name}
           orgAppearance={appearanceFor(currentOrg.id)} personal={personalAppearance}
           onSavePersonal={savePersonalAppearance} />
       </div>
@@ -3902,7 +3902,7 @@ export default function App() {
               }} />
           </div>
           {currentOrg && (
-            <PersonalColoursPanel orgName={currentOrg.name}
+            <PersonalColoursPanel key={currentOrg.id} orgId={currentOrg.id} orgName={currentOrg.name}
               orgAppearance={appearanceFor(currentOrg.id)} personal={personalAppearance}
               onSavePersonal={savePersonalAppearance} />
           )}
@@ -4217,20 +4217,6 @@ export default function App() {
         <footer className="auth-footer">
           ForgeSync — care operations for Australian providers. Demo data is fictional and clearly badged.
         </footer>
-        {showParticipantIntake && currentOrg && canWrite && (
-        <ParticipantIntake key={currentOrg.id} orgId={currentOrg.id} organisationName={currentOrg.name}
-          existingParticipants={participants} canEdit={canWrite}
-          onSave={saveParticipantIntake} onClose={() => setShowParticipantIntake(false)} />
-      )}
-      {showWorkerIntake && currentOrg && canWrite && (
-        <div className="fixed inset-0 z-50 overflow-y-auto p-3 sm:p-6" style={{ background: 'rgba(2,6,23,.55)' }} role="dialog" aria-modal="true" aria-label="Worker intake">
-          <div className="max-w-4xl mx-auto">
-            <WorkerIntake key={currentOrg.id} orgId={currentOrg.id} existingWorkers={members}
-              canEdit={canWrite} isSelf={false} viewerRole={myRole}
-              onSave={saveWorkerIntake} onClose={() => setShowWorkerIntake(false)} />
-          </div>
-        </div>
-      )}
       <Toasts toasts={toasts} />
       </div>
     )
@@ -4489,9 +4475,9 @@ export default function App() {
           }}>
           <button className="lg:hidden p-2 -ml-1 shrink-0" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={22} /></button>
           <div className="flex items-center gap-3 min-w-0">
-            <span className="hidden sm:inline-flex shrink-0">
-              {currentOrg
-                ? <OrgLogo orgName={currentOrg.name} appearance={safeMode ? undefined : effectiveAppearance} size={40} logoText={profileFor(currentOrg.id).logoText} />
+            <span className="inline-flex shrink-0">
+              {currentOrg && effectiveAppearance.logoUrl && !safeMode
+                ? <OrgLogo orgName={currentOrg.name} appearance={effectiveAppearance} size={40} logoText={profileFor(currentOrg.id).logoText} />
                 : <LogoMark size={40} />}
             </span>
             <div className="min-w-0">
@@ -4989,6 +4975,20 @@ export default function App() {
         })()}
       </Drawer>
 
+        {showParticipantIntake && currentOrg && canWrite && (
+        <ParticipantIntake key={currentOrg.id} orgId={currentOrg.id} organisationName={currentOrg.name}
+          existingParticipants={participants} canEdit={canWrite}
+          onSave={saveParticipantIntake} onClose={() => setShowParticipantIntake(false)} />
+      )}
+      {showWorkerIntake && currentOrg && canWrite && (
+        <div className="fixed inset-0 z-50 overflow-y-auto p-3 sm:p-6" style={{ background: 'rgba(2,6,23,.55)' }} role="dialog" aria-modal="true" aria-label="Worker intake">
+          <div className="max-w-4xl mx-auto">
+            <WorkerIntake key={currentOrg.id} orgId={currentOrg.id} existingWorkers={members}
+              canEdit={canWrite} isSelf={false} viewerRole={myRole}
+              onSave={saveWorkerIntake} onClose={() => setShowWorkerIntake(false)} />
+          </div>
+        </div>
+      )}
       <Toasts toasts={toasts} />
     </div>
   )

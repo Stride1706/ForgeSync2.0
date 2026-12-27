@@ -269,17 +269,36 @@ function Segmented<T extends string>({ label, value, options, disabled, onChange
   )
 }
 
+// Draft cache keyed by organisation: bespoke pages in App.tsx are
+// recreated on every App render, so this panel remounts whenever the
+// preview state changes in the parent. Without the cache the draft
+// re-initialised from the saved appearance and every edit reverted
+// immediately (live retest 2026-12-27). Cache is per-org, in-memory
+// only, and cleared on save.
+const appearanceDraftCache = new Map<string, OrgAppearance>()
+const personalDraftCache = new Map<string, OrgAppearance>()
+
 /** The one appearance panel: schemes library, colours, typography &
  *  layout, role accents, dark pairing, group symbols, logo variants,
  *  wordmark and branding preview. Parent keys it by organisation id so
  *  drafts never cross organisations. */
-export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, onPreview, onSave }: {
-  orgName: string; appearance: OrgAppearance; groups: string[]
+export function AppearancePanel({ orgId, orgName, appearance, groups, readOnly, demo, onPreview, onSave }: {
+  orgId?: string; orgName: string; appearance: OrgAppearance; groups: string[]
   readOnly: boolean; demo: boolean
   onPreview: (a: OrgAppearance | null) => void
   onSave: (a: OrgAppearance, logoBlob: Blob | null) => Promise<OrgAppearance>
 }) {
-  const [draft, setDraft] = useState<OrgAppearance>(appearance)
+  const cacheKey = orgId ?? orgName
+  const [draft, setDraftState] = useState<OrgAppearance>(
+    () => appearanceDraftCache.get(cacheKey) ?? appearance)
+  const setDraft = (next: OrgAppearance | ((d: OrgAppearance) => OrgAppearance)) => {
+    setDraftState((d) => {
+      const value = typeof next === 'function'
+        ? (next as (d: OrgAppearance) => OrgAppearance)(d) : next
+      appearanceDraftCache.set(cacheKey, value)
+      return value
+    })
+  }
   const [logoBlob, setLogoBlob] = useState<Blob | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -1050,13 +1069,26 @@ export function AppearancePanel({ orgName, appearance, groups, readOnly, demo, o
 }
 
 /** Personal colour override — device-local, this user + organisation only. */
-export function PersonalColoursPanel({ orgName, orgAppearance, personal, onSavePersonal }: {
-  orgName: string; orgAppearance: OrgAppearance
+export function PersonalColoursPanel({ orgId, orgName, orgAppearance, personal, onSavePersonal }: {
+  orgId?: string; orgName: string; orgAppearance: OrgAppearance
   personal: OrgAppearance | null
   onSavePersonal: (a: OrgAppearance | null) => void
 }) {
-  const [draft, setDraft] = useState<OrgAppearance>(personal ?? orgAppearance)
-  useEffect(() => { setDraft(personal ?? orgAppearance) }, [personal, orgAppearance])
+  const cacheKey = orgId ?? orgName
+  // No sync-from-props effect: orgAppearance is a fresh object whenever
+  // the org has no saved appearance, so syncing reset the draft on
+  // every render (live retest 2026-12-27). Draft initialises once per
+  // org (parent keys by org id) and survives remounts via the cache.
+  const [draft, setDraftState] = useState<OrgAppearance>(
+    () => personalDraftCache.get(cacheKey) ?? personal ?? orgAppearance)
+  const setDraft = (next: OrgAppearance | ((d: OrgAppearance) => OrgAppearance)) => {
+    setDraftState((d) => {
+      const value = typeof next === 'function'
+        ? (next as (d: OrgAppearance) => OrgAppearance)(d) : next
+      personalDraftCache.set(cacheKey, value)
+      return value
+    })
+  }
   const patch = (p: Partial<OrgAppearance>) => setDraft((d) => ({ ...d, ...p }))
   return (
     <div className="card p-5 space-y-4">

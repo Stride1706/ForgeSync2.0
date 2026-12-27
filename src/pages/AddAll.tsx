@@ -1503,7 +1503,7 @@ export function CustomisationStudioPage(ctx: AddCtx) {
 
       {tab === 'Appearance' && (
         ctx.appearance && ctx.onSaveAppearance && ctx.onPreviewAppearance ? (
-          <AppearancePanel key={ctx.orgId ?? 'no-org'} orgName={ctx.orgName ?? 'Your organisation'}
+          <AppearancePanel key={ctx.orgId ?? 'no-org'} orgId={ctx.orgId ?? undefined} orgName={ctx.orgName ?? 'Your organisation'}
             appearance={ctx.appearance} groups={ctx.appearanceGroups ?? []}
             readOnly={readOnly} demo={ctx.demo}
             onPreview={ctx.onPreviewAppearance} onSave={ctx.onSaveAppearance} />
