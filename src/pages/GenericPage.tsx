@@ -1859,6 +1859,12 @@ function AiPane({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
   }
   return (
     <div className="card flex flex-col p-5">
+      <div className="mb-3 rounded-2xl border p-3 text-[13px] font-medium" role="note" style={{ borderColor: '#f59e0b' }}>
+        <strong>AI can be wrong.</strong> Check every answer yourself — a human must review before acting.
+        This is not medical advice; for health concerns follow the participant’s plan and contact the
+        prescriber, pharmacist or coordinator. In an emergency call{' '}
+        <a className="font-black underline" href="tel:000">000</a>.
+      </div>
       <div className="mb-3 flex flex-wrap gap-2">
         {['Summarise this area', 'What is overdue?', 'Draft a team reminder'].map((s) => (
           <button key={s} type="button" className="pill" onClick={() => ask(s)}>{s}</button>))}

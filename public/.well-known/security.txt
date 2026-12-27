@@ -1,0 +1,5 @@
+Contact: mailto:aylett1706@gmail.com?subject=ForgeSync%20security%20report
+Expires: 2027-12-28T00:00:00.000Z
+Preferred-Languages: en-AU
+Canonical: https://forgesync.pages.dev/.well-known/security.txt
+Policy: https://forgesync.pages.dev/security

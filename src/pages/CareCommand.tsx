@@ -560,6 +560,12 @@ export function MedicationCentrePage(ctx: CareCtx) {
     <Head ctx={ctx} data={data} tables={['medication_charts', 'medication_administrations']}
       title="Medication eMAR Rounds"
       sub="Right person, medication, dose, route, time. Only competent, authorised workers administer. ForgeSync records — it never prescribes or changes doses." />
+    <div className="card p-4 text-sm font-medium" role="note" style={{ borderColor: '#f59e0b' }}>
+      <strong>Not medical advice:</strong> follow your organisation’s medication policy and the participant’s
+      medication chart exactly. If anything is unclear or a dose is missed, refused or wrong, contact the
+      coordinator, prescriber or pharmacist — do not improvise. In an emergency call{' '}
+      <a className="font-black underline" href="tel:000">000</a>.
+    </div>
     <div className="grid sm:grid-cols-3 gap-4">
       <Stat label="Medication charts" value={charts.length} sub={liveCharts.length ? 'Live charts' : 'Demo charts'} />
       <Stat label={ctx.demo ? 'Rounds signed (device)' : 'Outcomes recorded today'} value={signedToday}

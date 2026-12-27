@@ -1,1 +1,31 @@
-{"background_color": "#172554", "description": "AI-powered care operations for Australian providers: NDIS, aged care, mental health, youth, family and security.", "display": "standalone", "icons": [{"purpose": "any", "sizes": "192x192", "src": "https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/object/public/base44-prod/public/698d38df04fe7972e8dde764/e16e90c46_Designer.png", "type": "image/png"}, {"purpose": "any", "sizes": "512x512", "src": "https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/object/public/base44-prod/public/698d38df04fe7972e8dde764/e16e90c46_Designer.png", "type": "image/png"}, {"purpose": "maskable", "sizes": "512x512", "src": "https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/object/public/base44-prod/public/698d38df04fe7972e8dde764/e16e90c46_Designer.png", "type": "image/png"}], "lang": "en-AU", "name": "ForgeSync \u2014 Care Operations Ecosystem", "scope": "/", "short_name": "ForgeSync", "start_url": "/", "theme_color": "#1d4ed8"}
+{
+  "background_color": "#0b1220",
+  "description": "AI-powered care operations for Australian providers: NDIS, aged care, mental health, youth, family and security.",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/render/image/public/base44-prod/public/698d38df04fe7972e8dde764/e16e90c46_Designer.png?width=192&height=192&resize=contain",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/render/image/public/base44-prod/public/698d38df04fe7972e8dde764/e16e90c46_Designer.png?width=512&height=512&resize=contain",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/render/image/public/base44-prod/public/698d38df04fe7972e8dde764/e16e90c46_Designer.png?width=512&height=512&resize=contain",
+      "type": "image/png"
+    }
+  ],
+  "lang": "en-AU",
+  "name": "ForgeSync \u2014 Care Operations Ecosystem",
+  "scope": "/",
+  "short_name": "ForgeSync",
+  "start_url": "/",
+  "theme_color": "#0b1220"
+}

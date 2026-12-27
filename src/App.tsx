@@ -83,6 +83,7 @@ const BillingPage = lazy(() => import('./pages/Billing').then((m) => ({ default:
 const PricingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.PricingPage })))
 const ExpansionPanel = lazy(() => import('./components/ExpansionPanel').then((m) => ({ default: m.ExpansionPanel })))
 import { PoweredByForgeSync } from './components/ForgeSyncLogo'
+import { ABN, CONTACT_EMAIL, LEGAL_ENTITY, PRIVACY_VERSION, PUBLIC_LINKS, TERMS_VERSION } from './lib/legal'
 import { HEROES, LogoMark, Hero, Kpi, Badge, riskTone, statusTone, Modal, Field, Empty, Toasts, type Toast } from './components/ui'
 import {
   Tabs, ProgressBar, ProgressRing, Donut, BarChart, HBars, Timeline, Checklist,
@@ -967,6 +968,16 @@ export default function App() {
   const [authError, setAuthError] = useState('')
   const [authNotice, setAuthNotice] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [termsAccepted, setTermsAccepted] = useState(false)
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine)
+  const [honeypot, setHoneypot] = useState('')
+  const [authStartedAt] = useState(() => Date.now())
+  const turnstileSiteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined) || ''
+  useEffect(() => {
+    const on = () => setOnline(true); const off = () => setOnline(false)
+    window.addEventListener('online', on); window.addEventListener('offline', off)
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
+  }, [])
 
   async function handleAuth(e: React.FormEvent) {
     e.preventDefault()
@@ -974,10 +985,22 @@ export default function App() {
     setAuthError(''); setAuthNotice('')
     if (!/^\S+@\S+\.\S+$/.test(email)) { setAuthError('Enter a valid email address.'); return }
     if (authMode !== 'forgot' && password.length < 6) { setAuthError('Password must be at least 6 characters.'); return }
+    if (authMode === 'signup') {
+      if (!termsAccepted) { setAuthError('Please accept the Terms of Service and Privacy Policy to create an account.'); return }
+      if (honeypot) { setAuthError('Signup could not be completed. Please try again.'); return }
+      if (Date.now() - authStartedAt < 2500) { setAuthError('Please take a moment to check your details, then try again.'); return }
+      // Turnstile-ready: when VITE_TURNSTILE_SITE_KEY is set the widget
+      // token is required by Supabase Auth captcha settings; until keys
+      // are configured, honeypot + min-time + worker rate limit apply.
+      try {
+        const gate = await fetch('/api/signup-gate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ honeypot, elapsedMs: Date.now() - authStartedAt }) })
+        if (gate.status === 429) { setAuthError('Too many signup attempts from this connection. Please wait a minute and try again.'); return }
+      } catch { /* gate is defence-in-depth; Supabase Auth still applies */ }
+    }
     setBusy(true)
     try {
       if (authMode === 'signup') {
-        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: fullName } } })
+        const { data, error } = await sb.auth.signUp({ email, password, options: { data: { full_name: fullName, terms_version: TERMS_VERSION, privacy_version: PRIVACY_VERSION, terms_accepted_at: new Date().toISOString() } } })
         if (error) throw new Error(error.message)
         if (!data.session) {
           setAuthNotice(`Account created for ${email}. Check your inbox and click the confirmation link, then come back and sign in.`)
@@ -3114,7 +3137,7 @@ export default function App() {
             <button className="btn-primary" type="submit" disabled={aiBusy || !aiInput.trim()}><Send size={17} />{aiBusy ? 'Sending…' : 'Send'}</button>
           </form>
           <p className="text-xs mt-2.5" style={{ color: 'var(--muted)' }}>
-            Privacy: don’t paste identifying participant information (names, addresses, NDIS numbers, health details) into Forge AI. It only receives aggregate counts from this screen, and it isn’t a substitute for clinical or legal advice — escalate safety incidents to a human supervisor.
+            Forge AI can be wrong — a human must review its output before acting on it. It is not medical, clinical or legal advice; follow your organisation's policies and escalate safety incidents to a supervisor. In an emergency call 000. Privacy: don't paste identifying participant information (names, addresses, NDIS numbers, health details); it only receives aggregate counts from this screen.
           </p>
         </div>
       </div>
@@ -4014,6 +4037,7 @@ export default function App() {
     const sectors = ['NDIS', 'Aged Care', 'Home Care', 'Mental Health', 'Youth', 'Family']
     return (
       <div className="auth-page">
+        {!online && <div role="status" aria-live="polite" className="auth-alert auth-alert-invite" style={{ margin: '1rem' }}>You appear to be offline. ForgeSync will reconnect when your connection returns; do not enter care records until you are back online.</div>}
         <a className="skip-link" href="#auth-card">Skip to sign in</a>
         <header className="auth-topbar">
           <div className="flex items-center gap-3 min-w-0">
@@ -4073,7 +4097,7 @@ export default function App() {
                 </li>
               ))}
             </ul>
-            <h2 className="auth-section-title">Everything your service runs on</h2>
+            <h2 id="features" className="auth-section-title">Everything your service runs on</h2>
             <ul className="auth-cap-grid" aria-label="What ForgeSync does">
               {[
                 { icon: CalendarRange, title: 'Rostering & shift cover', body: 'Build rosters, spot gaps and fill shifts before they become a phone-around.' },
@@ -4195,7 +4219,7 @@ export default function App() {
             <div className="auth-hero-pricing">
               <div className="min-w-0">
                 <strong>$499 founding setup · $300/month per 10 workers</strong>
-                <span>Every feature included, no tiers. 14-day trial, AUD, no GST added.</span>
+                <span>Every feature included, no tiers. Prices in AUD; billing is not yet connected, so no payment is taken today.</span>
               </div>
               <button type="button" className="btn-white auth-touch" aria-expanded={showPricing}
                 onClick={() => setShowPricing((v) => !v)}>
@@ -4262,7 +4286,21 @@ export default function App() {
                   </button>
                 </div>
               )}
-              <button className="btn-primary w-full auth-submit" disabled={busy} aria-busy={busy}>
+              {authMode === 'signup' && (
+                <>
+                  <label className="flex gap-2.5 text-sm leading-relaxed cursor-pointer">
+                    <input type="checkbox" className="mt-1 w-5 h-5 shrink-0" checked={termsAccepted}
+                      onChange={(e) => setTermsAccepted(e.target.checked)} required
+                      aria-label="Accept Terms of Service and Privacy Policy" />
+                    <span>I accept the <a className="underline font-bold" href="/terms" target="_blank" rel="noreferrer">Terms of Service</a> (v{TERMS_VERSION}) and <a className="underline font-bold" href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a> (v{PRIVACY_VERSION}).</span>
+                  </label>
+                  <div aria-hidden className="absolute -left-[9999px] w-px h-px overflow-hidden">
+                    <label>Leave this field empty<input tabIndex={-1} autoComplete="off" value={honeypot} onChange={(e) => setHoneypot(e.target.value)} /></label>
+                  </div>
+                  {turnstileSiteKey ? <p className="text-xs" style={{ color: 'var(--muted)' }}>Bot protection is enabled for signup.</p> : null}
+                </>
+              )}
+              <button className="btn-primary w-full auth-submit" disabled={busy || (authMode === 'signup' && !termsAccepted)} aria-busy={busy}>
                 {busy ? 'Working…' : authMode === 'signup' ? 'Create account'
                   : authMode === 'forgot' ? 'Send reset link' : 'Sign in'}
                 {!busy && <ArrowRight size={17} aria-hidden />}
@@ -4284,15 +4322,21 @@ export default function App() {
 
             <div className="auth-divider" aria-hidden><span>or look around first</span></div>
             <button type="button" className="btn-primary w-full auth-submit auth-demo" onClick={openLiveDream}>
-              🌙 Open Live Dream demo organisation
+              <span id="demo">🌙 Open Live Dream demo organisation</span>
             </button>
-            <p className="text-xs text-center mt-2" style={{ color: 'var(--muted)' }}>
+            <p className="text-xs text-center mt-2" role="status" aria-live="polite" style={{ color: 'var(--muted)' }}>
               Fictional mock data across every module — no account, nothing real.
             </p>
-            <button type="button" className="btn-ghost w-full mt-3 auth-touch"
-              onClick={() => { localStorage.setItem('fs-demo-mode', '1'); setDemoMode(true) }}>
-              Explore the general demo instead
-            </button>
+            <div className="grid grid-cols-2 gap-2 mt-3">
+              <button type="button" className="btn-ghost auth-touch" aria-expanded={showPricing}
+                onClick={() => { setShowPricing(true); requestAnimationFrame(() => document.querySelector('.auth-pricing')?.scrollIntoView({ behavior: 'smooth' })) }}>
+                Guided pricing tour
+              </button>
+              <a className="btn-ghost auth-touch inline-flex items-center justify-center" href="/contact">Book a demo / talk to us</a>
+            </div>
+            <p className="text-xs text-center mt-2" style={{ color: 'var(--muted)' }}>
+              Live Dream is the hands-on demo workspace; the pricing tour and a booked demo are separate.
+            </p>
 
             <p className="auth-secure">
               <ShieldCheck size={15} aria-hidden /> Secure sign-in · owner-approved access ·
@@ -4301,15 +4345,34 @@ export default function App() {
           </section>
         </main>
 
+        <section id="faq" className="auth-pricing" aria-label="Questions and proof">
+          <h2 className="text-xl font-black">Questions, answered honestly</h2>
+          <div className="grid md:grid-cols-2 gap-4 mt-4 text-sm leading-relaxed">
+            {[
+              ['What does it cost?', '$499 founding setup ($999 standard), then $300/month per 10 active workers. Every feature, no tiers. Billing is not yet connected, so no payment or trial checkout is available today.'],
+              ['Is my organisation\'s data separate?', 'Yes — owner-approved access, role dashboards and organisation-scoped records by design. Support workers see assigned participants and shifts only.'],
+              ['How many forms and pages?', '1,092 fillable form templates (26 categories × 14 topics × 3 form types) and 179 pages across 11 job-ordered groups — counts from the shipped registry and library.'],
+              ['Where is data hosted?', 'Supabase (Sydney region) for database/auth and Cloudflare for hosting. See Security for region, backup, breach handling and current limits.'],
+              ['Can I look before I buy?', 'Open the Live Dream demo workspace with fictional data, take the guided pricing tour, or book a demo and talk to us.'],
+              ['Who runs ForgeSync?', `${LEGAL_ENTITY}, ABN ${ABN}. Sales, support and security contact: ${CONTACT_EMAIL}.`],
+            ].map(([q, a]) => (
+              <article key={q} className="card p-4"><h3 className="font-extrabold">{q}</h3><p className="mt-1" style={{ color: 'var(--muted)' }}>{a}</p></article>
+            ))}
+          </div>
+          <p className="text-sm mt-4">More: <a className="underline font-bold" href="/faq">FAQ</a> · <a className="underline font-bold" href="/security">Security &amp; trust</a> · <a className="underline font-bold" href="/contact">Contact</a></p>
+        </section>
         {showPricing && (
-          <section className="auth-pricing" aria-label="ForgeSync pricing">
+          <section id="pricing" className="auth-pricing" aria-label="ForgeSync pricing">
             <Suspense fallback={<div className="skeleton h-64" />}>
               <PricingPage demo={false} toast={toast} go={() => {}} publicView onSignIn={() => setShowPricing(false)} />
             </Suspense>
           </section>
         )}
         <footer className="auth-footer">
-          ForgeSync — care operations for Australian providers. Demo data is fictional and clearly badged.
+          <nav aria-label="Legal and help" className="flex flex-wrap justify-center gap-x-4 gap-y-2 font-semibold">
+            {PUBLIC_LINKS.map(([label, href]) => <a key={href} className="underline" href={href}>{label}</a>)}
+          </nav>
+          <p className="mt-2">ForgeSync — care operations for Australian providers. {LEGAL_ENTITY} · ABN {ABN} · <a className="underline" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. Demo data is fictional and clearly badged. © {new Date().getFullYear()} ForgeSync · <a className="underline" href="/api/status">Status</a></p>
         </footer>
       <Toasts toasts={toasts} />
       </div>
@@ -4706,6 +4769,9 @@ export default function App() {
           )}
           <footer className="text-center text-[13px] py-8" style={{ color: 'var(--muted)' }}>
             {currentOrg ? `${currentOrg.name} · ` : ''}Powered by ForgeSync · Your organisation’s data stays separate from every other organisation
+            <nav aria-label="Legal and help" className="flex flex-wrap justify-center gap-x-4 gap-y-1 mt-2 font-semibold">
+              {PUBLIC_LINKS.map(([label, href]) => <a key={href} className="underline" href={href}>{label}</a>)}
+            </nav>
           </footer>
         </main>
       </div>

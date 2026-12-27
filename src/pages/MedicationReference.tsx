@@ -95,10 +95,11 @@ export function MedicationReferencePage(ctx: AddCtx) {
       </div>
 
       <div className="card p-4 text-sm font-medium" role="note" style={{ borderColor: '#f59e0b' }}>
-        <strong>Disclaimer:</strong> reference information only, not medical advice. US label text can differ from
-        Australian products — prefer the participant’s medication chart, Australian CMI (TGA/NPS) and pharmacist/GP.
-        Poisoning/overdose: <a className="font-black underline" href="tel:131126">Poisons 13 11 26</a>;
-        emergency <a className="font-black underline" href="tel:000">000</a>.
+        <strong>Not medical advice:</strong> reference information only — never use it to start, stop or change a
+        dose. Always follow your organisation’s medication policy and the participant’s medication chart, and check
+        with the prescriber or pharmacist. US label text can differ from Australian products — prefer Australian
+        CMI (TGA/NPS). Poisoning/overdose: <a className="font-black underline" href="tel:131126">Poisons 13 11 26</a>;
+        in an emergency call <a className="font-black underline" href="tel:000">000</a>.
       </div>
 
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Medication reference sections">

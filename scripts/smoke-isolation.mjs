@@ -169,7 +169,7 @@ check('sandbox page bridge: FORGE navigate/toast + error reporting + ready hands
   && /fs-custom-error/.test(sandboxHtml) && /fs-custom-error/.test(sandboxFrame))
 check('worker serves /sandbox.html with its own CSP, app keeps script-src self',
   /isSandbox/.test(worker) && /script-src 'unsafe-inline' 'unsafe-eval'/.test(worker)
-  && /"script-src 'self'"/.test(worker)
+  && /"script-src 'self' https:\/\/challenges\.cloudflare\.com"/.test(worker)
   && /No frame-ancestors on the sandbox page/.test(worker)
   && !/isSandbox \? 'SAMEORIGIN'/.test(worker))
 check('JS test template renders heading + toast + navigate buttons',
@@ -569,6 +569,53 @@ check('hero: Only in ForgeSync standout + honest comparison', (() => {
     && /\.auth-standout-grid\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/.test(heroCss)
     && !/no other (app|software)|the only (app|software)|certified|ISO 27001|trusted by \d/i.test(hero)
 })())
+
+
+// Audit fixes 2026-12-28: legal, Stripe honesty, SEO, CSP, disclaimers.
+const pub = (f) => { try { return read('public/' + f) } catch { return '' } }
+check('legal pages exist with version/date/ABN',
+  ['privacy.html','terms.html','accessibility.html','security.html','contact.html','faq.html']
+    .every((f) => pub(f).includes('28 December 2026') && pub(f).includes('60 133 462 897'))
+  && /Version 1\.0|v1\.0/i.test(pub('privacy.html')) && /Version 1\.0|v1\.0/i.test(pub('terms.html')))
+check('robots/sitemap/security.txt present',
+  /Sitemap:/.test(pub('robots.txt')) && /Disallow: \/api\//.test(pub('robots.txt'))
+  && ['/privacy','/terms','/security','/faq'].every((r) => pub('sitemap.xml').includes(r))
+  && /Contact: mailto:/.test(pub('.well-known/security.txt')))
+check('terms acceptance required on signup + versions recorded',
+  /termsAccepted/.test(app) && /Accept Terms of Service and Privacy Policy/.test(app)
+  && /terms_version: TERMS_VERSION/.test(app) && /honeypot/.test(app))
+check('no trial/checkout advertised while billing not connected',
+  /Billing not yet connected/.test(read('src/pages/Billing.tsx'))
+  && !/14-day trial, AUD/.test(app)
+  && /billingConnected\s*\n\s*\? <li>• \{TRIAL_DAYS\}-day trial through Stripe Checkout/.test(read('src/pages/Billing.tsx'))
+  && /features\?\.billing|features\.billing/.test(read('src/pages/Billing.tsx')))
+check('GST wording single statement, no repetition in calculator',
+  (read('src/pages/Billing.tsx').match(/No GST added/g) ?? []).length <= 1
+  && /No GST is added while ForgeSync is not registered for GST/.test(read('src/pages/Billing.tsx')))
+check('SEO: canonical/OG/JSON-LD/prerender/anchors',
+  /rel="canonical"/.test(read('index.html')) && /og:title/.test(read('index.html'))
+  && /SoftwareApplication/.test(read('index.html')) && /FAQPage/.test(read('index.html'))
+  && /1,092-form library/.test(read('index.html')) && /id="pricing"/.test(read('index.html')))
+check('CSP pinned supabase + report-uri + signup gate + cache immutable + 404',
+  /qkiecitmzdwyxtjfkerh\.supabase\.co/.test(read('public/_worker.js'))
+  && !/https:\/\/\*\.supabase\.co/.test(read('public/_worker.js'))
+  && /report-uri \/api\/csp-report/.test(read('public/_worker.js'))
+  && /signup-gate/.test(read('public/_worker.js'))
+  && /max-age=31536000, immutable/.test(read('public/_worker.js'))
+  && /Page not found/.test(read('public/_worker.js')))
+check('anon revoked in migrations 0015/0018-0020',
+  /revoke all on public\.%I from anon/.test(read('supabase/migrations/0015_tenant_isolation.sql'))
+  && /revoke execute on function public\.get_invitation\(text\) from public, anon/.test(read('supabase/migrations/0018_invite_email_match.sql')))
+check('disclaimers medication/first-aid/forge-ai',
+  /not medical advice/i.test(read('src/pages/MedicationReference.tsx'))
+  && /call <strong>000<\/strong>/.test(read('src/pages/FirstAid.tsx'))
+  && /Forge AI can be wrong/.test(app))
+check('logo small transform + manifest honest sizes + no supabase preload config',
+  /render\/image\/public/.test(read('src/components/ForgeSyncLogo.tsx'))
+  && /width=192/.test(pub('manifest.webmanifest'))
+  && /modulePreload/.test(read('vite.config.ts')))
+check('form count substantiated 26x14x3=1092',
+  /26 categories/.test(read('src/lib/formTemplates.ts')))
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)

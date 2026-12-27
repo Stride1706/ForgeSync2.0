@@ -859,8 +859,14 @@ async function handleBillingWebhook(request, env) {
 // user-supplied preview/branding URLs and signed storage URLs are rendered
 // as <img>; scripts/frames/connect remain tightly scoped.
 function contentSecurityPolicy(env) {
-  const connect = ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co',
-    'https://rxnav.nlm.nih.gov', 'https://api.fda.gov', 'https://dailymed.nlm.nih.gov']
+  // Pinned to this app's Supabase project (audit 2026-12-28). Org
+  // logos/avatars may be https URLs supplied by the organisation, so
+  // img-src keeps https: (images cannot execute script; connect/script/
+  // frame stay pinned).
+  const connect = ["'self'",
+    'https://qkiecitmzdwyxtjfkerh.supabase.co', 'wss://qkiecitmzdwyxtjfkerh.supabase.co',
+    'https://rxnav.nlm.nih.gov', 'https://api.fda.gov', 'https://dailymed.nlm.nih.gov',
+    'https://challenges.cloudflare.com']
   try {
     const supa = new URL(envValue(env, 'SUPABASE_URL'))
     if (supa.protocol === 'https:' && !connect.includes(supa.origin)) {
@@ -873,14 +879,15 @@ function contentSecurityPolicy(env) {
     "object-src 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
-    "script-src 'self'",
+    "script-src 'self' https://challenges.cloudflare.com",
     "worker-src 'self'",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob: https:",
     "media-src 'self' blob: data:",
     `connect-src ${connect.join(' ')}`,
-    "frame-src 'self' https://www.youtube-nocookie.com",
+    "frame-src 'self' https://www.youtube-nocookie.com https://challenges.cloudflare.com",
+    'report-uri /api/csp-report',
     "manifest-src 'self'",
     'upgrade-insecure-requests',
   ].join('; ')
@@ -936,6 +943,14 @@ function withSecurityHeaders(response, request, env) {
     headers.set('strict-transport-security', 'max-age=31536000; includeSubDomains')
   }
   if (!headers.has('x-request-id')) headers.set('x-request-id', crypto.randomUUID())
+  // Content-hashed build assets are immutable; HTML/API stay revalidated.
+  if (/^\/assets\/.+-[A-Za-z0-9_-]{6,}\.(js|css|woff2?|png|svg|webp)$/.test(url.pathname)) {
+    headers.set('cache-control', 'public, max-age=31536000, immutable')
+  } else if (url.pathname.startsWith('/api/')) {
+    headers.set('cache-control', 'no-store')
+  } else if (/\.html$/.test(url.pathname) || url.pathname === '/') {
+    headers.set('cache-control', 'public, max-age=0, must-revalidate')
+  }
   return new Response(response.body, {
     status: response.status, statusText: response.statusText, headers,
   })
@@ -1220,6 +1235,7 @@ const RATE_LIMITS = {
   billing: { limit: 10, windowMs: 60_000 },   // checkout + portal (shared)
   push: { limit: 10, windowMs: 60_000 },      // POST /api/push/send
   calendar: { limit: 30, windowMs: 60_000 },  // GET /api/calendar/feed (token guessing)
+  signup: { limit: 5, windowMs: 60_000 },     // POST /api/signup-gate
 }
 const rateBuckets = new Map() // `${bucket}:${ip}` -> { count, resetAt }
 
@@ -1707,6 +1723,19 @@ async function handleStatus(env) {
 async function routeRequest(request, env) {
     const url = new URL(request.url)
 
+    if (url.pathname === '/api/csp-report') {
+      if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405)
+      return rateLimit(request, 'calendar') || new Response(null, { status: 204 })
+    }
+    if (url.pathname === '/api/signup-gate') {
+      if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405)
+      const limited = rateLimit(request, 'signup')
+      if (limited) return limited
+      let body = {}
+      try { body = await request.json() } catch { /* empty ok */ }
+      if (body?.honeypot) return json({ error: 'Signup could not be completed.' }, 400)
+      return json({ ok: true, turnstileConfigured: !!envValue(env, 'TURNSTILE_SECRET_KEY') })
+    }
     if (url.pathname === '/api/ai/health') {
       if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405)
       const config = providerConfig(env)
@@ -1779,13 +1808,17 @@ async function routeRequest(request, env) {
       return json({ error: 'Not found.' }, 404)
     }
 
-    // Static assets, with SPA fallback for client-side routes.
+    // Static assets. The SPA lives at / (invite etc. are query params);
+    // public pages are real static files. Unknown routes are proper 404s,
+    // not a soft-200 app shell (audit 2026-12-28).
     const assetResponse = await env.ASSETS.fetch(request)
     if (assetResponse.status !== 404 || request.method !== 'GET') return assetResponse
     const accept = request.headers.get('accept') || ''
-    const looksLikeFile = /\.[a-z0-9]+$/i.test(url.pathname)
-    if (looksLikeFile || !accept.includes('text/html')) return assetResponse
-    return env.ASSETS.fetch(new Request(new URL('/index.html', url), request))
+    if (!accept.includes('text/html')) {
+      return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+    }
+    return new Response(`<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><title>Page not found — ForgeSync</title><meta name="robots" content="noindex"></head><body style="font-family:system-ui;max-width:640px;margin:4rem auto;padding:0 1rem;line-height:1.6"><h1>Page not found</h1><p>That ForgeSync page does not exist.</p><p><a href="/">Home</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/contact">Contact</a></p></body></html>`,
+      { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } })
 }
 
 export default {

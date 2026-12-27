@@ -67,7 +67,6 @@ export function PricingCalculator({
         </div>
         <p className="text-[13px] font-semibold mt-1" style={muted}>
           Founding organisations {aud(PRICING.setupFoundingAud)} — standard setup is {aud(PRICING.setupStandardAud)}.
-          No GST added.
         </p>
         <div className="flex flex-wrap gap-2 mt-4" role="tablist" aria-label="Setup fee">
           {(['founding', 'standard'] as SetupTier[]).map((t) => (
@@ -95,7 +94,7 @@ export function PricingCalculator({
         </div>
         <p className="text-[13px] font-semibold mt-1" style={muted}>
           That is {aud(PRICING.perWorkerMonthlyAud)} per worker. Every feature included — no tiers.
-          {' '}{TRIAL_DAYS}-day trial. No GST added.
+          {connected ? ` ${TRIAL_DAYS}-day trial.` : ''}
         </p>
         <label className="block text-sm font-bold mt-5">
           Active workers: {workers}
@@ -127,7 +126,7 @@ export function PricingCalculator({
             disabled={!connected || busy === 'checkout' || workers < 1}
             onClick={() => onChoose(workers, setupTier)}>
             <CreditCard size={17} />
-            {!connected ? 'Stripe not connected'
+            {!connected ? 'Billing not yet connected'
               : busy === 'checkout' ? 'Opening Stripe Checkout…'
                 : workers < 1 ? 'Add at least 1 active worker'
                   : `Start ${TRIAL_DAYS}-day trial — ${aud(monthly)}/month`}
@@ -139,6 +138,20 @@ export function PricingCalculator({
 }
 
 export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
+  // Public view has no org/token, so billing-connected state comes from
+  // the public /api/status feature booleans (features.billing). Until it
+  // answers (or if it fails) we show the not-connected copy — never a
+  // trial/checkout promise we cannot honour.
+  const [connected, setConnected] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    fetch('/api/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (live) setConnected(!!d?.features?.billing) })
+      .catch(() => { if (live) setConnected(false) })
+    return () => { live = false }
+  }, [])
+  const billingConnected = connected === true && !ctx.demo
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -147,25 +160,50 @@ export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
           <p className="text-sm mt-1 max-w-2xl" style={muted}>
             Simple pricing, no tiers: a one-off setup fee, then {aud(PRICING.perBlockMonthlyAud)} AUD/month
             per {PRICING.workersPerBlock} active workers. Every organisation gets every feature.
-            Support workers never see billing. No GST added.
+            Support workers never see billing.
+          </p>
+          <p className="text-sm mt-1 font-semibold">
+            Prices in AUD. No GST is added while ForgeSync is not registered for GST.
           </p>
         </div>
-        <span className="badge" style={{ background: '#fef3c7', color: '#b45309' }}>
-          {ctx.demo ? 'DEMO · STRIPE NOT CONNECTED' : 'STRIPE SETUP REQUIRED'}
+        <span className="badge" style={billingConnected
+          ? { background: '#dcfce7', color: '#15803d' }
+          : { background: '#fef3c7', color: '#b45309' }}>
+          {connected === null ? 'CHECKING BILLING…'
+            : billingConnected ? '● BILLING CONNECTED' : 'BILLING NOT YET CONNECTED'}
         </span>
       </div>
-      <PricingCalculator connected={false} busy="" />
+      {!billingConnected && connected !== null && (
+        <div className={card} role="note" style={{ borderColor: '#f59e0b' }}>
+          <p className="text-sm font-semibold">
+            Billing not yet connected — no payment or trial checkout is available yet;
+            pricing shown for planning, talk to us.
+          </p>
+        </div>
+      )}
+      <PricingCalculator connected={billingConnected} busy="" />
       <div className={card}>
         <h2 className="font-extrabold flex items-center gap-2"><ShieldCheck size={19} /> How billing works</h2>
         <ul className="text-sm space-y-2 mt-3" style={muted}>
-          <li>• {TRIAL_DAYS}-day trial through Stripe Checkout. Card details go to Stripe, never ForgeSync.</li>
+          {billingConnected
+            ? <li>• {TRIAL_DAYS}-day trial through Stripe Checkout. Card details go to Stripe, never ForgeSync.</li>
+            : <li>• Stripe checkout (including any trial) opens only once billing is connected — until then there is nothing to pay and no card is taken.</li>}
           <li>• Monthly price is counted in blocks of {PRICING.workersPerBlock} active workers — 1–10 workers is {aud(300)}/month, 11–20 is {aud(600)}/month, and so on.</li>
           <li>• If payment fails, the organisation gets a {GRACE_DAYS}-day grace period, then read-only mode.</li>
           <li>• Safety tools stay available in read-only mode: clock in/out, incident reporting, First Aid Hub and Medication Reference.</li>
           <li>• Organisation admins manage payment methods, worker blocks and cancellation in the Stripe customer portal.</li>
         </ul>
+        <h3 className="font-extrabold mt-5">Pricing questions</h3>
+        <ul className="text-sm space-y-2 mt-2" style={muted}>
+          <li>• <b>Overage:</b> workers are counted in blocks of 10 active workers; growing into the next block adds $300/month, confirmed before it applies.</li>
+          <li>• <b>Setup deliverables:</b> organisation setup, branding, worker/participant import and training are included in the setup fee.</li>
+          <li>• <b>Migration scope:</b> standard import of workers/participants is included; large or messy historical migrations are scoped and quoted before work starts.</li>
+          <li>• <b>Cancellation:</b> cancel the monthly plan and export your organisation data; setup fees cover work already done.</li>
+        </ul>
         {ctx.publicView && ctx.onSignIn && (
-          <button className="btn-primary mt-4" onClick={ctx.onSignIn}>Sign in to subscribe</button>
+          <button className="btn-primary mt-4" onClick={ctx.onSignIn}>
+            {billingConnected ? 'Sign in to subscribe' : 'Sign in'}
+          </button>
         )}
         {!ctx.publicView && (
           <button className="btn-primary mt-4" onClick={() => ctx.go('billing')}>Open billing setup</button>
@@ -277,7 +315,9 @@ prices: { setupFounding: false, setupStandard: false, per10WorkersMonthly: false
             <TriangleAlert size={20} color="#d97706" /> Stripe not connected — no charges can be made
           </h2>
           <p className="text-sm mt-2" style={muted}>
-            This is a setup screen, not a fake checkout. Michael must create/connect the Stripe
+            Billing not yet connected — no payment or trial checkout is available yet;
+            pricing below is shown for planning. This is a setup screen, not a fake checkout.
+            Michael must create/connect the Stripe
             account himself and add the keys through secure Cloudflare secrets — never in chat,
             never in the app code.
           </p>

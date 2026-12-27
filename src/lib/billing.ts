@@ -129,7 +129,7 @@ export function subscriptionAccess(
     return {
       state: 'setup',
       label: 'Billing not set up yet',
-      detail: `Set up billing to start a ${TRIAL_DAYS}-day trial: one-off setup fee, then $300/month per 10 active workers. No charge is made until Stripe Checkout is completed.`,
+      detail: 'Billing setup is required before any subscription can start. No charge or checkout is available until billing is connected. Pricing for planning: one-off setup fee, then $300/month per 10 active workers.',
     }
   }
   if (sub.status === 'trialing') {

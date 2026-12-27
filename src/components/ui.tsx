@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react'
 import { CheckCircle2, HeartHandshake, Plus, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { Dialogue } from './widgets'
-import { FORGESYNC_LOGO_URL, LOGO_FALLBACK_SRC } from './ForgeSyncLogo'
+import { FORGESYNC_LOGO_SMALL_URL, FORGESYNC_LOGO_URL, LOGO_FALLBACK_SRC, logoSrcForSize } from './ForgeSyncLogo'
 
 export type Toast = { id: number; kind: 'success' | 'error'; text: string }
 
@@ -30,13 +30,17 @@ export const HEROES: Record<string, string> = {
   default: 'linear-gradient(120deg,#1e3a8a,#2563eb 55%,#06b6d4)',
 }
 export function LogoMark({ size = 40 }: { size?: number }) {
-  // Default ForgeSync logo (Base44 original asset, Michael's own app,
-  // loaded from his Base44 storage URL; /icon.svg flame on error).
+  // Default ForgeSync logo (Michael's Base44 asset). Normal sizes use
+  // the 128px render transform (~10 KB); hero sizes (>80px) the
+  // original. Fallback chain: small -> original -> /icon.svg flame.
   // Organisation logo overrides this wherever an org logo is set.
-  const [src, setSrc] = useState(FORGESYNC_LOGO_URL)
+  const [failed, setFailed] = useState<string[]>([])
+  const src = [logoSrcForSize(size), FORGESYNC_LOGO_SMALL_URL, FORGESYNC_LOGO_URL, LOGO_FALLBACK_SRC]
+    .filter((s, i, a) => a.indexOf(s) === i)
+    .find((s) => !failed.includes(s)) ?? LOGO_FALLBACK_SRC
   return (
     <img src={src} alt="ForgeSync logo" width={size} height={size}
-      onError={() => { if (src !== LOGO_FALLBACK_SRC) setSrc(LOGO_FALLBACK_SRC) }}
+      onError={() => setFailed((f) => [...f, src])}
       className="rounded-2xl shrink-0 object-cover bg-white"
       style={{ width: size, height: size, boxShadow: '0 8px 18px rgba(15,42,90,.35)' }} />
   )

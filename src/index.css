@@ -397,3 +397,18 @@ header{padding-top:env(safe-area-inset-top)}
 [data-fs-sidebar="light"] .fs-sidebar .nav-item{color:#334155}
 [data-fs-header="solid"] .fs-header{background:var(--fs-header-from)!important}
 [data-fs-header="light"] .fs-header{background:#ffffff!important;color:#0f172a!important}
+
+/* ── Accessibility/perf tweaks 2026-12-28 ──────────────────────────────
+   Gold eyebrow/section titles (#fcd34d) are only ever on the dark hero;
+   give them an explicit dark backing so contrast holds even if a light
+   surface ever sits behind them. Small text raised for readability. */
+.auth-standout-eyebrow,.auth-section-title,.auth-status-caption,.auth-tagline{
+  background:rgba(5,12,34,.55);border-radius:10px;padding:.3rem .55rem;width:fit-content;max-width:100%}
+.auth-standout-eyebrow{font-size:.78rem}
+.auth-status-caption{font-size:.78rem}
+.auth-section-title{font-size:.875rem}
+.auth-cap-card>span:nth-child(2)>span,.auth-role-strip span,.auth-sector,
+.auth-standout-card>span:nth-child(2)>span{font-size:.875rem}
+.badge{font-size:.78rem}
+/* Decorative icons never intercept taps/clicks. */
+svg[aria-hidden="true"]{pointer-events:none}

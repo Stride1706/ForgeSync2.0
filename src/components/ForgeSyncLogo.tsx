@@ -5,8 +5,11 @@
 //  Base44 storage URL (FORGESYNC_LOGO_URL below) because the GitHub
 //  snapshot push rejects binary PNGs. The master copy stays in the repo
 //  at `public/forgesync-logo.png` for VS Code/local use. If the remote
-//  asset ever moves, onError falls back to `/icon.svg` (flame), then to
-//  an initials tile — the shell never shows a broken image. An
+//  asset ever moves, onError falls back small -> original -> `/icon.svg`
+//  (flame), then to an initials tile — the shell never shows a broken
+//  image. Display uses the 128px Supabase render transform
+//  (FORGESYNC_LOGO_SMALL_URL, ~10 KB vs ~443 KB original); only
+//  hero-sized tiles (>80px) load the original. An
 //  organisation's own logo always overrides the default wherever one
 //  is set (orgLogoUrl / orgLogoUrlDark).
 // ════════════════════════════════════════════════════════════════════
@@ -15,9 +18,16 @@ import { useState } from 'react'
 /** LOGO SLOT — default product logo, Michael's Base44 asset (see banner). */
 export const FORGESYNC_LOGO_URL =
   'https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/object/public/base44-prod/public/698d38df04fe7972e8dde764/e16e90c46_Designer.png'
+/** 128px render transform of the same asset (~10 KB vs ~443 KB) —
+ *  the default for every normal-sized display. */
+export const FORGESYNC_LOGO_SMALL_URL =
+  'https://qtrypzzcjebvfcihiynt.supabase.co/storage/v1/render/image/public/base44-prod/public/698d38df04fe7972e8dde764/e16e90c46_Designer.png?width=128&height=128&resize=contain'
 /** Fallback if the remote logo cannot load. */
 export const LOGO_FALLBACK_SRC = '/icon.svg'
-export const DEFAULT_LOGO_SRC = FORGESYNC_LOGO_URL
+export const DEFAULT_LOGO_SRC = FORGESYNC_LOGO_SMALL_URL
+/** Pick by display size: hero tiles (>80px) get the original. */
+export const logoSrcForSize = (size: number) =>
+  size > 80 ? FORGESYNC_LOGO_URL : FORGESYNC_LOGO_SMALL_URL
 
 const initialsOf = (n: string) =>
   n.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase() || 'FS'
@@ -50,13 +60,17 @@ export function ForgeSyncLogo({
   size = 40, orgLogoUrl, orgLogoUrlDark, orgName, wordmark,
   wordmarkColour, wordmarkFont, dark = false, className,
 }: ForgeSyncLogoProps) {
-  const src = (dark && orgLogoUrlDark) || orgLogoUrl || DEFAULT_LOGO_SRC
-  const isOrgLogo = src !== DEFAULT_LOGO_SRC
-  const [failedSrc, setFailedSrc] = useState('')
-  const displaySrc = failedSrc === src ? LOGO_FALLBACK_SRC : src
+  const orgSrc = (dark && orgLogoUrlDark) || orgLogoUrl || ''
+  const src = orgSrc || logoSrcForSize(size)
+  const isOrgLogo = !!orgSrc
+  // Fallback chain: small -> original -> /icon.svg -> initials tile.
+  const [failed, setFailed] = useState<string[]>([])
+  const chain = isOrgLogo ? [src, LOGO_FALLBACK_SRC]
+    : [src, FORGESYNC_LOGO_URL, LOGO_FALLBACK_SRC].filter((s, i, a) => a.indexOf(s) === i)
+  const displaySrc = chain.find((s) => !failed.includes(s)) ?? LOGO_FALLBACK_SRC
   const label = isOrgLogo && orgName ? `${orgName} logo` : 'ForgeSync logo'
 
-  const tile = failedSrc === LOGO_FALLBACK_SRC ? (
+  const tile = failed.includes(LOGO_FALLBACK_SRC) ? (
     <span
       className="inline-flex items-center justify-center shrink-0 text-white font-extrabold"
       style={{
@@ -73,7 +87,7 @@ export function ForgeSyncLogo({
       src={displaySrc} alt={label} width={size} height={size} draggable={false}
       className="rounded-2xl shrink-0 object-contain bg-white"
       style={{ width: size, height: size, borderRadius: Math.round(size * 0.32) }}
-      onError={() => setFailedSrc(displaySrc)} />
+      onError={() => setFailed((f) => [...f, displaySrc])} />
   )
 
   if (!wordmark) return <span className={className}>{tile}</span>
@@ -98,12 +112,14 @@ export function ForgeSyncLogo({
 export function PoweredByForgeSync({ dark = false, compact = false, className }: {
   dark?: boolean; compact?: boolean; className?: string
 }) {
-  const [src, setSrc] = useState(FORGESYNC_LOGO_URL)
+  const [failed, setFailed] = useState<string[]>([])
+  const src = [FORGESYNC_LOGO_SMALL_URL, FORGESYNC_LOGO_URL, LOGO_FALLBACK_SRC]
+    .find((s) => !failed.includes(s)) ?? LOGO_FALLBACK_SRC
   return (
     <span className={`inline-flex items-center gap-1.5 min-w-0 ${className ?? ''}`}
       aria-label="Powered by ForgeSync" title="Powered by ForgeSync">
       <img src={src} alt="" aria-hidden width={compact ? 16 : 18} height={compact ? 16 : 18}
-        onError={() => { if (src !== LOGO_FALLBACK_SRC) setSrc(LOGO_FALLBACK_SRC) }}
+        onError={() => setFailed((f) => [...f, src])}
         className="rounded-[5px] shrink-0 object-cover bg-white"
         style={{ width: compact ? 16 : 18, height: compact ? 16 : 18 }} />
       <span className="truncate" style={{ fontSize: compact ? 10.5 : 11.5, lineHeight: 1.1,

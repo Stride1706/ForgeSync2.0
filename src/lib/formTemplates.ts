@@ -1,5 +1,5 @@
-// ForgeSync Form Template Library — 991 fillable templates generated from a
-// care-sector taxonomy (mirroring the original Base44 library size).
+// ForgeSync Form Template Library — 1,092 fillable templates generated from a
+// care-sector taxonomy (26 categories x 14 topics x 3 form types).
 // Every template is a real form: domain fields, validation, draft/submit,
 // duplicate, print, export, assignment and a status workflow.
 
