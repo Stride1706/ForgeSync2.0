@@ -1,89 +1,57 @@
-// ForgeSync paid plans. Prices shown here are the product catalogue.
-// Stripe Price IDs are not secrets, so the TEST-mode IDs are recorded
-// below as setup defaults. Secret/webhook keys live only in encrypted
-// Cloudflare environment secrets — never here. Nothing in this file
-// can charge anyone; checkout is created server-side in _worker.js,
-// which only falls back to these IDs with a test-mode secret key.
+// ForgeSync pricing — locked by Michael 2026-12-27. NOT tiered:
+// one-off setup fee + $300/month per 10 active workers (blocks of 10).
+// Every organisation gets every feature; price scales only with workers.
+// AUD, no GST added (not GST-registered). Stripe Price IDs live in
+// Cloudflare env vars (see STRIPE_PRICE_ENV); secret/webhook keys only
+// in encrypted Cloudflare secrets — never here. Nothing in this file
+// can charge anyone; checkout is created server-side in _worker.js and
+// fails closed until Stripe prices are configured.
 
-export type BillingPlanId = 'starter' | 'growth' | 'scale'
-export type BillingInterval = 'monthly' | 'annual'
+export const PRICING = {
+  setupFoundingAud: 499,
+  setupStandardAud: 999,
+  perBlockMonthlyAud: 300,
+  workersPerBlock: 10,
+  perWorkerMonthlyAud: 30,
+} as const
 
-export interface BillingPlan {
-  id: BillingPlanId
-  name: string
-  monthlyAud: number
-  annualAud: number
-  blurb: string
-  features: string[]
-  limits: string
-  /** Stripe TEST-mode Price IDs (not secrets). Live IDs override via
-   *  STRIPE_PRICE_<PLAN>_<INTERVAL> Cloudflare environment variables. */
-  testStripePriceIds: Record<BillingInterval, string>
-  /** Stripe TEST Payment Link URL, once created in the Dashboard.
-   *  Empty = not created yet; never invent a link. */
-  testPaymentLink: string
+export type SetupTier = 'founding' | 'standard'
+export const setupFeeAud = (tier: SetupTier) =>
+  tier === 'founding' ? PRICING.setupFoundingAud : PRICING.setupStandardAud
+
+/** Blocks of 10 active workers. 0 workers = 0 blocks ($0/month until
+ *  the first worker is active); 1-10 = 1 block, 11-20 = 2, etc. */
+export function blocksForWorkers(activeWorkers: number): number {
+  const n = Math.floor(Number(activeWorkers) || 0)
+  if (n <= 0) return 0
+  return Math.ceil(n / PRICING.workersPerBlock)
 }
+export const monthlyForWorkers = (activeWorkers: number) =>
+  blocksForWorkers(activeWorkers) * PRICING.perBlockMonthlyAud
 
-export const BILLING_PLANS: BillingPlan[] = [
-  {
-    id: 'starter',
-    name: 'Starter',
-    monthlyAud: 49,
-    annualAud: 490,
-    blurb: 'For a small provider getting off spreadsheets.',
-    features: [
-      'Participants, workers and owner-approved access',
-      'Roster, clock in/out with GPS and timesheets',
-      'Support-worker portal (assigned shifts only)',
-      'Progress notes, incidents, tasks and handover',
-      'First Aid Hub and Medication Reference',
-      'Offline worker mode and notifications',
-    ],
-    limits: 'Up to 15 active workers and 30 participants',
-    testStripePriceIds: { monthly: 'price_1UoCK3RywCx4BRWqwBvAkPyt', annual: 'price_1UoCK5RywCx4BRWq6YCcJ8cd' },
-    testPaymentLink: '',
-  },
-  {
-    id: 'growth',
-    name: 'Growth',
-    monthlyAud: 149,
-    annualAud: 1490,
-    blurb: 'For growing teams that need the full care ecosystem.',
-    features: [
-      'Everything in Starter',
-      'Roster Optimiser, behaviour support and medication eMAR',
-      'NDIS claims and payroll export centres',
-      'Family portal, voice notes and document vault',
-      'Customisation Studio and printable plans/reports',
-      'Alerts, availability, swaps and mileage claims',
-    ],
-    limits: 'Up to 60 active workers and 150 participants',
-    testStripePriceIds: { monthly: 'price_1UoCK6RywCx4BRWqLvPWpEB3', annual: 'price_1UoCK8RywCx4BRWq4WAfpvn1' },
-    testPaymentLink: '',
-  },
-  {
-    id: 'scale',
-    name: 'Scale',
-    monthlyAud: 349,
-    annualAud: 3490,
-    blurb: 'For multi-site providers and platform operators.',
-    features: [
-      'Everything in Growth',
-      'CRM/referrals, recruitment and quality boards',
-      'Audit trail, access matrix and read-only previews',
-      'Integrations Centre and API/webhook readiness',
-      'Multiple organisations under one owner',
-      'Priority setup help',
-    ],
-    limits: 'Unlimited workers and participants',
-    testStripePriceIds: { monthly: 'price_1UoCKARywCx4BRWqwXyhxg39', annual: 'price_1UoCKBRywCx4BRWqi2nZilG1' },
-    testPaymentLink: '',
-  },
+export const SETUP_INCLUDES = [
+  'Organisation setup and owner/admin accounts',
+  'Branding: logo, colours and organisation profile',
+  'Import of workers and participants',
+  'Training for admins, coordinators and support workers',
 ]
 
-export const STRIPE_TEST_PRICE_IDS: Record<BillingPlanId, Record<BillingInterval, string>> =
-  Object.fromEntries(BILLING_PLANS.map((p) => [p.id, p.testStripePriceIds])) as
-  Record<BillingPlanId, Record<BillingInterval, string>>
+export const PRICING_FEATURES = [
+  'Every module included — no feature tiers',
+  'Participants, workers and owner-approved access',
+  'Roster, clock in/out with GPS and timesheets',
+  'Support-worker portal (assigned shifts only)',
+  'Progress notes, incidents, tasks, handover and eMAR',
+  'NDIS claims, payroll exports, family portal and AI',
+  'First Aid Hub, Medication Reference and offline mode',
+]
+
+/** Cloudflare env var names for the Stripe Price IDs (not secrets). */
+export const STRIPE_PRICE_ENV = {
+  setupFounding: 'STRIPE_PRICE_SETUP_FOUNDING',
+  setupStandard: 'STRIPE_PRICE_SETUP_STANDARD',
+  per10WorkersMonthly: 'STRIPE_PRICE_PER_10_WORKERS_MONTHLY',
+} as const
 
 export const TRIAL_DAYS = 14
 export const GRACE_DAYS = 7
@@ -94,8 +62,11 @@ export type SubscriptionStatus =
 
 export interface OrganisationSubscription {
   organisation_id: string
-  plan: BillingPlanId
-  billing_interval: BillingInterval
+  /** 'per_worker' for the current model; legacy tier names may exist on old rows. */
+  plan: string
+  billing_interval: string
+  worker_blocks?: number | null
+  setup_tier?: SetupTier | string | null
   status: SubscriptionStatus
   trial_ends_at: string | null
   current_period_ends_at: string | null
@@ -127,7 +98,7 @@ export interface BillingStatusResponse {
     stripeSecret: boolean
     webhookSecret: boolean
     supabaseService: boolean
-    prices: Record<BillingPlanId, Record<BillingInterval, boolean>>
+    prices: { setupFounding: boolean; setupStandard: boolean; per10WorkersMonthly: boolean }
   }
   subscription: OrganisationSubscription | null
   invoices: BillingInvoice[]
@@ -144,14 +115,11 @@ export interface RevenueSummary {
   cancelled: number
   paidRevenueAud: number
   paidLast30DaysAud: number
-  planMix: Record<BillingPlanId, number>
+  workerBlocks: number
   recentInvoices: BillingInvoice[]
   recentEvents: { id: string; type: string; created_at: string }[]
 }
 
-export function planById(id: string | null | undefined): BillingPlan {
-  return BILLING_PLANS.find((p) => p.id === id) ?? BILLING_PLANS[0]
-}
 
 export function subscriptionAccess(
   sub: OrganisationSubscription | null | undefined,
@@ -160,8 +128,8 @@ export function subscriptionAccess(
   if (!sub || sub.status === 'none') {
     return {
       state: 'setup',
-      label: 'No subscription yet',
-      detail: `Choose a plan to start a ${TRIAL_DAYS}-day trial. No charge is made until Stripe Checkout is completed.`,
+      label: 'Billing not set up yet',
+      detail: `Set up billing to start a ${TRIAL_DAYS}-day trial: one-off setup fee, then $300/month per 10 active workers. No charge is made until Stripe Checkout is completed.`,
     }
   }
   if (sub.status === 'trialing') {
@@ -199,23 +167,9 @@ export function subscriptionAccess(
   }
 }
 
-/** Feature gates by plan. Only enforced for a live connected subscription. */
-export function planAllowsPage(plan: BillingPlanId, pageId: string): boolean {
-  const growthPages = new Set([
-    'roster-optimiser', 'RosterOptimiser', 'behaviour-centre', 'BehaviourSupportCentre',
-    'emar', 'MedicationEMAR', 'claims-centre', 'NDISClaimsCentre', 'payroll-centre',
-    'PayrollExportCentre', 'family-portal', 'FamilyPortal', 'voice-notes', 'VoiceNotes',
-    'uploads', 'DocumentManagement', 'customisation-studio', 'CustomisationStudio',
-    'printable-reports', 'PrintableReports', 'alerts-centre', 'AlertsCentre',
-    'availability-swaps', 'AvailabilitySwaps', 'mileage-expenses', 'MileageExpenses',
-  ])
-  const scalePages = new Set([
-    'crm', 'CRMReferrals', 'recruitment', 'RecruitmentPipeline', 'quality',
-    'QualitySafeguarding', 'audit', 'AuditLogs', 'access-matrix', 'AccessMatrix',
-    'integrations', 'IntegrationsCentre',
-  ])
-  if (scalePages.has(pageId)) return plan === 'scale'
-  if (growthPages.has(pageId)) return plan === 'growth' || plan === 'scale'
+/** No feature tiers: every organisation gets every page. Kept as a
+ *  single gate so callers stay honest if that ever changes. */
+export function planAllowsPage(_plan: string, _pageId: string): boolean {
   return true
 }
 

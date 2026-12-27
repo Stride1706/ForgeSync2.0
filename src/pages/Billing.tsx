@@ -4,9 +4,9 @@ import {
 } from 'lucide-react'
 import { Dialogue } from '../components/widgets'
 import {
-  BILLING_PLANS, GRACE_DAYS, TRIAL_DAYS, aud, centsAud, planById, subscriptionAccess,
-  type BillingInterval, type BillingPlan, type BillingPlanId, type BillingStatusResponse,
-  type RevenueSummary,
+  GRACE_DAYS, PRICING, PRICING_FEATURES, SETUP_INCLUDES, STRIPE_PRICE_ENV, TRIAL_DAYS,
+  aud, blocksForWorkers, centsAud, monthlyForWorkers, setupFeeAud, subscriptionAccess,
+  type BillingStatusResponse, type RevenueSummary, type SetupTier,
 } from '../lib/billing'
 
 type Toast = (kind: 'success' | 'error', text: string) => void
@@ -41,93 +41,128 @@ async function billingApi<T>(path: string, token: string | undefined, init?: Req
   return data as T
 }
 
-function PlanCards({
-  interval, currentPlan, connected, busy, onChoose,
+export function PricingCalculator({
+  connected, busy, onChoose, initialWorkers = 10,
 }: {
-  interval: BillingInterval
-  currentPlan?: BillingPlanId | null
   connected: boolean
   busy: string
-  onChoose?: (plan: BillingPlan) => void
+  onChoose?: (workers: number, setupTier: SetupTier) => void
+  initialWorkers?: number
 }) {
+  const [workers, setWorkers] = useState(initialWorkers)
+  const [setupTier, setSetupTier] = useState<SetupTier>('founding')
+  const blocks = blocksForWorkers(workers)
+  const monthly = monthlyForWorkers(workers)
+  const setup = setupFeeAud(setupTier)
   return (
-    <div className="grid lg:grid-cols-3 gap-4 items-stretch">
-      {BILLING_PLANS.map((plan) => {
-        const price = interval === 'monthly' ? plan.monthlyAud : plan.annualAud
-        const current = currentPlan === plan.id
-        return (
-          <section key={plan.id} className={`${card} flex flex-col`}
-            style={plan.id === 'growth' ? { borderColor: 'var(--primary)', borderWidth: 2 } : undefined}
-            aria-label={`${plan.name} plan`}>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-xl font-black">{plan.name}</h2>
-              {plan.id === 'growth' && <span className="badge" style={{ background: '#dbeafe', color: '#1d4ed8' }}>Most popular</span>}
-              {current && <span className="badge" style={{ background: '#dcfce7', color: '#15803d' }}>Current plan</span>}
-            </div>
-            <p className="text-sm mt-1" style={muted}>{plan.blurb}</p>
-            <div className="mt-4">
-              <span className="text-4xl font-black">{aud(price)}</span>
-              <span className="font-bold" style={muted}> AUD / {interval === 'monthly' ? 'month' : 'year'}</span>
-            </div>
-            <p className="text-[13px] font-semibold mt-1" style={muted}>
-              Per organisation · {TRIAL_DAYS}-day trial · {plan.limits}
-            </p>
-            <ul className="space-y-2 text-sm mt-4 flex-1">
-              {plan.features.map((f) => (
-                <li key={f} className="flex gap-2">
-                  <BadgeCheck size={17} color="#16a34a" className="shrink-0 mt-0.5" /><span>{f}</span>
-                </li>
-              ))}
-            </ul>
-            {onChoose && (
-              <button type="button" className={current ? 'btn-ghost w-full mt-5' : 'btn-primary w-full mt-5'}
-                disabled={!connected || busy === plan.id}
-                onClick={() => onChoose(plan)}>
-                <CreditCard size={17} />
-                {!connected ? 'Stripe not connected'
-                  : busy === plan.id ? 'Opening Stripe Checkout…'
-                    : current ? 'Change in customer portal' : `Start ${plan.name} trial`}
-              </button>
-            )}
-          </section>
-        )
-      })}
+    <div className="grid lg:grid-cols-2 gap-4 items-stretch">
+      <section className={card} aria-label="Setup fee">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-xl font-black">One-off setup</h2>
+          <span className="badge" style={{ background: '#fef3c7', color: '#b45309' }}>Founding price</span>
+        </div>
+        <div className="mt-4">
+          <span className="text-4xl font-black">{aud(setup)}</span>
+          <span className="font-bold" style={muted}> AUD once</span>
+        </div>
+        <p className="text-[13px] font-semibold mt-1" style={muted}>
+          Founding organisations {aud(PRICING.setupFoundingAud)} — standard setup is {aud(PRICING.setupStandardAud)}.
+          No GST added.
+        </p>
+        <div className="flex flex-wrap gap-2 mt-4" role="tablist" aria-label="Setup fee">
+          {(['founding', 'standard'] as SetupTier[]).map((t) => (
+            <button key={t} type="button" role="tab" aria-selected={setupTier === t}
+              className={`pill ${setupTier === t ? 'pill-active' : ''}`} onClick={() => setSetupTier(t)}>
+              {t === 'founding' ? `Founding ${aud(PRICING.setupFoundingAud)}` : `Standard ${aud(PRICING.setupStandardAud)}`}
+            </button>
+          ))}
+        </div>
+        <h3 className="font-extrabold mt-5">Setup includes</h3>
+        <ul className="space-y-2 text-sm mt-2">
+          {SETUP_INCLUDES.map((f) => (
+            <li key={f} className="flex gap-2">
+              <BadgeCheck size={17} color="#16a34a" className="shrink-0 mt-0.5" /><span>{f}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className={`${card} flex flex-col`} style={{ borderColor: 'var(--primary)', borderWidth: 2 }}
+        aria-label="Monthly per-worker pricing">
+        <h2 className="text-xl font-black">Then per worker, monthly</h2>
+        <div className="mt-4">
+          <span className="text-4xl font-black">{aud(PRICING.perBlockMonthlyAud)}</span>
+          <span className="font-bold" style={muted}> AUD / month per {PRICING.workersPerBlock} active workers</span>
+        </div>
+        <p className="text-[13px] font-semibold mt-1" style={muted}>
+          That is {aud(PRICING.perWorkerMonthlyAud)} per worker. Every feature included — no tiers.
+          {' '}{TRIAL_DAYS}-day trial. No GST added.
+        </p>
+        <label className="block text-sm font-bold mt-5">
+          Active workers: {workers}
+          <input type="range" min={0} max={200} step={1} value={workers}
+            className="w-full mt-2" aria-label="Active workers"
+            onChange={(e) => setWorkers(Number(e.target.value))} />
+        </label>
+        <label className="block text-sm font-bold mt-2">
+          Or type the number
+          <input type="number" min={0} max={10000} value={workers}
+            className="w-full mt-1 rounded-xl border px-3 py-2" aria-label="Active worker count"
+            onChange={(e) => setWorkers(Math.max(0, Math.floor(Number(e.target.value) || 0)))} />
+        </label>
+        <div className="rounded-2xl p-4 mt-4 text-sm space-y-1" style={{ background: 'var(--surface-2)' }}
+          aria-live="polite">
+          <div>{workers} active workers = <b>{blocks} block{blocks === 1 ? '' : 's'} of {PRICING.workersPerBlock}</b></div>
+          <div>Monthly: <b>{aud(monthly)} AUD/month</b>{workers === 0 ? ' — nothing until your first worker is active' : ''}</div>
+          <div>First payment (setup + first month): <b>{aud(setup + monthly)} AUD</b></div>
+        </div>
+        <ul className="space-y-2 text-sm mt-4 flex-1">
+          {PRICING_FEATURES.map((f) => (
+            <li key={f} className="flex gap-2">
+              <BadgeCheck size={17} color="#16a34a" className="shrink-0 mt-0.5" /><span>{f}</span>
+            </li>
+          ))}
+        </ul>
+        {onChoose && (
+          <button type="button" className="btn-primary w-full mt-5"
+            disabled={!connected || busy === 'checkout' || workers < 1}
+            onClick={() => onChoose(workers, setupTier)}>
+            <CreditCard size={17} />
+            {!connected ? 'Stripe not connected'
+              : busy === 'checkout' ? 'Opening Stripe Checkout…'
+                : workers < 1 ? 'Add at least 1 active worker'
+                  : `Start ${TRIAL_DAYS}-day trial — ${aud(monthly)}/month`}
+          </button>
+        )}
+      </section>
     </div>
   )
 }
 
 export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
-  const [interval, setInterval] = useState<BillingInterval>('monthly')
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-black">ForgeSync pricing</h1>
           <p className="text-sm mt-1 max-w-2xl" style={muted}>
-            One subscription per organisation. Support workers never see billing or organisation finance.
-            Prices are in AUD. Annual plans are two months free.
+            Simple pricing, no tiers: a one-off setup fee, then {aud(PRICING.perBlockMonthlyAud)} AUD/month
+            per {PRICING.workersPerBlock} active workers. Every organisation gets every feature.
+            Support workers never see billing. No GST added.
           </p>
         </div>
         <span className="badge" style={{ background: '#fef3c7', color: '#b45309' }}>
           {ctx.demo ? 'DEMO · STRIPE NOT CONNECTED' : 'STRIPE SETUP REQUIRED'}
         </span>
       </div>
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Billing interval">
-        {(['monthly', 'annual'] as BillingInterval[]).map((v) => (
-          <button key={v} role="tab" aria-selected={interval === v}
-            className={`pill ${interval === v ? 'pill-active' : ''}`} onClick={() => setInterval(v)}>
-            {v === 'monthly' ? 'Monthly' : 'Annual — 2 months free'}
-          </button>
-        ))}
-      </div>
-      <PlanCards interval={interval} connected={false} busy="" />
+      <PricingCalculator connected={false} busy="" />
       <div className={card}>
         <h2 className="font-extrabold flex items-center gap-2"><ShieldCheck size={19} /> How billing works</h2>
         <ul className="text-sm space-y-2 mt-3" style={muted}>
           <li>• {TRIAL_DAYS}-day trial through Stripe Checkout. Card details go to Stripe, never ForgeSync.</li>
+          <li>• Monthly price is counted in blocks of {PRICING.workersPerBlock} active workers — 1–10 workers is {aud(300)}/month, 11–20 is {aud(600)}/month, and so on.</li>
           <li>• If payment fails, the organisation gets a {GRACE_DAYS}-day grace period, then read-only mode.</li>
           <li>• Safety tools stay available in read-only mode: clock in/out, incident reporting, First Aid Hub and Medication Reference.</li>
-          <li>• Organisation admins manage payment methods, plan changes and cancellation in the Stripe customer portal.</li>
+          <li>• Organisation admins manage payment methods, worker blocks and cancellation in the Stripe customer portal.</li>
         </ul>
         {ctx.publicView && ctx.onSignIn && (
           <button className="btn-primary mt-4" onClick={ctx.onSignIn}>Sign in to subscribe</button>
@@ -141,12 +176,11 @@ export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
 }
 
 export function BillingPage(ctx: BillingCtx) {
-  const [interval, setInterval] = useState<BillingInterval>('monthly')
   const [status, setStatus] = useState<BillingStatusResponse | null>(null)
   const [revenue, setRevenue] = useState<RevenueSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
-  const [confirmPlan, setConfirmPlan] = useState<BillingPlan | null>(null)
+  const [confirm, setConfirm] = useState<{ workers: number; setupTier: SetupTier } | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -155,11 +189,7 @@ export function BillingPage(ctx: BillingCtx) {
         connected: false,
         configured: {
           stripeSecret: false, webhookSecret: false, supabaseService: false,
-          prices: {
-            starter: { monthly: false, annual: false },
-            growth: { monthly: false, annual: false },
-            scale: { monthly: false, annual: false },
-          },
+prices: { setupFounding: false, setupStandard: false, per10WorkersMonthly: false },
         },
         subscription: null, invoices: [],
         setup: ['Sign in live as the organisation owner/admin.', 'Connect Stripe using secure environment secrets.'],
@@ -181,11 +211,7 @@ export function BillingPage(ctx: BillingCtx) {
         connected: false,
         configured: {
           stripeSecret: false, webhookSecret: false, supabaseService: false,
-          prices: {
-            starter: { monthly: false, annual: false },
-            growth: { monthly: false, annual: false },
-            scale: { monthly: false, annual: false },
-          },
+prices: { setupFounding: false, setupStandard: false, per10WorkersMonthly: false },
         },
         subscription: null, invoices: [],
         setup: [e instanceof Error ? e.message : 'Billing API is not available yet.'],
@@ -199,13 +225,13 @@ export function BillingPage(ctx: BillingCtx) {
   const sub = status?.subscription ?? null
   const access = subscriptionAccess(sub)
 
-  async function checkout(plan: BillingPlan) {
+  async function checkout(workers: number, setupTier: SetupTier) {
     if (!connected || !ctx.orgId) return
-    setBusy(plan.id)
+    setBusy('checkout')
     try {
       const data = await billingApi<{ url: string }>('/api/billing/checkout', ctx.accessToken, {
         method: 'POST',
-        body: JSON.stringify({ organisation_id: ctx.orgId, plan: plan.id, interval }),
+        body: JSON.stringify({ organisation_id: ctx.orgId, workers, setup_tier: setupTier }),
       })
       window.location.assign(data.url)
     } catch (e) {
@@ -257,29 +283,26 @@ export function BillingPage(ctx: BillingCtx) {
           </p>
           <ol className="text-sm space-y-2 mt-4 list-decimal pl-5">
             <li>Create a Stripe account and complete business verification.</li>
-            <li>Starter, Growth and Scale test products/prices already exist — the test
-              Price IDs below are built in as defaults (Price IDs are not secrets) and are
-              used automatically with a test-mode secret key.</li>
+            <li>Create three Stripe products/prices (test mode first): one-off founding setup
+              {' '}{aud(PRICING.setupFoundingAud)}, one-off standard setup {aud(PRICING.setupStandardAud)},
+              and recurring {aud(PRICING.perBlockMonthlyAud)}/month per {PRICING.workersPerBlock} workers
+              (quantity = blocks of {PRICING.workersPerBlock}).</li>
             <li>Add <code>STRIPE_SECRET_KEY</code> (test key first), <code>STRIPE_WEBHOOK_SECRET</code>,
               <code> SUPABASE_URL</code> and <code> SUPABASE_SERVICE_ROLE_KEY</code> as encrypted
-              Cloudflare Pages secrets. For live mode also add the six live
-              <code> STRIPE_PRICE_…</code> IDs — they override the test defaults.</li>
+              Cloudflare Pages secrets, plus the three Price IDs as
+              <code> {STRIPE_PRICE_ENV.setupFounding}</code>, <code>{STRIPE_PRICE_ENV.setupStandard}</code> and
+              <code> {STRIPE_PRICE_ENV.per10WorkersMonthly}</code>.</li>
             <li>Point a Stripe webhook to <code>/api/billing/webhook</code> for checkout, subscription and invoice events.</li>
-            <li>Apply migration <code>0011_stripe_billing.sql</code> in Supabase, then reload this page.</li>
+            <li>Apply migrations <code>0011_stripe_billing.sql</code> and <code>0021_per_worker_pricing.sql</code> in Supabase, then reload this page.</li>
           </ol>
           <div className="rounded-2xl p-4 mt-4 text-sm" style={{ background: 'var(--surface-2)' }}>
-            <b>Test-mode defaults already wired:</b>
+            <b>Stripe Price ID environment variables:</b>
             <ul className="mt-1 space-y-1">
-              {BILLING_PLANS.map((plan) => (
-                <li key={plan.id}>
-                  {plan.name}: monthly <code>{plan.testStripePriceIds.monthly}</code> ·
-                  annual <code>{plan.testStripePriceIds.annual}</code>
-                  {plan.testPaymentLink
-                    ? <> · <a className="font-bold text-blue-600" href={plan.testPaymentLink} target="_blank" rel="noreferrer">test payment link</a></>
-                    : ' · test payment link not created yet'}
-                </li>
-              ))}
+              <li>Founding setup {aud(PRICING.setupFoundingAud)} once: <code>{STRIPE_PRICE_ENV.setupFounding}</code></li>
+              <li>Standard setup {aud(PRICING.setupStandardAud)} once: <code>{STRIPE_PRICE_ENV.setupStandard}</code></li>
+              <li>{aud(PRICING.perBlockMonthlyAud)}/month per {PRICING.workersPerBlock} workers (quantity = blocks): <code>{STRIPE_PRICE_ENV.per10WorkersMonthly}</code></li>
             </ul>
+            <p className="mt-2" style={muted}>Until all three are set, billing stays fail-closed: no checkout, no charges.</p>
           </div>
           {!!status?.setup.length && (
             <div className="rounded-2xl p-4 mt-4 text-sm" style={{ background: 'var(--surface-2)' }}>
@@ -296,7 +319,7 @@ export function BillingPage(ctx: BillingCtx) {
             <h2 className="font-extrabold text-lg">Current subscription</h2>
             <p className="text-sm mt-1" style={muted}>
               {sub
-                ? `${planById(sub.plan).name} · ${sub.billing_interval} · ${access.label}`
+                ? `${aud(PRICING.perBlockMonthlyAud)}/month per ${PRICING.workersPerBlock} workers${sub.worker_blocks ? ` · ${sub.worker_blocks} block${sub.worker_blocks === 1 ? '' : 's'} (${aud(sub.worker_blocks * PRICING.perBlockMonthlyAud)}/month)` : ''} · ${access.label}`
                 : access.label}
             </p>
             <p className="text-sm mt-1" style={muted}>{access.detail}</p>
@@ -315,19 +338,8 @@ export function BillingPage(ctx: BillingCtx) {
         </div>
       </section>
 
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Billing interval">
-        {(['monthly', 'annual'] as BillingInterval[]).map((v) => (
-          <button key={v} role="tab" aria-selected={interval === v}
-            className={`pill ${interval === v ? 'pill-active' : ''}`} onClick={() => setInterval(v)}>
-            {v === 'monthly' ? 'Monthly' : 'Annual — 2 months free'}
-          </button>
-        ))}
-      </div>
-      <PlanCards interval={interval} currentPlan={sub?.plan ?? null} connected={connected} busy={busy}
-        onChoose={(plan) => {
-          if (sub?.plan === plan.id) portal()
-          else setConfirmPlan(plan)
-        }} />
+      <PricingCalculator connected={connected} busy={busy}
+        onChoose={(workers, setupTier) => setConfirm({ workers, setupTier })} />
 
       <section className={card} aria-label="Invoices">
         <h2 className="font-extrabold text-lg flex items-center gap-2"><Receipt size={19} /> Invoices</h2>
@@ -380,7 +392,7 @@ export function BillingPage(ctx: BillingCtx) {
                   ['Paid revenue (all time)', aud(revenue.paidRevenueAud)],
                   ['Paid last 30 days', aud(revenue.paidLast30DaysAud)],
                   ['Cancelled', String(revenue.cancelled)],
-                  ['Plan mix', `Starter ${revenue.planMix.starter} · Growth ${revenue.planMix.growth} · Scale ${revenue.planMix.scale}`],
+                  ['Worker blocks billed', String(revenue.workerBlocks)],
                 ].map(([label, value]) => (
                   <div key={label} className="rounded-2xl p-4" style={{ background: 'var(--surface-2)' }}>
                     <div className="text-[12px] font-bold uppercase tracking-wide" style={muted}>{label}</div>
@@ -408,26 +420,27 @@ export function BillingPage(ctx: BillingCtx) {
         </section>
       )}
 
-      <Dialogue open={!!confirmPlan} title={confirmPlan ? `Start ${confirmPlan.name} trial` : 'Start trial'}
-        onClose={() => setConfirmPlan(null)} size="small"
+      <Dialogue open={!!confirm} title={`Start ${TRIAL_DAYS}-day trial`}
+        onClose={() => setConfirm(null)} size="small"
         footer={<>
-          <button className="btn-ghost" onClick={() => setConfirmPlan(null)}>Cancel</button>
-          <button className="btn-primary" disabled={!confirmPlan || busy === confirmPlan?.id}
-            onClick={() => confirmPlan && checkout(confirmPlan)}>
+          <button className="btn-ghost" onClick={() => setConfirm(null)}>Cancel</button>
+          <button className="btn-primary" disabled={!confirm || busy === 'checkout'}
+            onClick={() => confirm && checkout(confirm.workers, confirm.setupTier)}>
             Continue to Stripe Checkout
           </button>
         </>}>
-        {confirmPlan && (
+        {confirm && (
           <div className="space-y-3 text-sm">
             <p>
-              <b>{ctx.orgName ?? 'This organisation'}</b> will start a {TRIAL_DAYS}-day trial of
-              {' '}<b>{confirmPlan.name}</b> ({interval}), then{' '}
-              <b>{aud(interval === 'monthly' ? confirmPlan.monthlyAud : confirmPlan.annualAud)} AUD</b>
-              {' '}per {interval === 'monthly' ? 'month' : 'year'} unless cancelled.
+              <b>{ctx.orgName ?? 'This organisation'}</b>: {confirm.setupTier} setup{' '}
+              <b>{aud(setupFeeAud(confirm.setupTier))} AUD once</b>, then a {TRIAL_DAYS}-day trial and{' '}
+              <b>{aud(monthlyForWorkers(confirm.workers))} AUD/month</b> for {confirm.workers} active
+              workers ({blocksForWorkers(confirm.workers)} block{blocksForWorkers(confirm.workers) === 1 ? '' : 's'} of {PRICING.workersPerBlock})
+              unless cancelled. No GST added.
             </p>
             <p style={muted}>
               Stripe hosts checkout and card entry. ForgeSync never sees or stores card numbers.
-              You can change plan, update payment or cancel in the Stripe customer portal.
+              You can update payment, worker blocks or cancel in the Stripe customer portal.
             </p>
           </div>
         )}

@@ -4192,8 +4192,8 @@ export default function App() {
 
             <div className="auth-pricing-teaser">
               <div>
-                <strong>Plans from $49 AUD/month</strong>
-                <span>Starter $49 · Growth $149 · Scale $349 per organisation, 14-day trial.</span>
+                <strong>$499 founding setup, then $300/month per 10 workers</strong>
+                <span>Every feature included, no tiers. 14-day trial, AUD, no GST added.</span>
               </div>
               <button type="button" className="btn-ghost auth-touch" aria-expanded={showPricing}
                 onClick={() => setShowPricing((v) => !v)}>

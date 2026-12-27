@@ -242,7 +242,7 @@ in the dashboards.
 | `CF_AI_MODEL` / `GROQ_MODEL` / `GEMINI_MODEL` | Model overrides | Optional |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Billing + push caller verification | Service role bypasses RLS — highest-care secret here |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Billing | Webhook → `/api/billing/webhook`; test keys until live review/payouts are approved |
-| `STRIPE_PRICE_<PLAN>_<INTERVAL>` ×6 | Live-mode prices | Test-mode defaults are built in; live mode refuses without these |
+| `STRIPE_PRICE_SETUP_FOUNDING` / `_SETUP_STANDARD` / `_PER_10_WORKERS_MONTHLY` | Stripe prices | No defaults; billing fail-closed without all three (2026-12-27 pricing) |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Push (future sender) | Generate fresh: `npx web-push generate-vapid-keys`; subject = `mailto:…` or https URL. Setting them alone sends nothing (§4) |
 | `CALENDAR_FEED_SECRET` | Calendar feed | ≥32 random chars, e.g. `openssl rand -hex 32`; derive token per §5 |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | Frontend build | Build-time, public by design (RLS is the protection); changing them needs a redeploy |

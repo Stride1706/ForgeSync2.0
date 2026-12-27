@@ -1275,15 +1275,17 @@ function IntegrationsTab(ctx: TabCtx) {
 
 // ── 5. AI Usage ─────────────────────────────────────────────────────────────
 interface AiSettings {
-  plan: 'starter' | 'growth' | 'scale'; monthlyQuota: number; perUserDailyCap: number
+  plan: 'small' | 'standard' | 'high'; monthlyQuota: number; perUserDailyCap: number
   warnAtPct: number; hardStop: boolean
   features: Record<string, boolean>
 }
 interface AiCounter { month: string; actions: number; byFeature: Record<string, number> }
+// AI quota presets only — ForgeSync pricing is not tiered:
+// $499 founding setup ($999 standard) + $300/month per 10 workers.
 const AI_PLANS = {
-  starter: { name: 'Starter', priceAud: 49, defaultQuota: 500, blurb: 'Small provider getting off spreadsheets' },
-  growth: { name: 'Growth', priceAud: 149, defaultQuota: 2500, blurb: 'Full care ecosystem for growing teams' },
-  scale: { name: 'Scale', priceAud: 349, defaultQuota: 10000, blurb: 'Multi-site providers' },
+  small: { name: 'Small quota', defaultQuota: 500, blurb: 'Light AI use' },
+  standard: { name: 'Standard quota', defaultQuota: 2500, blurb: 'Everyday AI use' },
+  high: { name: 'High quota', defaultQuota: 10000, blurb: 'Heavy AI use' },
 } as const
 const AI_FEATURES = ['Progress-note assist', 'Roster optimiser suggestions', 'Incident summary drafting', 'Family update drafting', 'First Aid / medication Q&A']
 
@@ -1308,7 +1310,7 @@ function scanAiCounters(orgId?: string): { key: string; actions: number }[] {
 function AiTab(ctx: TabCtx) {
   const month = new Date().toISOString().slice(0, 7)
   const [settings, setSettings] = useLocalState<AiSettings>(ueKey(ctx.orgId, 'ai-settings'),
-    { plan: 'growth', monthlyQuota: AI_PLANS.growth.defaultQuota, perUserDailyCap: 50, warnAtPct: 80, hardStop: false, features: Object.fromEntries(AI_FEATURES.map((f) => [f, true])) },
+    { plan: 'standard', monthlyQuota: AI_PLANS.standard.defaultQuota, perUserDailyCap: 50, warnAtPct: 80, hardStop: false, features: Object.fromEntries(AI_FEATURES.map((f) => [f, true])) },
     ctx.readOnly)
   const [counter, setCounter] = useLocalState<AiCounter>(ueKey(ctx.orgId, 'ai-counter'), { month, actions: 0, byFeature: {} }, ctx.readOnly)
   const [testFeature, setTestFeature] = useState(AI_FEATURES[0])
@@ -1336,7 +1338,7 @@ function AiTab(ctx: TabCtx) {
     <div className="space-y-5">
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Stat label="AI actions this month" value={used.toLocaleString('en-AU')} sub="Device-local counters (see below)" icon={Sparkles} />
-        <Stat label="Monthly quota" value={quota.toLocaleString('en-AU')} sub={`${AI_PLANS[settings.plan].name} plan setting`} icon={Gauge} />
+        <Stat label="Monthly quota" value={quota.toLocaleString('en-AU')} sub={`${AI_PLANS[settings.plan]?.name ?? 'Standard quota'} setting`} icon={Gauge} />
         <Stat label="Remaining" value={Math.max(0, quota - used).toLocaleString('en-AU')} sub={pct >= 100 ? 'Quota reached' : pct >= settings.warnAtPct ? 'Past warning threshold' : 'Within quota'} icon={ListChecks} />
         <Stat label="Projected month-end" value={projected.toLocaleString('en-AU')} sub={`Day ${dayOfMonth} of ${daysInMonth}, straight-line`} icon={History} />
       </div>
@@ -1399,7 +1401,7 @@ function AiTab(ctx: TabCtx) {
                 patch({ plan, monthlyQuota: AI_PLANS[plan].defaultQuota })
               }}>
               {(Object.keys(AI_PLANS) as AiSettings['plan'][]).map((p) => (
-                <option key={p} value={p}>{AI_PLANS[p].name} — ${AI_PLANS[p].priceAud}/month · {AI_PLANS[p].defaultQuota.toLocaleString('en-AU')} AI actions included</option>
+                <option key={p} value={p}>{AI_PLANS[p].name} · {AI_PLANS[p].defaultQuota.toLocaleString('en-AU')} AI actions/month</option>
               ))}
             </select></label>
           <div className="grid sm:grid-cols-3 gap-3 mt-4">
@@ -1429,9 +1431,9 @@ function AiTab(ctx: TabCtx) {
               <div key={p} className="p-4 rounded-2xl border" style={{ borderColor: settings.plan === p ? 'var(--primary)' : 'var(--border)', borderWidth: settings.plan === p ? 2 : 1 }}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-extrabold">{AI_PLANS[p].name} {settings.plan === p && <Pill text="SELECTED" tone="green" />}</p>
-                  <p className="font-black">${AI_PLANS[p].priceAud}<span className="text-sm font-semibold" style={muted}> AUD/month</span></p>
+                  <p className="font-black">{AI_PLANS[p].defaultQuota.toLocaleString('en-AU')}<span className="text-sm font-semibold" style={muted}> AI actions/month</span></p>
                 </div>
-                <p className="text-sm mt-1" style={muted}>{AI_PLANS[p].blurb} · {AI_PLANS[p].defaultQuota.toLocaleString('en-AU')} AI actions/month included · 14-day trial</p>
+                <p className="text-sm mt-1" style={muted}>{AI_PLANS[p].blurb} · quota setting only — pricing is $499 founding setup + $300/month per 10 workers</p>
               </div>
             ))}
           </div>
@@ -1498,7 +1500,7 @@ const LIVE_TESTS: string[] = [
   'Calendar .ics downloads and imports into Google/Outlook',
   'Organisation backup JSON exported → restore previewed (counts/conflicts) → device entries restored on a second browser; live-row recovery via Supabase backup tested',
   'AI assistant answers; usage meter moves; quota warning triggers',
-  'Stripe test checkout completes; plan limits apply; cancel returns to free state',
+  'Stripe test checkout completes; worker blocks apply; cancel returns to free state',
   'Second organisation created → zero data visible across organisations',
 ]
 const SALES_SECTIONS: { title: string; body: string }[] = [
@@ -1510,7 +1512,7 @@ const SALES_SECTIONS: { title: string; body: string }[] = [
   { title: 'Feature block: Support workers see less, on purpose', body: 'Assigned participants and shifts only. No billing, no payroll, no admin. Less risk, less training, fewer phone calls to the office.' },
   { title: 'Feature block: AI that knows its limits', body: 'Note assist, summaries and roster suggestions with per-organisation quotas, per-user caps and a usage meter you can actually read. Your data stays your data.' },
   { title: 'Trust & security block', body: 'Organisation-isolated data with row-level security in Supabase, owner-approved email-bound invites, support workers limited to assigned participants and shifts, sandboxed custom code with a safe-mode escape hatch, and demo data that is always labelled demo. No silent sends, no shared logins. Real care data waits until the support-worker isolation live test passes.' },
-  { title: 'Pricing teaser', body: 'Starter $49/month for small providers, Growth $149 for the full ecosystem, Scale $349 for multi-site teams. Per organisation, AUD, 14-day trial, annual plans two months free.' },
+  { title: 'Pricing teaser', body: 'No tiers: $499 founding setup ($999 standard) covering organisation setup, branding, worker/participant import and training, then $300/month per 10 active workers. Every feature included, AUD, no GST added, 14-day trial.' },
   { title: 'FAQ: Can workers use it without coverage?', body: 'Yes. Notes, clocks and incident drafts queue on the device and sync when the worker is back in range, with clear conflict rules.' },
   { title: 'FAQ: Do we need to change payroll systems?', body: 'No. ForgeSync exports timesheet CSVs shaped for Xero, MYOB, Employment Hero and KeyPay — reconcile and import in the system you already pay for.' },
   { title: 'FAQ: Who can see participant records?', body: 'Only people the owner approves, in the role they were given. Support workers see assigned participants and shifts only, and key actions are written to the organisation audit log.' },
@@ -1629,7 +1631,7 @@ const TABS: { id: TabId; label: string; icon: LucideIcon; workerOk: boolean; blu
   { id: 'push', label: 'Push Notifications', icon: BellRing, workerOk: true, blurb: 'Real Web Push subscription, permission state, preferences and a local test — no fake sends.' },
   { id: 'offline', label: 'Offline Sync', icon: WifiOff, workerOk: true, blurb: 'Every device queue listed, retry-sync event, discard and conflict rules.' },
   { id: 'integrations', label: 'Integrations', icon: Plug, workerOk: false, blurb: 'Payroll CSVs, calendar .ics + feed token, copy-only invite drafts.' },
-  { id: 'ai', label: 'AI Usage', icon: Gauge, workerOk: false, blurb: 'Per-organisation quotas, device usage meter and plan limits.' },
+  { id: 'ai', label: 'AI Usage', icon: Gauge, workerOk: false, blurb: 'Per-organisation AI quotas and device usage meter.' },
   { id: 'onboarding', label: 'Onboarding & Sales', icon: Rocket, workerOk: true, blurb: 'Getting-started checklist, landing sales copy and the live-test runbook.' },
 ]
 

@@ -128,3 +128,6 @@ Then check Data API exposure for `participant_intakes`/`worker_intakes`
 - Not pushed/deployed; migrations 0019/0020 not applied; no live records.
 - 179 pages preserved (wizards live inside existing Participants/Workers
   pages). Phone render of avatar drag/pinch still needs Michael's check.
+
+## Live verified 2026-12-27 evening
+Push 73bec40 then fix de590b1/ad5a4ac (appearance draft cache, intake dialogs main shell, header logo). Migrations 0018,0019,0020 applied+verified Supabase; authenticated CRUD only, TRUNCATE/REFERENCES/TRIGGER revoked, Data API UI 46/71, auto-expose OFF, stripe_webhook_events unexposed. Live PASS: Base44 logo sidebar/login/header, Purple care+Serif+Spacious save/persist navigate/reload/switch, BroCare unchanged, reset default; participant intake 8 steps draft autosave/restore/discard; worker intake 7 steps qualifications/expiry, sensitive masked admin-only, draft discarded; AvatarEditor controls. Ended BroCare default. Remaining: isolation Phase B secure password card, keys, push/calendar/quota retest, Stripe live, phone check.

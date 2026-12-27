@@ -1595,14 +1595,14 @@ const ID_OVERRIDES: Record<string, Patch> = {
     liveTable: 'claims', liveTitleField: 'support_item', liveStatusField: 'status', liveInsertFields: null,
   },
   Billing: {
-    workflow: ['Trial started', 'Plan chosen', 'Checkout completed', 'Subscription active', 'Payment grace (7 days)', 'Renewed / cancelled'],
-    checklist: ['Plan matches organisation size and modules', 'Customer portal link works for the owner', 'Failed payments chased inside the grace period'],
-    insights: ['Trial conversion and churn by plan?', 'Past-due subscriptions at risk?'],
-    kpis: ['Plan', 'Trial days left', 'Next invoice'],
+    workflow: ['Trial started', 'Worker blocks chosen', 'Checkout completed', 'Subscription active', 'Payment grace (7 days)', 'Renewed / cancelled'],
+    checklist: ['Worker blocks match active worker count', 'Customer portal link works for the owner', 'Failed payments chased inside the grace period'],
+    insights: ['Trial conversion and churn by worker blocks?', 'Past-due subscriptions at risk?'],
+    kpis: ['Worker blocks', 'Trial days left', 'Next invoice'],
     liveTable: 'organisation_subscriptions', liveTitleField: 'plan', liveStatusField: 'status', liveInsertFields: null,
   },
   Pricing: {
-    checklist: ['Starter/Growth/Scale limits understood before choosing', 'Monthly vs annual saving shown honestly'],
+    checklist: ['Active worker count checked before choosing blocks', 'Founding vs standard setup fee shown honestly'],
     liveTable: 'organisation_subscriptions', liveTitleField: 'plan', liveStatusField: 'status', liveInsertFields: null,
   },
   // Pages whose dataset table would mislead — no live rows.

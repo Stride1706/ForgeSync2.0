@@ -141,7 +141,7 @@ secrets → add as **Secret**, then redeploy.
 | `SUPABASE_SERVICE_ROLE_KEY` | Worker → Supabase | Service-role secret; never in frontend/repo/chat |
 | `STRIPE_SECRET_KEY` | Stripe live (step 6) | Live key only when live billing is ready |
 | `STRIPE_WEBHOOK_SECRET` | Stripe live | From the live webhook endpoint |
-| `STRIPE_PRICE_STARTER_MONTHLY` / `STRIPE_PRICE_GROWTH_MONTHLY` / `STRIPE_PRICE_SCALE_MONTHLY` (+ `_ANNUAL` variants) | Stripe live | Live price IDs for $49/$149/$349 AUD (no GST wording) |
+| `STRIPE_PRICE_SETUP_FOUNDING` / `STRIPE_PRICE_SETUP_STANDARD` / `STRIPE_PRICE_PER_10_WORKERS_MONTHLY` | Stripe | $499 founding / $999 standard setup + $300/month per 10 workers, quantity=blocks (pricing locked 2026-12-27, no tiers, no GST wording; see docs/PRICING-2026-12-27.md, migration 0021) |
 
 Stripe names verified against `public/_worker.js`; live mode must fail
 closed until the full set exists. After setting push/calendar/quota env, `/api/status`

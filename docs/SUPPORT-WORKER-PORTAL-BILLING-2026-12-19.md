@@ -1,3 +1,5 @@
+> **SUPERSEDED 2026-12-27:** tiered Starter/Growth/Scale pricing below is retired. Current model: $499 founding setup ($999 standard) + $300/month per 10 active workers — see `docs/PRICING-2026-12-27.md`.
+
 # Support-worker portal, app-wide dialogues, Stripe billing — 19 Dec 2026
 
 ## Support-worker dashboard / portal

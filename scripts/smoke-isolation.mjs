@@ -508,5 +508,30 @@ check('header logo: ForgeSync LogoMark tile, org logo overrides when set',
   && /: <LogoMark size=\{40\} \/>/.test(app))
 
 
+// Pricing locked 2026-12-27: no tiers anywhere user-facing.
+const pricingSrc = ['src/lib/billing.ts', 'src/pages/Billing.tsx', 'src/App.tsx',
+  'src/pages/UltimateElite.tsx', 'src/pages/registry.ts', 'src/lib/pageExpansion.ts',
+  'public/_worker.js'].map(read).join('\n')
+check('pricing: no $49/$149/$349 tier copy in src/worker',
+  !/\$(49|149|349)(?![0-9])/.test(pricingSrc)
+  && !/Starter \$|Growth \$|Scale \$|Starter, Growth|Growth and Scale/.test(pricingSrc)
+  && !/STRIPE_PRICE_(STARTER|GROWTH|SCALE)/.test(pricingSrc))
+check('pricing: $499 founding / $999 standard / $300 per 10 workers + env names',
+  /setupFoundingAud: 499/.test(pricingSrc) && /setupStandardAud: 999/.test(pricingSrc)
+  && /perBlockMonthlyAud: 300/.test(pricingSrc)
+  && /STRIPE_PRICE_SETUP_FOUNDING/.test(pricingSrc)
+  && /STRIPE_PRICE_SETUP_STANDARD/.test(pricingSrc)
+  && /STRIPE_PRICE_PER_10_WORKERS_MONTHLY/.test(pricingSrc)
+  && /quantity: blocks/.test(pricingSrc))
+check('pricing calculator math: 0=$0, 1-10=$300, 11-20=$600, 21-30=$900',
+  /Math\.ceil\(n \/ PRICING\.workersPerBlock\)/.test(pricingSrc)
+  && [0, 1, 10, 11, 20, 21, 30].map((n) => (n <= 0 ? 0 : Math.ceil(n / 10)) * 300)
+    .join(',') === '0,300,300,600,600,900,900')
+check('pricing: calculator UI + setup includes + no GST wording',
+  /PricingCalculator/.test(pricingSrc) && /Active workers/.test(pricingSrc)
+  && /SETUP_INCLUDES/.test(pricingSrc) && /No GST added/.test(pricingSrc)
+  && !/\+ GST|plus GST/i.test(['src/lib/billing.ts','src/pages/Billing.tsx','src/App.tsx'].map(read).join('\n')))
+
+
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)

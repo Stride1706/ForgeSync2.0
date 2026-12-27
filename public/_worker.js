@@ -321,26 +321,29 @@ async function handleAi(request, env) {
 
 
 // --- Stripe billing -------------------------------------------------------
+// Pricing (Michael, 2026-12-27): NOT tiered. One-off setup fee
+// ($499 founding / $999 standard) + $300/month per 10 active workers
+// (Stripe quantity = blocks of 10). AUD, no GST added.
 // Secrets live ONLY as encrypted Cloudflare Pages environment variables:
 // STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, SUPABASE_URL,
-// SUPABASE_SERVICE_ROLE_KEY. Never hardcode keys here.
-// Stripe Price IDs are not secrets: TEST-mode IDs are defaults below and
-// are used only when STRIPE_SECRET_KEY is a test key (sk_test_...).
-// Live mode must set STRIPE_PRICE_<PLAN>_<INTERVAL> env vars, which
-// always override these defaults.
-// If anything required is absent, billing reports "not connected" and no
-// checkout, portal session or charge is attempted.
+// SUPABASE_SERVICE_ROLE_KEY. Price IDs via STRIPE_PRICE_SETUP_FOUNDING,
+// STRIPE_PRICE_SETUP_STANDARD, STRIPE_PRICE_PER_10_WORKERS_MONTHLY.
+// No built-in price defaults: until all three are set, billing reports
+// "not connected" and no checkout, portal session or charge is attempted
+// (fail-closed, sandbox or live alike).
 
-const BILLING_PLANS = {
-  starter: { monthly: 'STRIPE_PRICE_STARTER_MONTHLY', annual: 'STRIPE_PRICE_STARTER_ANNUAL', monthlyAud: 49,
-    testPrices: { monthly: 'price_1UoCK3RywCx4BRWqwBvAkPyt', annual: 'price_1UoCK5RywCx4BRWq6YCcJ8cd' } },
-  growth: { monthly: 'STRIPE_PRICE_GROWTH_MONTHLY', annual: 'STRIPE_PRICE_GROWTH_ANNUAL', monthlyAud: 149,
-    testPrices: { monthly: 'price_1UoCK6RywCx4BRWqLvPWpEB3', annual: 'price_1UoCK8RywCx4BRWq4WAfpvn1' } },
-  scale: { monthly: 'STRIPE_PRICE_SCALE_MONTHLY', annual: 'STRIPE_PRICE_SCALE_ANNUAL', monthlyAud: 349,
-    testPrices: { monthly: 'price_1UoCKARywCx4BRWqwXyhxg39', annual: 'price_1UoCKBRywCx4BRWqi2nZilG1' } },
+const BILLING_PRICING = { setupFoundingAud: 499, setupStandardAud: 999, perBlockMonthlyAud: 300, workersPerBlock: 10 }
+const BILLING_PRICE_ENV = {
+  setupFounding: 'STRIPE_PRICE_SETUP_FOUNDING',
+  setupStandard: 'STRIPE_PRICE_SETUP_STANDARD',
+  per10WorkersMonthly: 'STRIPE_PRICE_PER_10_WORKERS_MONTHLY',
 }
 const BILLING_TRIAL_DAYS = 14
 const BILLING_GRACE_DAYS = 7
+const blocksForWorkers = (workers) => {
+  const n = Math.floor(Number(workers) || 0)
+  return n <= 0 ? 0 : Math.ceil(n / BILLING_PRICING.workersPerBlock)
+}
 
 const envValue = (env, name) => (typeof env[name] === 'string' && env[name].trim() ? env[name].trim() : '')
 function billingConfig(env) {
@@ -348,24 +351,20 @@ function billingConfig(env) {
   const serviceKey = envValue(env, 'SUPABASE_SERVICE_ROLE_KEY')
   const stripeSecret = envValue(env, 'STRIPE_SECRET_KEY')
   const testMode = stripeSecret.startsWith('sk_test_') || stripeSecret.startsWith('rk_test_')
-  const prices = {}
-  for (const [plan, cfg] of Object.entries(BILLING_PLANS)) {
-    prices[plan] = {
-      monthly: envValue(env, cfg.monthly) || (testMode ? cfg.testPrices.monthly : ''),
-      annual: envValue(env, cfg.annual) || (testMode ? cfg.testPrices.annual : ''),
-    }
+  const prices = {
+    setupFounding: envValue(env, BILLING_PRICE_ENV.setupFounding),
+    setupStandard: envValue(env, BILLING_PRICE_ENV.setupStandard),
+    per10WorkersMonthly: envValue(env, BILLING_PRICE_ENV.per10WorkersMonthly),
   }
   const webhookSecret = envValue(env, 'STRIPE_WEBHOOK_SECRET')
-  const allPrices = Object.values(prices).every((p) => p.monthly && p.annual)
+  const allPrices = Object.values(prices).every(Boolean)
   return {
     prices, supabaseUrl, serviceKey, stripeSecret, webhookSecret,
     configured: {
       stripeSecret: !!stripeSecret,
       webhookSecret: !!webhookSecret,
       supabaseService: !!(supabaseUrl && serviceKey),
-      prices: Object.fromEntries(Object.entries(prices).map(([plan, p]) => [
-        plan, { monthly: !!p.monthly, annual: !!p.annual },
-      ])),
+      prices: Object.fromEntries(Object.entries(prices).map(([k, v]) => [k, !!v])),
     },
     testMode,
     connected: !!(stripeSecret && webhookSecret && supabaseUrl && serviceKey && allPrices),
@@ -376,12 +375,10 @@ function billingSetupList(cfg) {
   if (!cfg.configured.stripeSecret) setup.push('Add STRIPE_SECRET_KEY as an encrypted Cloudflare Pages secret.')
   if (!cfg.configured.webhookSecret) setup.push('Add STRIPE_WEBHOOK_SECRET and point the Stripe webhook to /api/billing/webhook.')
   if (!cfg.configured.supabaseService) setup.push('Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY as encrypted Cloudflare Pages secrets.')
-  for (const [plan, intervals] of Object.entries(cfg.configured.prices)) {
-    for (const [interval, ok] of Object.entries(intervals)) {
-      if (!ok) setup.push(`Add STRIPE_PRICE_${plan.toUpperCase()}_${interval.toUpperCase()} (live-mode Price ID; test-mode defaults are built in).`)
-    }
+  for (const [key, ok] of Object.entries(cfg.configured.prices)) {
+    if (!ok) setup.push(`Add ${BILLING_PRICE_ENV[key]} (Stripe Price ID; billing stays fail-closed without it).`)
   }
-  if (!setup.length) setup.push('Apply migration 0011_stripe_billing.sql in Supabase if billing tables are missing.')
+  if (!setup.length) setup.push('Apply migrations 0011_stripe_billing.sql and 0021_per_worker_pricing.sql in Supabase if billing tables are missing.')
   return setup
 }
 
@@ -525,11 +522,12 @@ async function handleBillingCheckout(request, env) {
   let body
   try { body = await readJsonBody(request) } catch { return json({ error: 'Expected a JSON body.' }, 400) }
   const organisationId = String(body.organisation_id || '')
-  const plan = String(body.plan || '')
-  const interval = String(body.interval || 'monthly')
-  if (!BILLING_PLANS[plan] || !['monthly', 'annual'].includes(interval)) {
-    return json({ error: 'Choose a valid plan and billing interval.' }, 400)
+  const workers = Math.floor(Number(body.workers) || 0)
+  const setupTier = body.setup_tier === 'standard' ? 'standard' : 'founding'
+  if (workers < 1 || workers > 10000) {
+    return json({ error: 'Enter the number of active workers (1 or more).' }, 400)
   }
+  const blocks = blocksForWorkers(workers)
   const auth = await requireBillingAdmin(request, cfg, organisationId)
   if (auth.error) return auth.error
   try {
@@ -562,17 +560,20 @@ async function handleBillingCheckout(request, env) {
       mode: 'subscription',
       customer: customer.stripe_customer_id,
       client_reference_id: organisationId,
-      line_items: [{ price: cfg.prices[plan][interval], quantity: 1 }],
+      line_items: [
+        { price: setupTier === 'standard' ? cfg.prices.setupStandard : cfg.prices.setupFounding, quantity: 1 },
+        { price: cfg.prices.per10WorkersMonthly, quantity: blocks },
+      ],
       success_url: `${origin}/?billing=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/?billing=cancelled`,
       allow_promotion_codes: true,
       billing_address_collection: 'auto',
-      metadata: { organisation_id: organisationId, plan, interval },
+      metadata: { organisation_id: organisationId, plan: 'per_worker', workers: String(workers), blocks: String(blocks), setup_tier: setupTier },
       subscription_data: {
         ...(existing?.stripe_subscription_id ? {} : { trial_period_days: BILLING_TRIAL_DAYS }),
-        metadata: { organisation_id: organisationId, plan, interval },
+        metadata: { organisation_id: organisationId, plan: 'per_worker', workers: String(workers), blocks: String(blocks), setup_tier: setupTier },
       },
-    }, `forgesync-checkout-${organisationId}-${plan}-${interval}-${crypto.randomUUID()}`)
+    }, `forgesync-checkout-${organisationId}-${setupTier}-${blocks}-${crypto.randomUUID()}`)
     return json({ url: session.url })
   } catch (e) {
     return json({ error: e.message || 'Could not create Stripe Checkout.' }, 502)
@@ -610,7 +611,7 @@ async function handleBillingRevenue(request, env) {
     return json({
       connected: false, mrrAud: 0, active: 0, trialing: 0, pastDue: 0, cancelled: 0,
       paidRevenueAud: 0, paidLast30DaysAud: 0,
-      planMix: { starter: 0, growth: 0, scale: 0 }, recentInvoices: [], recentEvents: [],
+      workerBlocks: 0, recentInvoices: [], recentEvents: [],
     })
   }
   const user = await billingUser(request, cfg)
@@ -625,15 +626,13 @@ async function handleBillingRevenue(request, env) {
   ])
   const subRows = Array.isArray(subs) ? subs : []
   const invoiceRows = Array.isArray(invoices) ? invoices : []
-  const planMix = { starter: 0, growth: 0, scale: 0 }
+  let workerBlocks = 0
   let mrrAud = 0
   for (const sub of subRows) {
-    if (planMix[sub.plan] !== undefined && ['active', 'trialing', 'past_due'].includes(sub.status)) {
-      planMix[sub.plan] += 1
-    }
+    const blocks = Number(sub.worker_blocks) || 0
+    if (['active', 'trialing', 'past_due'].includes(sub.status)) workerBlocks += blocks
     if (['active', 'past_due'].includes(sub.status)) {
-      const monthly = BILLING_PLANS[sub.plan]?.monthlyAud ?? 0
-      mrrAud += sub.billing_interval === 'annual' ? monthly * 10 / 12 : monthly
+      mrrAud += blocks * BILLING_PRICING.perBlockMonthlyAud
     }
   }
   const paid = invoiceRows.filter((i) => i.status === 'paid')
@@ -651,21 +650,13 @@ async function handleBillingRevenue(request, env) {
     cancelled: subRows.filter((s) => s.status === 'canceled').length,
     paidRevenueAud: paidCents / 100,
     paidLast30DaysAud: paid30Cents / 100,
-    planMix,
+    workerBlocks,
     recentInvoices: invoiceRows.slice(0, 12),
     recentEvents: Array.isArray(events) ? events : [],
   })
 }
 
 const isoFromUnix = (seconds) => seconds ? new Date(seconds * 1000).toISOString() : null
-function planFromPrice(cfg, priceId) {
-  for (const [plan, intervals] of Object.entries(cfg.prices)) {
-    for (const [interval, id] of Object.entries(intervals)) {
-      if (id && id === priceId) return { plan, interval }
-    }
-  }
-  return null
-}
 async function upsertSubscription(cfg, organisationId, patch) {
   if (!organisationId) return
   await supabaseRest(cfg, 'organisation_subscriptions?on_conflict=organisation_id', {
@@ -686,17 +677,18 @@ async function organisationForCustomer(cfg, customerId, metadataOrg) {
   return Array.isArray(rows) ? rows[0]?.organisation_id ?? null : null
 }
 async function applyStripeSubscription(cfg, sub) {
-  const item = sub.items?.data?.[0]
+  const item = (sub.items?.data ?? []).find((i) => i.price?.id === cfg.prices.per10WorkersMonthly)
+    ?? sub.items?.data?.[0]
   const priceId = item?.price?.id
-  const fromPrice = planFromPrice(cfg, priceId)
   const organisationId = await organisationForCustomer(cfg, sub.customer, sub.metadata?.organisation_id)
   if (!organisationId) return
-  const plan = sub.metadata?.plan || fromPrice?.plan || 'starter'
-  const interval = sub.metadata?.interval || fromPrice?.interval || 'monthly'
+  const blocks = Number(item?.quantity) || Number(sub.metadata?.blocks) || 0
   const pastDue = sub.status === 'past_due'
   await upsertSubscription(cfg, organisationId, {
-    plan: BILLING_PLANS[plan] ? plan : 'starter',
-    billing_interval: ['monthly', 'annual'].includes(interval) ? interval : 'monthly',
+    plan: 'per_worker',
+    billing_interval: 'monthly',
+    worker_blocks: blocks || null,
+    setup_tier: sub.metadata?.setup_tier === 'standard' ? 'standard' : 'founding',
     status: sub.status || 'incomplete',
     stripe_customer_id: sub.customer || null,
     stripe_subscription_id: sub.id,
@@ -814,8 +806,10 @@ async function handleBillingWebhook(request, env) {
           }),
         })
         await upsertSubscription(cfg, organisationId, {
-          plan: BILLING_PLANS[object.metadata?.plan] ? object.metadata.plan : 'starter',
-          billing_interval: object.metadata?.interval === 'annual' ? 'annual' : 'monthly',
+          plan: 'per_worker',
+          billing_interval: 'monthly',
+          worker_blocks: Number(object.metadata?.blocks) || null,
+          setup_tier: object.metadata?.setup_tier === 'standard' ? 'standard' : 'founding',
           status: object.payment_status === 'paid' ? 'active' : 'trialing',
           stripe_customer_id: object.customer,
           stripe_subscription_id: object.subscription || null,
