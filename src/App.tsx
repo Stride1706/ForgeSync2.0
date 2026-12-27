@@ -7,7 +7,8 @@ import {
   Settings, KeyRound, Palette, Activity, Search, Sun, Moon, Menu, X, Plus, ChevronLeft,
   ChevronRight, LogOut, Flame, HeartHandshake, GraduationCap, Landmark, Brain, Baby,
   ShieldCheck, CheckCircle2, Send, UserPlus, Copy, Link2, Timer, Play, Square,
-  Trash2, Mail, ChevronDown, Megaphone, ArrowRight, Eye, EyeOff, Star, type LucideIcon,
+  Trash2, Mail, ChevronDown, Megaphone, ArrowRight, Eye, EyeOff, Star, Pill, ClipboardList,
+  DatabaseBackup, UserCheck, type LucideIcon,
 } from 'lucide-react'
 import { supabase, isMockMode } from './lib/supabase'
 import { isPlatformOwnerEmail } from './lib/platformOwner'
@@ -4051,10 +4052,11 @@ export default function App() {
               </div>
             </div>
             <span className="badge auth-eyebrow"><Sparkles size={14} aria-hidden /> Built for Australian care providers</span>
-            <h1 id="auth-hero-title">Care operations,<br /><span className="auth-gold">forged properly.</span></h1>
+            <h1 id="auth-hero-title">Run your whole care service<br />from one place — <span className="auth-gold">forged properly.</span></h1>
             <p className="auth-hero-sub">
-              Rostering, participants, support workers, care plans, incidents, medication,
-              compliance, training, claiming and reporting — one secure, role-based system.
+              ForgeSync is the operating system for Australian care providers: roster the
+              shifts, support the participants, keep workers compliant, record what happened,
+              and claim the funding — without spreadsheets, group chats and five separate apps.
             </p>
             <svg className="auth-path" viewBox="0 0 560 44" preserveAspectRatio="none" aria-hidden focusable="false">
               <path d="M4 34 C 120 6, 210 40, 320 18 S 480 8, 556 26" fill="none" stroke="#f59e0b" strokeWidth="13" strokeLinecap="round" strokeDasharray="20 7" opacity=".9" />
@@ -4070,11 +4072,63 @@ export default function App() {
                 </li>
               ))}
             </ul>
+            <h2 className="auth-section-title">Everything your service runs on</h2>
+            <ul className="auth-cap-grid" aria-label="What ForgeSync does">
+              {[
+                { icon: CalendarRange, title: 'Rostering & shift cover', body: 'Build rosters, spot gaps and fill shifts before they become a phone-around.' },
+                { icon: Users, title: 'Participants & care plans', body: 'Intake, goals, risks, contacts and plans in one record per person.' },
+                { icon: Clock3, title: 'Support worker app', body: 'Workers clock in and out and see only their assigned shifts and people.' },
+                { icon: ShieldAlert, title: 'Incidents & reportable triage', body: 'Log it fast, triage severity, and track follow-up to closure.' },
+                { icon: Pill, title: 'Medication', body: 'Medication records, administration sign-off and a built-in reference.' },
+                { icon: BadgeCheck, title: 'Compliance & credentials', body: 'WWVP, screening, first aid and training expiry alerts before they lapse.' },
+                { icon: Landmark, title: 'NDIS claiming & funding', body: 'Track budgets and prepare claims from the shifts you actually delivered.' },
+                { icon: ClipboardList, title: '1,092-form library', body: 'Fillable care-sector forms — assign, draft, submit, print and export.' },
+                { icon: Brain, title: 'Forge AI assistant', body: 'Ask questions and draft notes with AI help inside your organisation.' },
+                { icon: HeartHandshake, title: 'First Aid Hub', body: 'Plain-English first-aid guidance workers can open mid-shift.' },
+                { icon: Baby, title: 'Family portal', body: 'Families see the updates and plans you choose to share — nothing more.' },
+                { icon: ScrollText, title: 'Audit trail', body: 'Who did what, when — a record you can stand behind at audit time.' },
+              ].map(({ icon: Icon, title, body }) => (
+                <li key={title} className="auth-cap-card">
+                  <span className="auth-cap-icon"><Icon size={17} aria-hidden /></span>
+                  <span className="min-w-0"><strong>{title}</strong><span>{body}</span></span>
+                </li>
+              ))}
+            </ul>
+            <h2 className="auth-section-title">Built for every role</h2>
+            <ul className="auth-role-strip" aria-label="Roles in ForgeSync">
+              {[
+                ['Owner / Admin', 'Approves people, sets roles, sees the whole organisation'],
+                ['Coordinator', 'Rosters, participants, incidents and day-to-day operations'],
+                ['Support worker', 'Assigned shifts, clock in/out, notes, Forge AI, First Aid'],
+                ['Family', 'Shared updates and care plans, only what you release'],
+              ].map(([role, body]) => (
+                <li key={role}><strong>{role}</strong><span>{body}</span></li>
+              ))}
+            </ul>
+            <h2 className="auth-section-title">A day in ForgeSync <span>· example</span></h2>
+            <ol className="auth-day" aria-label="Example day in ForgeSync">
+              {[
+                ['Morning', 'Coordinator sees today’s roster gaps and fills cover in minutes.'],
+                ['On shift', 'Worker clocks in, opens the care plan and First Aid Hub if needed.'],
+                ['Something happens', 'Incident logged and triaged, with follow-up assigned straight away.'],
+                ['Family update', 'Approved progress notes shared to the family portal.'],
+                ['End of day', 'Shifts, notes and claims line up — ready for funding and audit.'],
+              ].map(([when, body]) => (
+                <li key={when}><strong>{when}</strong><span>{body}</span></li>
+              ))}
+            </ol>
+            <h2 className="auth-section-title">Why providers can trust it</h2>
             <ul className="auth-points">
               {[
                 { icon: KeyRound, title: 'Owner-approved access', body: 'Nobody joins by signing up. Owners invite or approve every person and assign their role.' },
                 { icon: Building2, title: 'Strict multi-tenancy', body: 'Each organisation sees only its own data. Support workers see only their assigned shifts and people.' },
                 { icon: ShieldCheck, title: 'Safety built in', body: 'First Aid Hub, medication reference, incident triage and credential-expiry alerts on every shift.' },
+                { icon: LayoutDashboard, title: 'Role-based dashboards', body: 'Each person lands on a dashboard and menu built for exactly their job — no clutter, no admin tools they should not touch.' },
+                { icon: UserCheck, title: 'Assigned-only worker access', body: 'Support workers see only their assigned participants and shifts, never the whole organisation.' },
+                { icon: ScrollText, title: 'Audit trail', body: 'Key changes are logged with who and when, so you can answer questions with evidence, not memory.' },
+                { icon: BadgeCheck, title: 'Credential expiry alerts', body: 'Screening, WWVP, first aid, CPR and licence expiries flagged before a worker becomes non-compliant.' },
+                { icon: Palette, title: 'Your branding, per organisation', body: 'Logo, colours and schemes for your organisation only — never leaking into another provider.' },
+                { icon: DatabaseBackup, title: 'Backup & export', body: 'Export your organisation’s data with a checksum, and preview any restore before anything changes.' },
               ].map(({ icon: Icon, title, body }) => (
                 <li key={title}>
                   <span className="auth-point-icon"><Icon size={18} aria-hidden /></span>

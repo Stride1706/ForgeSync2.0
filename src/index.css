@@ -261,6 +261,29 @@ input,select,textarea{max-width:100%}
 .auth-hero-pricing{margin-top:1.5rem;display:flex;flex-wrap:wrap;gap:.85rem;align-items:center;justify-content:space-between;padding:1rem;border-radius:18px;background:linear-gradient(120deg,rgba(251,191,36,.22),rgba(255,255,255,.10));border:1px solid rgba(251,191,36,.55)}
 .auth-hero-pricing strong{display:block;line-height:1.4}
 .auth-hero-pricing span{display:block;color:rgba(255,255,255,.88);font-size:.85rem;margin-top:.2rem;line-height:1.5}
+
+/* Hero content emphasis 2026-12-27: capabilities, roles, day, trust grid */
+.auth-section-title{margin:1.6rem 0 .7rem;font-size:.78rem;font-weight:900;letter-spacing:.14em;text-transform:uppercase;color:#fcd34d}
+.auth-section-title span{color:rgba(255,255,255,.75);letter-spacing:.02em;text-transform:none;font-weight:650}
+.auth-cap-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem}
+.auth-cap-card{display:flex;gap:.6rem;align-items:flex-start;min-width:0;padding:.75rem;border-radius:16px;background:rgba(255,255,255,.11);border:1px solid rgba(255,255,255,.22)}
+.auth-cap-card strong{display:block;font-size:.86rem;line-height:1.3;overflow-wrap:anywhere}
+.auth-cap-card>span:nth-child(2)>span{display:block;font-size:.78rem;color:rgba(255,255,255,.86);line-height:1.45;margin-top:.15rem}
+.auth-cap-icon{flex:0 0 auto;width:32px;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;background:linear-gradient(140deg,#fbbf24,#d97706);color:#1c1005}
+.auth-role-strip{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem}
+.auth-role-strip li{min-width:0;padding:.75rem;border-radius:16px;background:rgba(5,12,34,.42);border:1px solid rgba(251,191,36,.35)}
+.auth-role-strip strong{display:block;font-size:.86rem;color:#fde68a}
+.auth-role-strip span{display:block;font-size:.78rem;color:rgba(255,255,255,.87);line-height:1.45;margin-top:.15rem}
+.auth-day{list-style:none;margin:0;padding:0;display:grid;gap:.55rem}
+.auth-day li{display:flex;gap:.7rem;align-items:flex-start;min-width:0;padding:.65rem .8rem;border-radius:14px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18)}
+.auth-day strong{flex:0 0 7.2rem;font-size:.8rem;color:#fde68a;line-height:1.4}
+.auth-day span{font-size:.82rem;color:rgba(255,255,255,.9);line-height:1.5;min-width:0}
+.auth-points{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:560px){
+  .auth-cap-grid,.auth-role-strip,.auth-points{grid-template-columns:minmax(0,1fr)}
+  .auth-day li{flex-direction:column;gap:.15rem}
+  .auth-day strong{flex:none}
+}
 .auth-input{font-size:16px} /* no iOS focus zoom, any width */
 @media (max-width:640px){
   .auth-hero{padding:1.25rem}
@@ -281,7 +304,7 @@ input,select,textarea{max-width:100%}
 }
 @media (prefers-reduced-motion:reduce){
   .auth-page::before,.auth-page::after,.auth-aurora span,.auth-gear,.auth-status-dot,.auth-rise,.auth-points li,.auth-steps li{animation:none!important}
-  .auth-status-card,.auth-points li,.auth-point-icon{transition:none}
+  .auth-status-card,.auth-points li,.auth-point-icon,.auth-cap-card{transition:none}
 }
 
 /* ── Modernisation 2026-12-23: design tokens + shell ─────────────────────

@@ -550,5 +550,15 @@ check('hero: login/signup/invite flows untouched (tabs, invite, demo, pricing to
   && /setShowPricing/.test(app) && /handleAuth/.test(app))
 
 
+check('hero: emphasises what the app does (capabilities, roles, day, trust)', (() => {
+  const caps = ['Rostering & shift cover','Participants & care plans','Support worker app','Incidents & reportable triage','Medication','Compliance & credentials','NDIS claiming & funding','1,092-form library','Forge AI assistant','First Aid Hub','Family portal','Audit trail']
+  const trust = ['Owner-approved access','Strict multi-tenancy','Safety built in','Role-based dashboards','Assigned-only worker access','Credential expiry alerts','Your branding, per organisation','Backup & export']
+  return caps.every((t) => app.includes(t)) && trust.every((t) => app.includes(t))
+    && /Run your whole care service/.test(app) && /A day in ForgeSync/.test(app)
+    && /Owner \/ Admin/.test(app) && /auth-cap-grid/.test(app)
+    && /\.auth-cap-grid\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/.test(heroCss)
+    && !/certified|ISO 27001|trusted by \d/i.test(app.slice(app.indexOf('auth-hero'), app.indexOf('auth-card')))
+})())
+
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)
