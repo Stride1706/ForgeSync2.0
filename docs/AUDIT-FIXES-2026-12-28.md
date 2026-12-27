@@ -25,5 +25,5 @@ icons, /accessibility statement (WCAG 2.2 AA aim, not a conformance claim).
 P2 conversion/trust: /contact mailto-draft form, /faq, honest proof counts
 (1,092 = 26x14x3; 179 pages), distinct demo vs pricing tour vs booked demo,
 footer legal nav, /security trust page with ABN/region/backup/breach/status.
-Contact email aylett1706@gmail.com is configurable in src/lib/legal.ts and
+Contact email forgesync.pro@outlook.com is configurable in src/lib/legal.ts and
 needs Michael's confirmation as the public address.
