@@ -8,7 +8,7 @@ import {
   ChevronRight, LogOut, Flame, HeartHandshake, GraduationCap, Landmark, Brain, Baby,
   ShieldCheck, CheckCircle2, Send, UserPlus, Copy, Link2, Timer, Play, Square,
   Trash2, Mail, ChevronDown, Megaphone, ArrowRight, Eye, EyeOff, Star, Pill, ClipboardList,
-  DatabaseBackup, UserCheck, type LucideIcon,
+  DatabaseBackup, UserCheck, Code2, Blocks, Gem, type LucideIcon,
 } from 'lucide-react'
 import { supabase, isMockMode } from './lib/supabase'
 import { isPlatformOwnerEmail } from './lib/platformOwner'
@@ -4094,6 +4094,48 @@ export default function App() {
                 </li>
               ))}
             </ul>
+            <div className="auth-standout">
+              <p className="auth-standout-eyebrow"><Gem size={14} aria-hidden /> Only in ForgeSync</p>
+              <h2 className="auth-standout-title">What makes ForgeSync <span>stand out</span></h2>
+              <p className="auth-standout-sub">
+                Most care software gives you fixed screens and locks features behind higher
+                plans. ForgeSync is built to be shaped around your organisation — safely.
+              </p>
+              <ul className="auth-standout-grid" aria-label="ForgeSync standout features">
+                {[
+                  { icon: Code2, title: 'Code Studio — change your app with code', body: 'Admins can add custom CSS, pages and sandboxed JavaScript for their organisation only, with a safe-mode escape hatch if anything misbehaves.' },
+                  { icon: Blocks, title: 'Layout Builder — move the pieces', body: 'Add, remove, hide and reorder dashboard components per organisation and per role. Your screens, your way.' },
+                  { icon: Palette, title: 'Deep personalisation', body: 'Logo, colour schemes, typography, density and symbols per organisation — your brand, not generic software grey.' },
+                  { icon: Brain, title: 'Forge AI + First Aid Hub for every worker', body: 'Every support worker gets AI help and plain-English first-aid guidance on shift, not just the office.' },
+                  { icon: ClipboardList, title: '1,092-form library', body: 'A deep library of fillable care-sector forms — assign, draft, submit, print and export without rebuilding paperwork.' },
+                  { icon: KeyRound, title: 'Owner-approved, assigned-only, strict tenancy', body: 'Nobody self-joins, workers see only their assigned people, and each organisation’s data stays its own.' },
+                  { icon: Wallet, title: 'Every feature included — no tiers', body: '$499 founding setup, then $300/month per 10 workers. No feature locks, no upsell ladder.' },
+                  { icon: UserPlus, title: 'Deep intake wizards', body: 'Guided participant and worker intake — funding, risks, qualifications, expiry dates and consent, step by step.' },
+                ].map(({ icon: Icon, title, body }) => (
+                  <li key={title} className="auth-standout-card">
+                    <span className="auth-standout-icon"><Icon size={18} aria-hidden /></span>
+                    <span className="min-w-0"><strong>{title}</strong><span>{body}</span></span>
+                  </li>
+                ))}
+              </ul>
+              <div className="auth-compare" role="table" aria-label="Typical care software compared with ForgeSync">
+                <div className="auth-compare-row auth-compare-head" role="row">
+                  <span role="columnheader">Typical care software</span>
+                  <span role="columnheader">ForgeSync</span>
+                </div>
+                {[
+                  ['Plans and tiers, features locked until you upgrade', 'Everything included for every organisation'],
+                  ['Fixed screens, take it or leave it', 'Code Studio + Layout Builder shape it to you'],
+                  ['Generic branding on every login', 'Your logo, colours and schemes per organisation'],
+                  ['Workers get the roster and little else', 'Workers get Forge AI and the First Aid Hub too'],
+                ].map(([typical, forge]) => (
+                  <div key={typical} className="auth-compare-row" role="row">
+                    <span role="cell">{typical}</span>
+                    <span role="cell"><CheckCircle2 size={15} aria-hidden /> {forge}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
             <h2 className="auth-section-title">Built for every role</h2>
             <ul className="auth-role-strip" aria-label="Roles in ForgeSync">
               {[

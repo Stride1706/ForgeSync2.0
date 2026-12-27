@@ -560,5 +560,14 @@ check('hero: emphasises what the app does (capabilities, roles, day, trust)', ((
     && !/certified|ISO 27001|trusted by \d/i.test(app.slice(app.indexOf('auth-hero'), app.indexOf('auth-card')))
 })())
 
+check('hero: Only in ForgeSync standout + honest comparison', (() => {
+  const hero = app.slice(app.indexOf('auth-standout'), app.indexOf('Built for every role'))
+  const items = ['Only in ForgeSync','Code Studio — change your app with code','Layout Builder — move the pieces','Deep personalisation','Forge AI + First Aid Hub for every worker','1,092-form library','Owner-approved, assigned-only, strict tenancy','Every feature included — no tiers','Deep intake wizards','Typical care software','Everything included for every organisation']
+  return items.every((t) => hero.includes(t))
+    && /auth-standout-grid/.test(hero) && /auth-compare/.test(hero)
+    && /\.auth-standout-grid\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/.test(heroCss)
+    && !/no other (app|software)|the only (app|software)|certified|ISO 27001|trusted by \d/i.test(hero)
+})())
+
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)
