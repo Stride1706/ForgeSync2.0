@@ -94,4 +94,24 @@ export function ForgeSyncLogo({
   )
 }
 
+/** Quiet product attribution: organisation branding leads, ForgeSync supports. */
+export function PoweredByForgeSync({ dark = false, compact = false, className }: {
+  dark?: boolean; compact?: boolean; className?: string
+}) {
+  const [src, setSrc] = useState(FORGESYNC_LOGO_URL)
+  return (
+    <span className={`inline-flex items-center gap-1.5 min-w-0 ${className ?? ''}`}
+      aria-label="Powered by ForgeSync" title="Powered by ForgeSync">
+      <img src={src} alt="" aria-hidden width={compact ? 16 : 18} height={compact ? 16 : 18}
+        onError={() => { if (src !== LOGO_FALLBACK_SRC) setSrc(LOGO_FALLBACK_SRC) }}
+        className="rounded-[5px] shrink-0 object-cover bg-white"
+        style={{ width: compact ? 16 : 18, height: compact ? 16 : 18 }} />
+      <span className="truncate" style={{ fontSize: compact ? 10.5 : 11.5, lineHeight: 1.1,
+        fontWeight: 700, letterSpacing: '.04em', opacity: dark ? .82 : .72 }}>
+        Powered by <span style={{ fontWeight: 900 }}>ForgeSync</span>
+      </span>
+    </span>
+  )
+}
+
 export default ForgeSyncLogo

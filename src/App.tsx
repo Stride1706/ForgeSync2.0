@@ -82,6 +82,7 @@ const MedicationReferencePage = lazy(() => import('./pages/MedicationReference')
 const BillingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.BillingPage })))
 const PricingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.PricingPage })))
 const ExpansionPanel = lazy(() => import('./components/ExpansionPanel').then((m) => ({ default: m.ExpansionPanel })))
+import { PoweredByForgeSync } from './components/ForgeSyncLogo'
 import { HEROES, LogoMark, Hero, Kpi, Badge, riskTone, statusTone, Modal, Field, Empty, Toasts, type Toast } from './components/ui'
 import {
   Tabs, ProgressBar, ProgressRing, Donut, BarChart, HBars, Timeline, Checklist,
@@ -4417,8 +4418,9 @@ export default function App() {
         }}>
         <div className="p-5 pb-4">
           <div className="flex items-center gap-3">
-            {currentOrg && effectiveAppearance.logoUrl && !safeMode
-              ? <OrgLogo orgName={currentOrg.name} appearance={effectiveAppearance} />
+            {currentOrg
+              ? <OrgLogo orgName={currentOrg.name} appearance={safeMode ? undefined : effectiveAppearance}
+                  logoText={profileFor(currentOrg.id).logoText} />
               : <LogoMark />}
             <div className="min-w-0">
               <div className="text-lg font-black leading-none truncate"
@@ -4427,7 +4429,9 @@ export default function App() {
                 {!safeMode && effectiveAppearance.wordmark?.show && effectiveAppearance.wordmark.text
                   ? effectiveAppearance.wordmark.text : currentOrg?.name ?? 'ForgeSync'}
               </div>
-              <div className="text-[11px] opacity-70 font-bold tracking-wider mt-1">FORGESYNC · CARE OPERATIONS</div>
+              {currentOrg
+                ? <PoweredByForgeSync dark compact className="mt-1.5" />
+                : <div className="text-[11px] opacity-70 font-bold tracking-wider mt-1">CARE OPERATIONS</div>}
             </div>
             <button className="ml-auto lg:hidden p-1.5" onClick={() => setSidebarOpen(false)} aria-label="Close menu"><X size={20} /></button>
           </div>
@@ -4569,12 +4573,15 @@ export default function App() {
           <button className="lg:hidden p-2 -ml-1 shrink-0" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={22} /></button>
           <div className="flex items-center gap-3 min-w-0">
             <span className="inline-flex shrink-0">
-              {currentOrg && effectiveAppearance.logoUrl && !safeMode
-                ? <OrgLogo orgName={currentOrg.name} appearance={effectiveAppearance} size={40} logoText={profileFor(currentOrg.id).logoText} />
+              {currentOrg
+                ? <OrgLogo orgName={currentOrg.name} appearance={safeMode ? undefined : effectiveAppearance} size={40} logoText={profileFor(currentOrg.id).logoText} />
                 : <LogoMark size={40} />}
             </span>
             <div className="min-w-0">
-              <div className="font-extrabold leading-tight truncate">{currentOrg?.name ?? 'ForgeSync'}</div>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-extrabold leading-tight truncate">{currentOrg?.name ?? 'ForgeSync'}</span>
+                {currentOrg && <span className="hidden xl:inline-flex shrink-0 rounded-full border border-white/25 bg-white/10 px-2 py-0.5"><PoweredByForgeSync dark compact /></span>}
+              </div>
               <div className="text-[12px] text-white/75 leading-tight truncate" aria-label="Breadcrumb">
                 {(() => {
                   const def = pageById(page) ?? PAGES.find((d) => d.bespoke === page)
@@ -4699,7 +4706,7 @@ export default function App() {
             <div className="pt-6" dangerouslySetInnerHTML={{ __html: sanitiseHtml(codePreview?.htmlFooter ?? currentCustomCode.htmlFooter) }} />
           )}
           <footer className="text-center text-[13px] py-8" style={{ color: 'var(--muted)' }}>
-            ForgeSync — care operations for Australian providers · Your organisation’s data stays separate from every other organisation
+            {currentOrg ? `${currentOrg.name} · ` : ''}Powered by ForgeSync · Your organisation’s data stays separate from every other organisation
           </footer>
         </main>
       </div>

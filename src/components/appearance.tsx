@@ -29,6 +29,7 @@ import {
 } from '../lib/appearance'
 import { Badge, Field } from './ui'
 import { Avatar } from './widgets'
+import { PoweredByForgeSync } from './ForgeSyncLogo'
 
 const ICONS: Record<string, LucideIcon> = {
   Accessibility, Award, BarChart3, Baby, Bell, BookOpen, Brain, Briefcase,
@@ -947,7 +948,7 @@ export function AppearancePanel({ orgId, orgName, appearance, groups, readOnly, 
                     }}>
                     {preview.wordmark.show ? (preview.wordmark.text || orgName) : orgName}
                   </span>
-                  <span className="block text-[12px] opacity-85">Sign in to ForgeSync</span>
+                  <PoweredByForgeSync dark compact className="mt-1" />
                 </span>
               </div>
             </div>
@@ -1006,6 +1007,7 @@ export function AppearancePanel({ orgId, orgName, appearance, groups, readOnly, 
                 <p className="text-[13px] mt-1" style={{ color: previewDark ? '#cbd5e1' : 'var(--muted)' }}>
                   Organisation card · {preview.density} density · {preview.buttonStyle} buttons
                 </p>
+                <PoweredByForgeSync dark={previewDark} compact className="mt-1.5" />
                 <div className="flex flex-wrap gap-1.5 mt-3">
                   {ROLE_ACCENT_ROLES.filter((r) => preview.roleAccents[r.id]).map((r) => (
                     <span key={r.id} className="badge"

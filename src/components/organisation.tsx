@@ -14,6 +14,7 @@ import { ArrowRight, Building2, CheckCircle2, MapPin, ShieldCheck } from 'lucide
 import { Badge, Field, statusTone } from './ui'
 import { ProgressBar } from './widgets'
 import { OrgLogo } from './appearance'
+import { PoweredByForgeSync } from './ForgeSyncLogo'
 import type { OrgAppearance } from '../lib/appearance'
 
 export type OrgRecord = {
@@ -155,6 +156,7 @@ export function OrgSummaryCard({ org, role, profile, counts, selected, sectorLab
         <div className="min-w-0">
           <div className="font-extrabold truncate">{org.name}</div>
           <div className="text-[13px]" style={muted}>{sectorLabel} · {org.slug}</div>
+          <PoweredByForgeSync compact className="mt-1" />
           {(profile.suburb || profile.state) && (
             <div className="text-[13px] flex items-center gap-1" style={muted}>
               <MapPin size={13} /> {[profile.suburb, profile.state, profile.postcode].filter(Boolean).join(' ')}

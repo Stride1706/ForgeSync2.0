@@ -464,7 +464,7 @@ check('default ForgeSync logo: Base44 URL deployed, local master kept, favicon/m
   && !/forgesync-(logo|icon-)/.test(read('index.html') + read('public/manifest.webmanifest') + read('public/sw.js'))
   && /LOGO_FALLBACK_SRC = '\/icon\.svg'/.test(read('src/components/ForgeSyncLogo.tsx'))
   && /img-src 'self' data: blob: https:/.test(read('public/_worker.js'))
-  && /effectiveAppearance\.logoUrl/.test(app))
+  && /PoweredByForgeSync/.test(app) && /<OrgLogo orgName=\{currentOrg\.name\}/.test(app))
 check('avatar editor: crop/zoom/shape/ring/filter/validation',
   /AvatarStyle/.test(avatarLib27) && /validateAvatarFile/.test(avatarLib27)
   && /zoom/i.test(avatarEditor27) && /ring/i.test(avatarEditor27) && /filter/i.test(avatarEditor27))
@@ -503,9 +503,10 @@ check('intake wizards: buttons set state AND dialogs render in main shell',
   && app.indexOf('{showWorkerIntake &&') > app.indexOf('<Toasts')
   && /<ParticipantIntake key=\{currentOrg\.id\}/.test(app)
   && /<WorkerIntake key=\{currentOrg\.id\}/.test(app))
-check('header logo: ForgeSync LogoMark tile, org logo overrides when set',
-  /currentOrg && effectiveAppearance\.logoUrl && !safeMode\s*\n\s*\? <OrgLogo[^>]*size=\{40\}/.test(app)
-  && /: <LogoMark size=\{40\} \/>/.test(app))
+check('header/sidebar logo: organisation logo or initials lead, ForgeSync powered-by only',
+  (app.match(/<OrgLogo orgName=\{currentOrg\.name\}/g) ?? []).length >= 2
+  && /PoweredByForgeSync/.test(app)
+  && !/FORGESYNC · CARE OPERATIONS/.test(app))
 
 
 // Pricing locked 2026-12-27: no tiers anywhere user-facing.

@@ -147,5 +147,19 @@ for (const [from, to] of aliases) {
 }
 check('App go() resolves aliases', /resolvePageId\(id\)/.test(app))
 
+// Organisation-first branding (2026-12-27): org logo/initials lead in the
+// shell even with no uploaded logo; ForgeSync is a small powered-by mark.
+check('powered-by component exists with ForgeSync logo',
+  /export function PoweredByForgeSync/.test(read('src/components/ForgeSyncLogo.tsx')) &&
+  /Powered by <span[^>]*>ForgeSync<\/span>/.test(read('src/components/ForgeSyncLogo.tsx')))
+check('shell leads with organisation logo/initials, not ForgeSync tile',
+  (app.match(/<OrgLogo orgName=\{currentOrg\.name\}/g) ?? []).length >= 2 &&
+  !/FORGESYNC · CARE OPERATIONS/.test(app))
+check('powered-by mark in sidebar, header, studio, appearance and org cards',
+  /PoweredByForgeSync dark compact className="mt-1\.5"/.test(app) &&
+  /PoweredByForgeSync/.test(read('src/pages/AddAll.tsx')) &&
+  /PoweredByForgeSync/.test(read('src/components/appearance.tsx')) &&
+  /PoweredByForgeSync/.test(read('src/components/organisation.tsx')))
+
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)

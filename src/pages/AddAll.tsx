@@ -19,7 +19,8 @@ import {
   MODULE_CATALOGUE, WIDGET_CATALOGUE, TERMINOLOGY_KEYS, PERMISSION_ACTIONS,
   CUSTOM_ROLES, type OrgCustomisation, type ShiftLike,
 } from '../lib/addAll'
-import { AppearancePanel, GroupIcon } from '../components/appearance'
+import { AppearancePanel, GroupIcon, OrgLogo } from '../components/appearance'
+import { PoweredByForgeSync } from '../components/ForgeSyncLogo'
 import {
   demoParticipants, demoWorkers, demoCredentials, demoGoals, demoRisks,
   demoDocuments, demoMessages, demoInvoices,
@@ -1429,7 +1430,7 @@ export function CustomisationStudioPage(ctx: AddCtx) {
   return (
     <div className="space-y-5">
       <Head ctx={ctx} title="Customisation Studio"
-        sub="Make ForgeSync yours — per organisation. Branding, words, modules, dashboards, templates, rules and permissions apply only to your tenant; other organisations keep their own. Owner / Org Admin only." />
+        sub="Your organisation front and centre, powered by ForgeSync. Branding, words, modules, dashboards, templates, rules and permissions apply only to your tenant; other organisations keep their own. Owner / Org Admin only." />
       {readOnly && (
         <div className="card p-4 text-sm font-semibold" role="alert" style={{ borderColor: '#f59e0b' }}>
           You can preview customisation, but only the organisation owner / Org Admin can save changes. Your role: {roleLabel(ctx.role || 'member')}.
@@ -1473,15 +1474,16 @@ export function CustomisationStudioPage(ctx: AddCtx) {
                 </select></label>
             </div>
             <button className="btn-ghost mt-4" onClick={() => setTab('Appearance')}><Palette size={15} /> Open Appearance — colours, symbols, logo</button>
-            <p className="text-xs mt-3" style={muted}>Colours, section symbols and logo upload live in the Appearance tab — one place, one save button. This tab is name, tagline, theme and corner style.</p>
+            <p className="text-xs mt-3" style={muted}>Your logo and name lead everywhere; ForgeSync stays as a small “Powered by ForgeSync” mark. Colours, symbols and logo upload live in Appearance — one place, one save button.</p>
           </div>
           <div>
             <div className="text-[12px] font-black tracking-widest mb-2" style={muted}>LIVE PREVIEW</div>
             <div className="rounded-[24px] text-white p-6" style={{ background: `linear-gradient(120deg,${ctx.appearance?.sidebarFrom ?? custom.primary},${ctx.appearance?.accent ?? custom.accent})`, boxShadow: '0 18px 40px rgba(15,42,90,.22)' }}>
               <div className="flex items-center gap-3">
-                <span className="w-12 h-12 rounded-2xl flex items-center justify-center font-black text-lg" style={{ background: 'rgba(255,255,255,.2)' }}>{custom.logoText || 'FS'}</span>
-                <div><div className="text-xl font-black leading-none">{custom.displayName}</div>
-                  <div className="text-[13px] text-white/80 mt-1">{custom.tagline}</div></div>
+<OrgLogo orgName={custom.displayName || ctx.orgName || 'Organisation'} appearance={ctx.appearance} size={52} logoText={custom.logoText} />
+                <div className="min-w-0"><div className="text-xl font-black leading-none truncate">{custom.displayName}</div>
+                  <div className="text-[13px] text-white/80 mt-1">{custom.tagline}</div>
+                  <PoweredByForgeSync dark compact className="mt-2" /></div>
               </div>
               <div className="grid grid-cols-3 gap-3 mt-5">
                 {[['Shifts today', '12'], ['Cover needed', '2'], ['Alerts', '3']].map(([l, v]) => (
