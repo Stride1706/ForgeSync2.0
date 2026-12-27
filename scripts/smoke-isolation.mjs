@@ -532,6 +532,23 @@ check('pricing: calculator UI + setup includes + no GST wording',
   && /SETUP_INCLUDES/.test(pricingSrc) && /No GST added/.test(pricingSrc)
   && !/\+ GST|plus GST/i.test(['src/lib/billing.ts','src/pages/Billing.tsx','src/App.tsx'].map(read).join('\n')))
 
+// Forge hero redesign 2026-12-27: in-flow cards, wrapping chips, no floaters.
+const heroCss = read('src/index.css')
+check('hero: no floating chips/marquee/parallax left in App or CSS',
+  !/auth-chip|auth-marquee|heroParallax|floatChips/.test(app + heroCss))
+check('hero: status cards in flow, labelled illustrative, sectors wrap fully',
+  /auth-status-grid/.test(app) && /Example live updates/.test(app) && /illustrative/.test(app)
+  && /'NDIS', 'Aged Care', 'Home Care', 'Mental Health', 'Youth', 'Family'/.test(app)
+  && /\.auth-sectors\{[^}]*overflow:visible/.test(heroCss)
+  && /\.auth-status-grid\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/.test(heroCss))
+check('hero: forge motif + pricing teaser + reduced motion + 16px inputs',
+  /auth-gear/.test(app) && /auth-path/.test(app) && /YOUR PATHWAY TO SUCCESS/.test(app)
+  && /\$499 founding setup · \$300\/month per 10 workers/.test(app)
+  && /prefers-reduced-motion:reduce/.test(heroCss) && /\.auth-input\{font-size:16px\}/.test(heroCss))
+check('hero: login/signup/invite flows untouched (tabs, invite, demo, pricing toggle)',
+  /inviteToken/.test(app) && /authMode === 'signup'/.test(app) && /openLiveDream/.test(app)
+  && /setShowPricing/.test(app) && /handleAuth/.test(app))
+
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)

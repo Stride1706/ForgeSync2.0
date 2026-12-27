@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import {
   LayoutDashboard, CalendarClock, Bell, MessageSquare, Users, UserRound, BadgeCheck,
@@ -4001,23 +4001,15 @@ export default function App() {
       : authMode === 'forgot'
         ? 'Enter your account email and we will send you a secure reset link.'
         : 'Sign in to your organisation. You only ever see the organisations the owner approved you for, with the role they assigned.'
-    // Gentle pointer parallax for the hero's floating badges only.
-    // Transform-only, and fully off for reduced-motion users; the login
-    // card and form never move.
-    const heroParallax = (e: ReactPointerEvent<HTMLElement>) => {
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-      const r = e.currentTarget.getBoundingClientRect()
-      const x = ((e.clientX - r.left) / r.width - 0.5).toFixed(3)
-      const y = ((e.clientY - r.top) / r.height - 0.5).toFixed(3)
-      e.currentTarget.style.setProperty('--px', x)
-      e.currentTarget.style.setProperty('--py', y)
-    }
-    const floatChips = [
-      { icon: CalendarClock, label: 'Shift covered', sub: 'Roster optimiser', cls: 'auth-chip-1', depth: 14 },
-      { icon: BadgeCheck, label: 'Credentials current', sub: 'Expiry alerts on', cls: 'auth-chip-2', depth: 22 },
-      { icon: HeartHandshake, label: 'Care plan shared', sub: 'Family portal', cls: 'auth-chip-3', depth: 10 },
-      { icon: ShieldCheck, label: 'Incident triaged', sub: 'Reportable check', cls: 'auth-chip-4', depth: 18 },
+    // Example status cards render in normal flow (never floating over
+    // copy) and are labelled illustrative — no live data signed out.
+    const statusCards = [
+      { icon: CalendarClock, label: 'Shift covered', sub: 'Roster optimiser' },
+      { icon: BadgeCheck, label: 'Credentials current', sub: 'Expiry alerts on' },
+      { icon: HeartHandshake, label: 'Care plan shared', sub: 'Family portal' },
+      { icon: ShieldCheck, label: 'Incident triaged', sub: 'Reportable check' },
     ]
+    const sectors = ['NDIS', 'Aged Care', 'Home Care', 'Mental Health', 'Youth', 'Family']
     return (
       <div className="auth-page">
         <a className="skip-link" href="#auth-card">Skip to sign in</a>
@@ -4045,49 +4037,54 @@ export default function App() {
         </header>
 
         <main className="auth-main">
-          <section className="auth-hero auth-rise" aria-labelledby="auth-hero-title"
-            onPointerMove={heroParallax}
-            onPointerLeave={(e) => { e.currentTarget.style.setProperty('--px', '0'); e.currentTarget.style.setProperty('--py', '0') }}>
+          <section className="auth-hero auth-rise" aria-labelledby="auth-hero-title">
             <div className="auth-aurora" aria-hidden><span /><span /><span /></div>
-            {floatChips.map(({ icon: Icon, label, sub, cls, depth }) => (
-              <div key={label} className={`auth-chip ${cls}`} aria-hidden
-                style={{ transform: `translate3d(calc(var(--px, 0) * ${depth}px), calc(var(--py, 0) * ${depth}px), 0)` }}>
-                <span className="auth-chip-inner">
-                  <span className="auth-chip-icon"><Icon size={16} aria-hidden /></span>
-                  <span><strong>{label}</strong><span>{sub}</span></span>
-                </span>
+            <svg className="auth-gear" viewBox="0 0 200 200" aria-hidden focusable="false">
+              <circle cx="100" cy="100" r="72" fill="none" stroke="rgba(251,191,36,.5)" strokeWidth="26" strokeDasharray="18 14" />
+              <circle cx="100" cy="100" r="52" fill="none" stroke="rgba(255,255,255,.35)" strokeWidth="3" />
+            </svg>
+            <div className="auth-hero-brand">
+              <LogoMark size={54} />
+              <div className="min-w-0">
+                <div className="auth-wordmark">ForgeSync</div>
+                <div className="auth-tagline">YOUR PATHWAY TO SUCCESS</div>
               </div>
-            ))}
+            </div>
             <span className="badge auth-eyebrow"><Sparkles size={14} aria-hidden /> Built for Australian care providers</span>
-            <h1 id="auth-hero-title">Care operations,<br />forged properly.</h1>
+            <h1 id="auth-hero-title">Care operations,<br /><span className="auth-gold">forged properly.</span></h1>
             <p className="auth-hero-sub">
               Rostering, participants, support workers, care plans, incidents, medication,
-              compliance, training, claiming and reporting — one secure, role-based system
-              for NDIS, aged care, home care, mental health, youth and family services.
+              compliance, training, claiming and reporting — one secure, role-based system.
             </p>
+            <svg className="auth-path" viewBox="0 0 560 44" preserveAspectRatio="none" aria-hidden focusable="false">
+              <path d="M4 34 C 120 6, 210 40, 320 18 S 480 8, 556 26" fill="none" stroke="#f59e0b" strokeWidth="13" strokeLinecap="round" strokeDasharray="20 7" opacity=".9" />
+              <path d="M4 34 C 120 6, 210 40, 320 18 S 480 8, 556 26" fill="none" stroke="#fde68a" strokeWidth="3" strokeLinecap="round" strokeDasharray="20 7" />
+            </svg>
+            <p className="auth-status-caption">Example live updates <span>· illustrative</span></p>
+            <ul className="auth-status-grid" aria-label="Example live updates, illustrative only">
+              {statusCards.map(({ icon: Icon, label, sub }) => (
+                <li key={label} className="auth-status-card">
+                  <span className="auth-status-icon"><Icon size={17} aria-hidden /></span>
+                  <span className="min-w-0"><strong>{label}</strong><span>{sub}</span></span>
+                  <span className="auth-status-dot" aria-hidden />
+                </li>
+              ))}
+            </ul>
             <ul className="auth-points">
               {[
-                ['Owner-approved access', 'Nobody joins by signing up. Owners invite or approve every person and assign their role.'],
-                ['Strict multi-tenancy', 'Each organisation sees only its own data. Support workers see only their assigned shifts and people.'],
-                ['Safety built in', 'First Aid Hub, medication reference, incident triage and credential-expiry alerts on every shift.'],
-              ].map(([title, body]) => (
+                { icon: KeyRound, title: 'Owner-approved access', body: 'Nobody joins by signing up. Owners invite or approve every person and assign their role.' },
+                { icon: Building2, title: 'Strict multi-tenancy', body: 'Each organisation sees only its own data. Support workers see only their assigned shifts and people.' },
+                { icon: ShieldCheck, title: 'Safety built in', body: 'First Aid Hub, medication reference, incident triage and credential-expiry alerts on every shift.' },
+              ].map(({ icon: Icon, title, body }) => (
                 <li key={title}>
-                  <span className="auth-point-icon"><ShieldCheck size={18} aria-hidden /></span>
+                  <span className="auth-point-icon"><Icon size={18} aria-hidden /></span>
                   <span><strong>{title}</strong><span>{body}</span></span>
                 </li>
               ))}
             </ul>
-            <div className="auth-sectors" aria-label="Sectors: NDIS, Aged Care, Home Care, Mental Health, Youth, Family Services">
-              <div className="auth-marquee" aria-hidden>
-                {[0, 1].map((copy) => (
-                  <span key={copy} className="auth-marquee-set">
-                    {['NDIS', 'Aged Care', 'Home Care', 'Mental Health', 'Youth', 'Family Services'].map((t) => (
-                      <span key={t} className="badge auth-sector">{t}</span>
-                    ))}
-                  </span>
-                ))}
-              </div>
-            </div>
+            <ul className="auth-sectors" aria-label="Sectors ForgeSync supports">
+              {sectors.map((t) => <li key={t} className="badge auth-sector">{t}</li>)}
+            </ul>
             <ol className="auth-steps" aria-label="How access works">
               {[
                 ['1', 'Create your account', 'Your login only — no data access yet.'],
@@ -4098,6 +4095,16 @@ export default function App() {
                   <span><strong>{title}</strong><span>{body}</span></span></li>
               ))}
             </ol>
+            <div className="auth-hero-pricing">
+              <div className="min-w-0">
+                <strong>$499 founding setup · $300/month per 10 workers</strong>
+                <span>Every feature included, no tiers. 14-day trial, AUD, no GST added.</span>
+              </div>
+              <button type="button" className="btn-white auth-touch" aria-expanded={showPricing}
+                onClick={() => setShowPricing((v) => !v)}>
+                {showPricing ? 'Hide pricing' : 'View pricing'}
+              </button>
+            </div>
           </section>
 
           <section id="auth-card" className="auth-card auth-rise auth-rise-late" aria-labelledby="auth-title">
@@ -4190,16 +4197,6 @@ export default function App() {
               Explore the general demo instead
             </button>
 
-            <div className="auth-pricing-teaser">
-              <div>
-                <strong>$499 founding setup, then $300/month per 10 workers</strong>
-                <span>Every feature included, no tiers. 14-day trial, AUD, no GST added.</span>
-              </div>
-              <button type="button" className="btn-ghost auth-touch" aria-expanded={showPricing}
-                onClick={() => setShowPricing((v) => !v)}>
-                {showPricing ? 'Hide pricing' : 'View pricing'}
-              </button>
-            </div>
             <p className="auth-secure">
               <ShieldCheck size={15} aria-hidden /> Secure sign-in · owner-approved access ·
               your organisation’s data stays separate from every other organisation.
