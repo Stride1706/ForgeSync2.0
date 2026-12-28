@@ -202,6 +202,7 @@ do $$ begin
     alter table public.integration_connections add constraint integration_connections_id_org_key unique (id, organisation_id);
   end if;
 end $$;
+drop policy if exists integration_connections_write on public.integration_connections;
 comment on column public.integration_connections.token_ref is
   'Opaque reference to a server-side vault entry. OAuth tokens are NEVER stored in this table or readable by the browser.';
 
