@@ -5,7 +5,7 @@ import {
 import { Dialogue } from '../components/widgets'
 import {
   GRACE_DAYS, PRICING, PRICING_FEATURES, SETUP_INCLUDES, STRIPE_PRICE_ENV, TRIAL_DAYS,
-  aud, blocksForWorkers, centsAud, monthlyForWorkers, setupFeeAud, subscriptionAccess,
+  aud, blocksForWorkers, centsAud, hasBlockingSubscription, monthlyForWorkers, setupFeeAud, subscriptionAccess,
   type BillingStatusResponse, type RevenueSummary, type SetupTier,
 } from '../lib/billing'
 
@@ -42,13 +42,16 @@ async function billingApi<T>(path: string, token: string | undefined, init?: Req
 }
 
 export function PricingCalculator({
-  connected, busy, onChoose, initialWorkers = 10,
+  connected, busy, onChoose, initialWorkers = 10, subscriptionStatus,
 }: {
   connected: boolean
   busy: string
   onChoose?: (workers: number, setupTier: SetupTier) => void
   initialWorkers?: number
+  subscriptionStatus?: string | null
 }) {
+  const blocked = subscriptionStatus === 'trialing' || subscriptionStatus === 'active'
+    || subscriptionStatus === 'past_due' || subscriptionStatus === 'unpaid'
   const [workers, setWorkers] = useState(initialWorkers)
   const [setupTier, setSetupTier] = useState<SetupTier>('founding')
   const blocks = blocksForWorkers(workers)
@@ -111,8 +114,8 @@ export function PricingCalculator({
         <div className="rounded-2xl p-4 mt-4 text-sm space-y-1" style={{ background: 'var(--surface-2)' }}
           aria-live="polite">
           <div>{workers} active workers = <b>{blocks} block{blocks === 1 ? '' : 's'} of {PRICING.workersPerBlock}</b></div>
-          <div>Monthly: <b>{aud(monthly)} AUD/month</b>{workers === 0 ? ' — nothing until your first worker is active' : ''}</div>
-          <div>First payment (setup + first month): <b>{aud(setup + monthly)} AUD</b></div>
+          <div>Due today: <b>{aud(setup)} AUD setup only</b></div>
+          <div>Then after the {TRIAL_DAYS}-day trial: <b>{aud(monthly)} AUD/month</b>{workers === 0 ? ' — nothing until your first worker is active' : ''}</div>
         </div>
         <ul className="space-y-2 text-sm mt-4 flex-1">
           {PRICING_FEATURES.map((f) => (
@@ -123,13 +126,14 @@ export function PricingCalculator({
         </ul>
         {onChoose && (
           <button type="button" className="btn-primary w-full mt-5"
-            disabled={!connected || busy === 'checkout' || workers < 1}
+            disabled={!connected || blocked || busy === 'checkout' || workers < 1}
             onClick={() => onChoose(workers, setupTier)}>
             <CreditCard size={17} />
             {!connected ? 'Billing not yet connected'
-              : busy === 'checkout' ? 'Opening Stripe Checkout…'
-                : workers < 1 ? 'Add at least 1 active worker'
-                  : `Start ${TRIAL_DAYS}-day trial — ${aud(monthly)}/month`}
+              : blocked ? `Subscription already ${subscriptionStatus === 'trialing' ? 'trialing' : subscriptionStatus?.replace('_', ' ')} — manage it in the Stripe portal`
+                : busy === 'checkout' ? 'Opening Stripe Checkout…'
+                  : workers < 1 ? 'Add at least 1 active worker'
+                    : `Start ${TRIAL_DAYS}-day trial — ${aud(setup)} due today, then ${aud(monthly)}/month`}
           </button>
         )}
       </section>
@@ -143,11 +147,12 @@ export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
   // answers (or if it fails) we show the not-connected copy — never a
   // trial/checkout promise we cannot honour.
   const [connected, setConnected] = useState<boolean | null>(null)
+  const [testMode, setTestMode] = useState(false)
   useEffect(() => {
     let live = true
     fetch('/api/status')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (live) setConnected(!!d?.features?.billing) })
+      .then((d) => { if (live) { setConnected(!!d?.features?.billing); setTestMode(!!d?.features?.billingTestMode) } })
       .catch(() => { if (live) setConnected(false) })
     return () => { live = false }
   }, [])
@@ -170,14 +175,13 @@ export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
           ? { background: '#dcfce7', color: '#15803d' }
           : { background: '#fef3c7', color: '#b45309' }}>
           {connected === null ? 'CHECKING BILLING…'
-            : billingConnected ? '● BILLING CONNECTED' : 'BILLING NOT YET CONNECTED'}
+            : billingConnected ? (testMode ? '● STRIPE TEST MODE CONNECTED' : '● BILLING CONNECTED') : 'BILLING NOT YET CONNECTED'}
         </span>
       </div>
       {!billingConnected && connected !== null && (
         <div className={card} role="note" style={{ borderColor: '#f59e0b' }}>
           <p className="text-sm font-semibold">
-            Billing not yet connected — no payment or trial checkout is available yet;
-            Stripe test mode is next, then live billing only after legal review and payout approval.
+            Billing not yet connected — no payment or trial checkout is available yet.
             Pricing shown for planning, talk to us at forgesync.pro@outlook.com.
           </p>
         </div>
@@ -187,8 +191,8 @@ export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
         <h2 className="font-extrabold flex items-center gap-2"><ShieldCheck size={19} /> How billing works</h2>
         <ul className="text-sm space-y-2 mt-3" style={muted}>
           {billingConnected
-            ? <li>• {TRIAL_DAYS}-day trial through Stripe Checkout. Card details go to Stripe, never ForgeSync.</li>
-            : <li>• Stripe test mode is next; checkout (including any trial) opens only once live billing is connected after legal review — until then there is nothing to pay and no card is taken.</li>}
+            ? <li>• {testMode ? 'Stripe test mode is connected — checkout uses test cards and takes no real payment. Live billing follows legal review and payout approval. ' : ''}Setup fee is due today; the monthly amount starts after the {TRIAL_DAYS}-day trial. Card details go to Stripe, never ForgeSync.</li>
+            : <li>• Checkout (including any trial) opens only once billing is connected — until then there is nothing to pay and no card is taken.</li>}
           <li>• Monthly price is counted in blocks of {PRICING.workersPerBlock} active workers — 1–10 workers is {aud(300)}/month, 11–20 is {aud(600)}/month, and so on.</li>
           <li>• If payment fails, the organisation gets a {GRACE_DAYS}-day grace period, then read-only mode.</li>
           <li>• Safety tools stay available in read-only mode: clock in/out, incident reporting, First Aid Hub and Medication Reference.</li>
@@ -263,7 +267,7 @@ prices: { setupFounding: false, setupStandard: false, per10WorkersMonthly: false
 
   const connected = !!status?.connected
   const sub = status?.subscription ?? null
-  const access = subscriptionAccess(sub)
+  const access = subscriptionAccess(sub, new Date(), connected)
 
   async function checkout(workers: number, setupTier: SetupTier) {
     if (!connected || !ctx.orgId) return
@@ -307,7 +311,7 @@ prices: { setupFounding: false, setupStandard: false, per10WorkersMonthly: false
         <span className="badge" style={connected
           ? { background: '#dcfce7', color: '#15803d' }
           : { background: '#fef3c7', color: '#b45309' }}>
-          {loading ? 'CHECKING STRIPE…' : connected ? '● STRIPE CONNECTED' : 'STRIPE NOT CONNECTED'}
+          {loading ? 'CHECKING STRIPE…' : connected ? (status?.testMode ? '● STRIPE TEST MODE CONNECTED' : '● STRIPE CONNECTED') : 'STRIPE NOT CONNECTED'}
         </span>
       </div>
 
@@ -317,7 +321,7 @@ prices: { setupFounding: false, setupStandard: false, per10WorkersMonthly: false
             <TriangleAlert size={20} color="#d97706" /> Stripe not connected — no charges can be made
           </h2>
           <p className="text-sm mt-2" style={muted}>
-            Billing not yet connected — no payment or trial checkout is available yet;
+            No payment or trial checkout is available yet;
             pricing below is shown for planning. This is a setup screen, not a fake checkout.
             Michael must create/connect the Stripe
             account himself and add the keys through secure Cloudflare secrets — never in chat,
@@ -380,8 +384,8 @@ prices: { setupFounding: false, setupStandard: false, per10WorkersMonthly: false
         </div>
       </section>
 
-      <PricingCalculator connected={connected} busy={busy}
-        onChoose={(workers, setupTier) => setConfirm({ workers, setupTier })} />
+      <PricingCalculator connected={connected} busy={busy} subscriptionStatus={sub?.status}
+        onChoose={(workers, setupTier) => { if (!hasBlockingSubscription(sub)) setConfirm({ workers, setupTier }) }} />
 
       <section className={card} aria-label="Invoices">
         <h2 className="font-extrabold text-lg flex items-center gap-2"><Receipt size={19} /> Invoices</h2>
@@ -474,9 +478,9 @@ prices: { setupFounding: false, setupStandard: false, per10WorkersMonthly: false
         {confirm && (
           <div className="space-y-3 text-sm">
             <p>
-              <b>{ctx.orgName ?? 'This organisation'}</b>: {confirm.setupTier} setup{' '}
-              <b>{aud(setupFeeAud(confirm.setupTier))} AUD once</b>, then a {TRIAL_DAYS}-day trial and{' '}
-              <b>{aud(monthlyForWorkers(confirm.workers))} AUD/month</b> for {confirm.workers} active
+              <b>{ctx.orgName ?? 'This organisation'}</b>: <b>{aud(setupFeeAud(confirm.setupTier))} AUD {confirm.setupTier} setup due today</b>.
+              The {TRIAL_DAYS}-day trial then runs before{' '}
+              <b>{aud(monthlyForWorkers(confirm.workers))} AUD/month</b> starts for {confirm.workers} active
               workers ({blocksForWorkers(confirm.workers)} block{blocksForWorkers(confirm.workers) === 1 ? '' : 's'} of {PRICING.workersPerBlock})
               unless cancelled. No GST added.
             </p>

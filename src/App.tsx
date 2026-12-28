@@ -188,6 +188,16 @@ export default function App() {
     }
     return localStorage.getItem('fs-invite') ?? ''
   })
+  const [billingReturn] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    const billing = params.get('billing')
+    if (!billing) return null
+    const organisationId = params.get('organisation_id') ?? ''
+    const url = new URL(window.location.href)
+    ;['billing', 'organisation_id', 'session_id'].forEach((k) => url.searchParams.delete(k))
+    window.history.replaceState({}, '', url.toString())
+    return { billing, organisationId }
+  })
   const [inviteInfo, setInviteInfo] = useState<InviteInfo | null>(null)
   const [inviteError, setInviteError] = useState('')
   const [inviteBusy, setInviteBusy] = useState(false)
@@ -437,7 +447,7 @@ export default function App() {
     return () => { cancelled = true }
   }, [live, currentOrg?.id, actualRole, session?.access_token])
   const billingSubscription: OrganisationSubscription | null = billing?.subscription ?? null
-  const billingAccess = subscriptionAccess(billing?.connected ? billingSubscription : null)
+  const billingAccess = subscriptionAccess(billing?.connected ? billingSubscription : null, new Date(), !!billing?.connected)
   const billingReadOnly = billingAccess.state === 'read_only'
   const safetyPages = ['my-shifts', 'incidents', 'IncidentDetail', 'first-aid-hub', 'medication-reference', 'dashboard']
   const canWrite = !readOnlyPreview && ['developer', 'org_admin', 'coordinator'].includes(myRole) &&
@@ -536,7 +546,26 @@ export default function App() {
     if (!session) { setMemberships([]); return }
     loadMemberships(session).catch((e) => toast('error', String(e.message ?? e)))
   }, [session, loadMemberships, toast])
-  useEffect(() => { if (currentOrg) localStorage.setItem('fs-org', currentOrg.id) }, [currentOrg])
+  useEffect(() => {
+    if (currentOrg && (!live || memberships.some((m) => m.organisation_id === currentOrg.id))) {
+      localStorage.setItem('fs-org', currentOrg.id)
+    }
+  }, [currentOrg, live, memberships])
+  // Stripe Checkout/portal return: restore the organisation that was
+  // billing (only if this user is still a member) and land on Billing.
+  useEffect(() => {
+    if (!billingReturn || !live || !memberships.length) return
+    const target = memberships.find((m) => m.organisation_id === billingReturn.organisationId
+      && (m.status ?? 'active') === 'active')
+    if (target) { setOrgId(target.organisation_id); localStorage.setItem('fs-org', target.organisation_id) }
+    setPage('Billing')
+    toast(billingReturn.billing === 'cancelled' ? 'error' : 'success',
+      billingReturn.billing === 'success' ? 'Stripe checkout complete — subscription status is shown in Billing.'
+        : billingReturn.billing === 'cancelled' ? 'Stripe checkout cancelled — no subscription was started.'
+          : 'Back from the Stripe customer portal.')
+    // Run once memberships first load after return.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [billingReturn, live, memberships.length])
 
   const loadOrgData = useCallback(async () => {
     if (!sb || !currentOrg || !session) return
@@ -4241,7 +4270,7 @@ export default function App() {
             <div className="auth-hero-pricing">
               <div className="min-w-0">
                 <strong>$499 founding setup · $300/month per 10 workers</strong>
-                <span>Every feature included, no tiers. Prices in AUD, no GST added while not registered; billing is not yet connected (Stripe test mode next), so no payment is taken today.</span>
+                <span>Every feature included, no tiers. Prices in AUD, no GST added while not registered; Stripe test mode is connected and passed, so no real payment is taken today; live billing follows legal review and payout approval. Setup is due at checkout, monthly after the 14-day trial.</span>
               </div>
               <button type="button" className="btn-white auth-touch" aria-expanded={showPricing}
                 onClick={() => setShowPricing((v) => !v)}>
@@ -4371,7 +4400,7 @@ export default function App() {
           <h2 className="text-xl font-black">Questions, answered honestly</h2>
           <div className="grid md:grid-cols-2 gap-4 mt-4 text-sm leading-relaxed">
             {[
-              ['What does it cost?', '$499 founding setup ($999 standard), then $300/month per 10 active workers. Every feature, no tiers. Prices in AUD; no GST added while ForgeSync is not registered for GST. Billing is not yet connected — Stripe test mode is next — so no payment or trial checkout is available today.'],
+              ['What does it cost?', '$499 founding setup ($999 standard), then $300/month per 10 active workers. Every feature, no tiers. Prices in AUD; no GST added while ForgeSync is not registered for GST. Stripe test mode is connected and passed (test cards only, no real payment); live billing follows legal review and payout approval. Setup fee is due at checkout and the monthly amount starts after the 14-day trial.'],
               ['Is my organisation\'s data separate?', 'Yes — owner-approved access, role dashboards and organisation-scoped records. The live support-worker isolation/form/clock test passed 28 Dec 2026. Backup drill and legal review remain gates before real-data onboarding.'],
               ['How many forms and pages?', '1,092 fillable form templates (26 categories × 14 topics × 3 form types) and 179 pages across 11 job-ordered groups — counts from the shipped registry and library.'],
               ['Where is data hosted?', 'Supabase (Sydney region) for database/auth and Cloudflare for hosting. Region packs and starter languages are in; other data regions are roadmap. See Security for current limits.'],

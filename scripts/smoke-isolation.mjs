@@ -588,8 +588,18 @@ check('terms acceptance required on signup + versions recorded',
 check('no trial/checkout advertised while billing not connected',
   /Billing not yet connected/.test(read('src/pages/Billing.tsx'))
   && !/14-day trial, AUD/.test(app)
-  && /billingConnected\s*\n\s*\? <li>• \{TRIAL_DAYS\}-day trial through Stripe Checkout/.test(read('src/pages/Billing.tsx'))
+  && /billingConnected\s*\n\s*\? <li>• \{testMode/.test(read('src/pages/Billing.tsx'))
   && /features\?\.billing|features\.billing/.test(read('src/pages/Billing.tsx')))
+check('billing UI: setup due today, monthly after trial, no duplicate trial, trialing period, return org', (() => {
+  const b = read('src/pages/Billing.tsx'); const lib = read('src/lib/billing.ts'); const w = read('public/_worker.js')
+  return /Due today:/.test(b) && /Then after the \{TRIAL_DAYS\}-day trial/.test(b)
+    && !/First payment \(setup \+ first month\)/.test(b)
+    && /hasBlockingSubscription/.test(b) && /already has a/.test(w) && /409/.test(w)
+    && /label: 'Trialing'/.test(lib) && /current period ends/.test(lib)
+    && /No subscription yet/.test(lib) && /billingTestMode/.test(w)
+    && /organisation_id=\$\{encodeURIComponent\(organisationId\)\}/.test(w)
+    && /billingReturn/.test(app) && /setPage\('Billing'\)/.test(app)
+})())
 check('GST wording single statement, no repetition in calculator',
   (read('src/pages/Billing.tsx').match(/No GST added/g) ?? []).length <= 1
   && /No GST is added while ForgeSync is not registered for GST/.test(read('src/pages/Billing.tsx')))
@@ -620,8 +630,8 @@ check('form count substantiated 26x14x3=1092',
 
 check('public info 2026-12-28: gap/depth/global/OAuth/Stripe/legal factual',
   /migration 0022/i.test(pub('security.html')) && /OAuth-ready/.test(pub('faq.html'))
-  && /not connected/.test(pub('faq.html')) && /official-source/.test(pub('faq.html'))
-  && /Stripe test mode is next/.test(pub('faq.html') + pub('terms.html') + read('index.html'))
+  && /no provider is connected/.test(pub('faq.html')) && /official-source/.test(pub('faq.html'))
+  && /Stripe test mode is connected and passed/.test(pub('faq.html') + pub('terms.html') + read('index.html'))
   && /pending independent Australian legal review/.test(pub('privacy.html') + pub('terms.html'))
   && /preview-only/.test(pub('security.html')) && /No GST is added while/i.test(read('index.html'))
   && /overflow-wrap:anywhere/.test(pub('security.html')))

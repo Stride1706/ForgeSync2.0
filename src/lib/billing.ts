@@ -103,6 +103,7 @@ export interface BillingStatusResponse {
   subscription: OrganisationSubscription | null
   invoices: BillingInvoice[]
   isPlatformOwner?: boolean
+  testMode?: boolean
   setup: string[]
 }
 
@@ -121,25 +122,33 @@ export interface RevenueSummary {
 }
 
 
+export const hasBlockingSubscription = (
+  sub: OrganisationSubscription | null | undefined,
+) => !!sub && ['trialing', 'active', 'past_due', 'unpaid'].includes(sub.status)
+
 export function subscriptionAccess(
   sub: OrganisationSubscription | null | undefined,
   now = new Date(),
+  connected = false,
 ): { state: 'setup' | 'trial' | 'active' | 'grace' | 'read_only'; label: string; detail: string } {
   if (!sub || sub.status === 'none') {
-    return {
+    return connected ? {
+      state: 'setup',
+      label: 'No subscription yet',
+      detail: `Stripe billing is connected. Start below: setup fee due today, then the monthly amount starts after the ${TRIAL_DAYS}-day trial.`,
+    } : {
       state: 'setup',
       label: 'Billing not set up yet',
       detail: 'Billing setup is required before any subscription can start. No charge or checkout is available until billing is connected. Pricing for planning: one-off setup fee, then $300/month per 10 active workers.',
     }
   }
   if (sub.status === 'trialing') {
-    return {
-      state: 'trial',
-      label: 'Trial active',
-      detail: sub.trial_ends_at
-        ? `Trial ends ${new Date(sub.trial_ends_at).toLocaleDateString('en-AU')}.`
-        : 'Your trial is active.',
-    }
+    const fmt = (iso: string) => new Date(iso).toLocaleDateString('en-AU')
+    const parts = [
+      sub.trial_ends_at ? `Trial ends ${fmt(sub.trial_ends_at)}` : 'Your trial is active',
+      sub.current_period_ends_at ? `current period ends ${fmt(sub.current_period_ends_at)}` : '',
+    ].filter(Boolean)
+    return { state: 'trial', label: 'Trialing', detail: `${parts.join(' · ')}.` }
   }
   if (sub.status === 'active') {
     return {

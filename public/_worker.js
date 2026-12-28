@@ -497,7 +497,7 @@ async function handleBillingStatus(request, env, url) {
       isPlatformOwner(cfg, auth.user.id),
     ])
     return json({
-      connected: true, configured: cfg.configured, subscription,
+      connected: true, testMode: cfg.testMode, configured: cfg.configured, subscription,
       invoices: Array.isArray(invoices) ? invoices : [],
       isPlatformOwner: owner, setup: [],
     })
@@ -555,6 +555,12 @@ async function handleBillingCheckout(request, env) {
       customer = Array.isArray(rows) ? rows[0] : { stripe_customer_id: created.id }
     }
     const existing = await getSubscriptionRow(cfg, organisationId)
+    if (existing && ['trialing', 'active', 'past_due', 'unpaid'].includes(existing.status)) {
+      return json({
+        error: `This organisation already has a ${existing.status} subscription. Manage it in the Stripe customer portal instead of starting another trial.`,
+      }, 409)
+    }
+    const trialApplies = !existing?.stripe_subscription_id
     const origin = new URL(request.url).origin
     const session = await stripeApi(cfg, 'checkout/sessions', {
       mode: 'subscription',
@@ -564,14 +570,14 @@ async function handleBillingCheckout(request, env) {
         { price: setupTier === 'standard' ? cfg.prices.setupStandard : cfg.prices.setupFounding, quantity: 1 },
         { price: cfg.prices.per10WorkersMonthly, quantity: blocks },
       ],
-      success_url: `${origin}/?billing=success&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${origin}/?billing=cancelled`,
+      success_url: `${origin}/?billing=success&organisation_id=${encodeURIComponent(organisationId)}&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${origin}/?billing=cancelled&organisation_id=${encodeURIComponent(organisationId)}`,
       allow_promotion_codes: true,
       billing_address_collection: 'auto',
-      metadata: { organisation_id: organisationId, plan: 'per_worker', workers: String(workers), blocks: String(blocks), setup_tier: setupTier },
+      metadata: { organisation_id: organisationId, plan: 'per_worker', workers: String(workers), blocks: String(blocks), setup_tier: setupTier, trial_applies: String(trialApplies) },
       subscription_data: {
-        ...(existing?.stripe_subscription_id ? {} : { trial_period_days: BILLING_TRIAL_DAYS }),
-        metadata: { organisation_id: organisationId, plan: 'per_worker', workers: String(workers), blocks: String(blocks), setup_tier: setupTier },
+        ...(trialApplies ? { trial_period_days: BILLING_TRIAL_DAYS } : {}),
+        metadata: { organisation_id: organisationId, plan: 'per_worker', workers: String(workers), blocks: String(blocks), setup_tier: setupTier, trial_applies: String(trialApplies) },
       },
     }, `forgesync-checkout-${organisationId}-${setupTier}-${blocks}-${crypto.randomUUID()}`)
     return json({ url: session.url })
@@ -597,7 +603,7 @@ async function handleBillingPortal(request, env) {
     const origin = new URL(request.url).origin
     const session = await stripeApi(cfg, 'billing_portal/sessions', {
       customer: customer.stripe_customer_id,
-      return_url: `${origin}/?billing=portal-return`,
+      return_url: `${origin}/?billing=portal-return&organisation_id=${encodeURIComponent(organisationId)}`,
     })
     return json({ url: session.url })
   } catch (e) {
@@ -810,7 +816,10 @@ async function handleBillingWebhook(request, env) {
           billing_interval: 'monthly',
           worker_blocks: Number(object.metadata?.blocks) || null,
           setup_tier: object.metadata?.setup_tier === 'standard' ? 'standard' : 'founding',
-          status: object.payment_status === 'paid' ? 'active' : 'trialing',
+          // Setup fee paid today does not end the trial: monthly billing
+          // starts after trial_period_days, so keep trialing until Stripe's
+          // subscription event says otherwise.
+          status: object.metadata?.trial_applies === 'false' && object.payment_status === 'paid' ? 'active' : 'trialing',
           stripe_customer_id: object.customer,
           stripe_subscription_id: object.subscription || null,
         })
@@ -1711,6 +1720,7 @@ async function handleStatus(env) {
       // True only when Supabase service env is set AND ai_org_quotas answers.
       aiQuota: { configured: quotaEnforcement, quotaEnforcement },
       billing: billing.connected,
+      billingTestMode: billing.connected && billing.testMode,
       push: { configured: push.configured, senderReady: push.senderReady },
       integrations: {
         // OAuth-ready framework; connected only after server callback +
