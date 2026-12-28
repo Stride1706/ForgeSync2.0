@@ -2558,7 +2558,7 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
   const statusOptions = expansion.fields.find((f) => f.key === statusField || f.key === 'status')?.options
   const stagePatch = (stage: string): Record<string, any> => {
     const patch: Record<string, any> = { workflow_stage: stage }
-    if (!statusOptions || statusOptions.includes(stage)) patch[statusField] = stage
+    if (statusOptions?.includes(stage)) patch[statusField] = stage
     return patch
   }
   const applyRowPatch = (o: PageOverlay, r: Row, patch: Record<string, any>) => {
@@ -2599,10 +2599,11 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
     if (liveActive && expansion.liveTable && expansion.liveInsertFields?.length) {
       const insert: Record<string, any> = {}
       expansion.liveInsertFields.forEach((k) => { if (built[k] !== undefined) insert[k] = built[k] })
+      if (statusOptions && insert[statusField] !== undefined && !statusOptions.includes(String(insert[statusField]))) delete insert[statusField]
       if (expansion.liveTitleField) insert[expansion.liveTitleField] = built[expansion.liveTitleField] ?? title
       if (expansion.liveTable !== 'organisations') insert.organisation_id = orgId
       if (stage && expansion.liveInsertFields.includes(statusField) && insert[statusField] === undefined &&
-          (!statusOptions || statusOptions.includes(stage)))
+          (statusOptions?.includes(stage)))
         insert[statusField] = stage
       const { row: inserted, error } = await insertLiveRow(expansion.liveTable, insert, orgId)
       if (!error) {
