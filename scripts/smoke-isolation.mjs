@@ -207,9 +207,13 @@ check('layout boards on dashboard/org management/selector',
 
 // Depth pass
 const expansionSrc = read('src/lib/pageExpansion.ts')
-check('depth fields on every page (owner/review/next action/evidence/sector)',
-  /DEPTH_FIELDS/.test(expansionSrc) && /sector_context/.test(expansionSrc) && /next_action/.test(expansionSrc))
-check('group depth checklists present', /GROUP_DEPTH/.test(expansionSrc))
+check('no generic depth fields/checklists auto-added (2026-12-28 dedupe)',
+  !/DEPTH_FIELDS|GROUP_DEPTH/.test(expansionSrc))
+const genericSrc = read('src/pages/GenericPage.tsx')
+const appSrc2 = read('src/App.tsx')
+check('no generic how-to/checklist filler panels',
+  !/Getting started checklist|What \$\{ctx\.def\.label\} covers|Insights & recommendations/.test(genericSrc)
+  && !/Quick Actions/.test(appSrc2))
 
 // Appearance: colours, group symbols, logo/photos
 const appearanceLib = read('src/lib/appearance.ts')

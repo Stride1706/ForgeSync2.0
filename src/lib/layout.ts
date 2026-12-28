@@ -48,12 +48,9 @@ export const WIDGET_LIBRARY: WidgetDef[] = [
   { kind: 'completeness', label: 'Setup completeness meter', description: 'Organisation setup progress', roles: COORD },
 ]
 
-export const defaultLayout = (): LayoutWidget[] => [
-  { uid: 'w-participants', kind: 'stat-participants', width: 'half' },
-  { uid: 'w-shifts', kind: 'stat-shifts', width: 'half' },
-  { uid: 'w-incidents', kind: 'list-incidents', width: 'full' },
-  { uid: 'w-actions', kind: 'quick-actions', width: 'full' },
-]
+// Default board is empty: the dashboard already shows stats, incidents and
+// quick actions once. Admins can add widgets deliberately in Layout Builder.
+export const defaultLayout = (): LayoutWidget[] => []
 
 export function layoutsFromSettings(settings: unknown): OrgLayouts {
   if (!settings || typeof settings !== 'object') return {}

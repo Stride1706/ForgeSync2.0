@@ -1852,19 +1852,10 @@ export function expansionFor(def: {
     ...(module.liveInsertFields ?? []),
     ...(idPatch?.liveInsertFields ?? []),
   ])
-  // Depth pass (2026-12-23): every page gets accountable-owner, review,
-  // next-action, evidence and sector-context fields on top of its domain
-  // fields, so no area is a shallow title/status list. Sector context keeps
-  // shared components from hard-coding NDIS-only assumptions.
-  const DEPTH_FIELDS: ExpansionField[] = [
-    tx('owner', 'Accountable owner', { placeholder: 'Named person responsible for the next step' }),
-    dt('review_date', 'Review / due date', { help: 'Drives compliance-due and expiry strips.' }),
-    ta('next_action', 'Next action', { placeholder: 'What happens next, by whom, by when…' }),
-    tx('evidence_link', 'Evidence / document link', { placeholder: 'Where the evidence lives (document vault reference)' }),
-    sel('sector_context', 'Sector context', SECTORS, { help: 'Terminology and workflow adapt to the organisation sector.' }),
-    ta('notes', 'Notes / comments', { placeholder: 'Dated notes stay with this record and this organisation.' }),
-  ]
-  const fields = mergeFields(patchFields, [...module.fields, ...DEPTH_FIELDS], protect)
+  // Domain fields only. Generic owner/review/next-action/evidence/sector/
+  // notes fields are NOT auto-added to every record; modules that genuinely
+  // need them define them explicitly.
+  const fields = mergeFields(patchFields, module.fields, protect)
 
   const workflow =
     patches.find((p) => p.workflow)?.workflow ??
@@ -1875,26 +1866,14 @@ export function expansionFor(def: {
     : def.kind === 'chart' ? ['Date range and filters stated on every export']
     : def.kind === 'dashboard' ? ['Exceptions have owners, not just red numbers']
     : []
-  const GROUP_DEPTH: Record<string, string> = {
-    People: 'Consent, contacts and communication needs current for every person',
-    Operations: 'Roster, cover and fatigue/award warnings checked (indicative) before publishing',
-    'Safety & Compliance': 'Incident → follow-up → corrective action → close, with evidence',
-    'Money & Funding': 'Plan budget, utilisation and claim/invoice matching reconciled',
-    'Learning & Training': 'Training matrix and credential expiry reviewed monthly',
-    'Communication & Documents': 'Versions, acknowledgement and read receipts tracked (labelled where demo)',
-    'Forge AI': 'AI context scoped to this organisation and your role; outputs human-approved',
-    Administration: 'Roles, permissions and audit trail reviewed; changes change-logged',
-    'Developer Tools': 'Code/layout changes versioned, audited and reversible via safe mode',
-    Home: 'Exceptions drill through to the filtered list that owns them',
-    Today: 'Shift → clock → timesheet → approval chain checked end to end',
-  }
+  // Checklist only from explicit domain patches/modules (compliance,
+  // safety, claiming, onboarding). Feature lists and group slogans are not
+  // checklists and are no longer turned into tick-boxes.
   const checklist = dedupe([
     ...patches.flatMap((p) => p.checklist ?? []),
-    ...(def.group && GROUP_DEPTH[def.group] ? [GROUP_DEPTH[def.group]] : []),
     ...module.checklist,
-    ...(def.features ?? []),
     ...kindChecklist,
-  ]).slice(0, 12)
+  ]).slice(0, 8)
 
   const insights = dedupe([
     ...patches.flatMap((p) => p.insights ?? []),

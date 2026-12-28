@@ -420,12 +420,13 @@ export function ExpansionPanel({ def, orgId, orgName, demo, role, readOnly, onNa
   const chip = 'badge'
 
   return (
-    <section aria-label={`${def.label} expansion panel`} className="mt-5 space-y-5"
+    <details aria-label={`${def.label} module tools`} className="card mt-5 p-5"
       onKeyDown={(e) => {
         if (e.altKey && e.key.toLowerCase() === 'e') { e.preventDefault(); exportCsv() }
         if (e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); noteRef.current?.focus() }
       }}>
-      {/* Header + readiness */}
+      <summary className="cursor-pointer font-extrabold">{def.label} — module tools (workflow & handover)</summary>
+      <div className="mt-5 space-y-5">
       <div className="card card-top p-5 sm:p-6">
         <div className="flex flex-wrap items-center gap-4">
           <div className="min-w-0 flex-1 basis-64">
@@ -435,7 +436,7 @@ export function ExpansionPanel({ def, orgId, orgName, demo, role, readOnly, onNa
               {readOnly && <span className={chip} style={{ background: '#fee2e2', color: '#991b1b' }}>Read-only preview</span>}
             </div>
             <p className="mt-1 text-sm break-words" style={{ color: 'var(--muted)' }}>
-              {def.blurb ?? 'Workflow, checklist, handover and insights for this module.'}
+              {'Workflow tracker and handover notes for this module.'}
             </p>
             <div className="mt-3 flex flex-wrap gap-2 text-[12px] font-semibold" style={{ color: 'var(--muted)' }}>
               {[def.group, def.kind, def.dataset ? `Data: ${def.dataset}` : null, orgName, role ? `Role: ${role.replace(/_/g, ' ')}` : null]
@@ -465,7 +466,7 @@ export function ExpansionPanel({ def, orgId, orgName, demo, role, readOnly, onNa
           <div className="flex shrink-0 flex-col items-center gap-1">
             <ProgressRing value={readiness} size={112} label="Panel readiness" tone={readiness >= 75 ? 'green' : readiness >= 40 ? 'blue' : 'amber'} />
             <div className="text-center text-[12px] font-semibold" style={{ color: 'var(--muted)' }}>
-              Checklist {doneCount}/{features.length} · Stage {Math.min(state.stage + 1, stages.length)}/{stages.length}
+              Stage {Math.min(state.stage + 1, stages.length)}/{stages.length}
               <br />{state.notes.length} note{state.notes.length === 1 ? '' : 's'} · {state.attachments.length} attachment{state.attachments.length === 1 ? '' : 's'}
             </div>
           </div>
@@ -535,34 +536,6 @@ export function ExpansionPanel({ def, orgId, orgName, demo, role, readOnly, onNa
           </div>
         </InfoCard>
 
-        {/* Categorised checklist */}
-        <InfoCard title="Module checklist" icon={ListChecks}
-          action={<span className={chip} style={{ background: '#dcfce7', color: '#15803d' }}>{doneCount}/{features.length} in use</span>}>
-          <ProgressBar value={checklistPct} tone="green" label="Capabilities your team uses" showLabel />
-          <p className="mt-2 text-[13px]" style={{ color: 'var(--muted)' }}>
-            Tick what your team actually uses — ticking records adoption on this device, it does not
-            switch a feature on. Anything without a live record source is roadmap/preview.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" className={`btn-ghost ${btn}`} disabled={readOnly} onClick={() => bulkChecklist(true)}>
-              <CheckCheck size={16} /> Tick all
-            </button>
-            <button type="button" className={`btn-ghost ${btn}`} disabled={readOnly} onClick={() => bulkChecklist(false)}>
-              <RotateCcw size={16} /> Reset checklist
-            </button>
-          </div>
-          <div className="[&_label]:min-h-[44px]">
-            {categories.map(([cat, items]) => (
-              <div key={cat} className="mt-4">
-                <h3 className="text-[12px] font-extrabold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
-                  {cat} · {items.filter((i) => i.done).length}/{items.length}
-                </h3>
-                <Checklist items={items} onToggle={readOnly ? undefined : toggleFeature} />
-              </div>
-            ))}
-          </div>
-          {readOnly && <p className="mt-2 text-[13px] font-semibold" style={{ color: 'var(--muted)' }}>Read-only preview — checklist cannot be changed.</p>}
-        </InfoCard>
       </div>
 
       <div className="grid gap-5 xl:grid-cols-2">
@@ -656,7 +629,7 @@ export function ExpansionPanel({ def, orgId, orgName, demo, role, readOnly, onNa
 
           <InfoCard title="Panel activity" icon={Activity}>
             {state.activity.length === 0
-              ? <p className="text-sm" style={{ color: 'var(--muted)' }}>Actions in this panel (stage moves, ticks, notes, exports) will be logged here on this device.</p>
+              ? <p className="text-sm" style={{ color: 'var(--muted)' }}>Actions in this panel (stage moves, notes, exports) will be logged here on this device.</p>
               : (
                 <ul className="space-y-2">
                   {state.activity.slice(0, 8).map((a) => (
@@ -670,55 +643,7 @@ export function ExpansionPanel({ def, orgId, orgName, demo, role, readOnly, onNa
           </InfoCard>
         </div>
       </div>
-
-      {/* Insights */}
-      <InfoCard title={`Insights & next steps for ${def.label}`} icon={Lightbulb}
-        action={<span className={chip} style={{ background: '#ede9fe', color: '#6d28d9' }}><Sparkles size={11} /> {insights.length} tailored</span>}>
-        <ul className="grid gap-3 md:grid-cols-2">
-          {insights.map((text, i) => (
-            <li key={i} className="flex gap-3 rounded-2xl p-4" style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-              <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold"
-                style={{ background: '#ede9fe', color: '#6d28d9' }}>{i + 1}</span>
-              <span className="min-w-0 break-words text-sm font-medium">{text}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-3 flex items-center gap-2 text-[13px]" style={{ color: 'var(--muted)' }}>
-          <ShieldCheck size={15} aria-hidden />
-          Suggestions are generated on this device from this module’s group, features and your panel progress — no data leaves the browser.
-        </p>
-      </InfoCard>
-
-      {/* Related modules */}
-      <InfoCard title="Related modules" icon={Link2}
-        action={<span className={chip} style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--muted)' }}>{def.group ?? 'Same group'}</span>}>
-        {related.length === 0
-          ? <EmptyState icon={Gauge} title="No related modules for your role"
-              sub="Other modules in this group are outside your role, so they are not shown here. Head back to your home dashboard for your next step."
-              cta={{ label: 'Go to my dashboard', onClick: () => onNavigate('dashboard') }} />
-          : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {related.map((p) => {
-                const Icon = p.icon
-                return (
-                  <button key={p.id} type="button" onClick={() => onNavigate(relatedTarget(p))}
-                    className="min-h-[44px] rounded-2xl p-4 text-left transition hover:border-blue-300"
-                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', color: 'var(--text)' }}>
-                    <span className="flex items-center gap-2">
-                      <Icon size={18} color="#2563eb" aria-hidden />
-                      <span className="min-w-0 flex-1 truncate text-sm font-extrabold" title={p.label}>{p.label}</span>
-                      <ChevronRight size={15} aria-hidden style={{ color: 'var(--muted)' }} />
-                    </span>
-                    <span className="mt-1.5 line-clamp-2 block text-[13px] leading-snug" style={{ color: 'var(--muted)' }}>{p.blurb}</span>
-                    <span className="mt-2 block text-[11px] font-bold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
-                      {p.bespoke ? 'Bespoke screen' : 'Module'} · {p.kind}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          )}
-      </InfoCard>
-    </section>
+      </div>
+    </details>
   )
 }

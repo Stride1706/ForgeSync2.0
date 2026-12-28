@@ -1294,7 +1294,6 @@ function ChartView({ ctx, rows, compact = false }: { ctx: Ctx; rows: Row[]; comp
     `${rows.filter(isAttention).length} of ${rows.length} records need attention (expiring, overdue or flagged).`,
     `${rows.filter(isDone).length} records are complete — ${rows.length ? Math.round((rows.filter(isDone).length / rows.length) * 100) : 0}% of this view.`,
     segments[0] ? `Largest group is “${segments[0].label}” with ${segments[0].value} records.` : '',
-    ...(ctx.expansion.insights ?? []),
   ].filter(Boolean)
   if (!rows.length && !compact) return (
     <section className="space-y-4">
@@ -1323,7 +1322,7 @@ function ChartView({ ctx, rows, compact = false }: { ctx: Ctx; rows: Row[]; comp
             display: m ? money(m.value) : p ? `${Math.round(p.value)}%` : '1',
           }))} />
         </InfoCard>
-        <InfoCard title="Insights & what this covers" icon={Sparkles}>
+        <InfoCard title="What the data says" icon={Sparkles}>
           <ul className="space-y-2.5">
             {insights.map((s, i) => (
               <li key={i} className="flex items-start gap-2.5 text-sm leading-relaxed">
@@ -1398,27 +1397,11 @@ function DashboardView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
     { label: 'Open incidents', value: live('incidents', incidents.filter((i) => !isDone(i)).length),
       sub: `${incidents.filter((i) => /high|critical/i.test(str(i.severity))).length} high severity` },
   ]
-  const quick = relatedOf(ctx).slice(0, 6)
   const shiftSegments = countBy(shifts, (r) => str(r.status).replace(/_/g, ' '))
     .map(([label, value], i) => ({ label, value, color: CHART_COLOURS[i % CHART_COLOURS.length] }))
   return (
     <section className="space-y-4">
       <StatGrid items={kpis} />
-      <InsightsPanel ctx={ctx} rows={rows.length ? rows : [...participants, ...shifts, ...incidents]} />
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {quick.map((q, i) => (
-          <button key={q.id} type="button" onClick={() => ctx.onNavigate(q.id)}
-            className="card card-top flex items-center gap-3 p-4 text-left transition hover:-translate-y-0.5">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-white"
-              style={{ background: `linear-gradient(135deg,${CHART_COLOURS[i % CHART_COLOURS.length]},#06b6d4)` }}>
-              <Zap size={18} /></span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-extrabold">{q.label}</span>
-              <span className="block text-[13px]" style={{ color: 'var(--muted)' }}>Open module</span>
-            </span>
-            <ArrowRight size={17} style={{ color: 'var(--muted)' }} />
-          </button>))}
-      </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <InfoCard title="Needs attention" icon={Bell}
           action={<span className="badge" style={{ background: '#fee2e2', color: '#b91c1c' }}>{alerts.length} alerts</span>}>
@@ -1490,8 +1473,6 @@ function DashboardView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
 /* -------------------------------------------------------------------- hub */
 
 function HubView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
-  const features = ctx.def.features?.length ? ctx.def.features
-    : ['Overview', 'Records & detail', 'Reports', 'Settings']
   return (
     <section className="space-y-4">
       {relatedOf(ctx).length ? (
@@ -1512,53 +1493,6 @@ function HubView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
           </div>
         </div>
       ) : null}
-      <div>
-        <h2 className="mb-3 text-lg font-extrabold">What {ctx.def.label} covers</h2>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {features.map((f, i) => (
-            <article key={f} className="card p-5">
-              <div className="flex items-start justify-between gap-3">
-                <span className="flex h-11 w-11 items-center justify-center rounded-2xl"
-                  style={{ background: 'linear-gradient(135deg,#dbeafe,#cffafe)' }}>
-                  <Sparkles size={20} color="#2563eb" /></span>
-                <Badge value="capability map" />
-              </div>
-              <h3 className="mt-3 font-extrabold leading-snug">{f}</h3>
-              <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--muted)' }}>
-                Part of the {ctx.def.label} capability map for {ctx.orgName ?? 'your organisation'}.
-                Records, workflow, notes, export and print on this page work now; anything without a
-                live record source is roadmap/preview and labelled in the banners above.</p>
-              <button className="btn-ghost mt-4 !py-2.5" onClick={() => {
-                const rel = relatedOf(ctx)[i % Math.max(1, relatedOf(ctx).length)]
-                if (ctx.canCreateHere) ctx.openCreate()
-                else if (rel) ctx.onNavigate(rel.id)
-                else ctx.onNavigate('Home')
-              }}>
-                {ctx.canCreateHere ? ctx.expansion.createLabel
-                  : relatedOf(ctx).length ? `Open ${relatedOf(ctx)[i % relatedOf(ctx).length].label}` : 'Go to Home'}
-                <ArrowRight size={15} /></button>
-            </article>))}
-        </div>
-      </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <InfoCard title="Getting started checklist" icon={CheckCircle2}>
-          <Checklist
-            items={(ctx.expansion.checklist.length ? ctx.expansion.checklist
-              : features.map((f) => `Review ${f.toLowerCase()}`)).map((label, i) => ({
-              id: `checklist:${label}`, label,
-              done: !!ctx.overlay.checklist[`checklist:${label}`],
-              meta: i === 0 ? 'start here' : undefined,
-            }))}
-            onToggle={ctx.readOnly ? undefined : (id, d) => {
-              ctx.toggleChecklist(id, d)
-              ctx.toast('success', `Checklist ${d ? 'ticked' : 'unticked'}. ${savedMsg(ctx)}`)
-            }} />
-          <p className="mt-2 text-[12px]" style={{ color: 'var(--muted)' }}>Ticks save on this device for this organisation.</p>
-        </InfoCard>
-        <InfoCard title="At a glance" icon={TrendingUp}>
-          <StatGrid cols={2} items={heroStats(ctx, rows).map((s) => ({ label: s.label, value: s.value, sub: s.sub }))} />
-        </InfoCard>
-      </div>
       {rows.length > 0 && <ListView ctx={ctx} rows={rows.slice(0, 6)} heading="Recent records" />}
     </section>
   )
@@ -1634,12 +1568,12 @@ function SettingsView({ ctx, rows, form }: { ctx: Ctx; rows: Row[]; form: boolea
     <section className="space-y-4">
       {ctx.readOnly && (
         <Banner tone="amber" icon={<Lock size={17} />}>
-          Read-only preview — settings, checklist and form submissions are disabled.
+          Read-only preview — settings and form submissions are disabled.
         </Banner>)}
       <Banner tone="blue" icon={<Info size={17} />}>
         Device-only preferences — switches and scopes below save on this device for{' '}
         {ctx.orgName ?? 'this organisation'} and do not change organisation-wide behaviour yet.
-        Live, shared settings are roadmap; the checklist and form entries on this page work now.
+        Live, shared settings are roadmap; form entries on this page work now.
       </Banner>
       {form && !formBlocked && (
         <InfoCard title={ctx.expansion.createLabel} icon={FileText}>
@@ -1696,7 +1630,7 @@ function SettingsView({ ctx, rows, form }: { ctx: Ctx; rows: Row[]; form: boolea
               </label>
             </div>
           </InfoCard>))}
-        {ctx.expansion.checklist.length > 0 && (
+        {ctx.expansion.checklist.length > 0 && /compliance|safety|security|audit|claim|onboard|intake|credential|incident|medication|quality|risk|privacy|consent/i.test(`${ctx.def.id} ${ctx.def.label} ${ctx.def.group ?? ''}`) && (
           <InfoCard title={`${ctx.def.label} readiness checklist`} icon={CheckCircle2}>
             <Checklist
               items={ctx.expansion.checklist.map((label) => ({
@@ -1778,7 +1712,6 @@ function CentreView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
   const attention = rows.filter(isAttention)
   return (
     <section className="space-y-4">
-      <InsightsPanel ctx={ctx} rows={rows} />
       <div className="grid gap-4 lg:grid-cols-3">
         <InfoCard title="Alerts" icon={Bell} className="lg:col-span-1">
           {alerts.length ? (
@@ -1907,7 +1840,6 @@ function ChatView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
   const [draft, setDraft] = useState('')
   if (!rows.length) return (
     <section className="space-y-4">
-      <InsightsPanel ctx={ctx} rows={rows} />
       <EmptyState title={emptyCopy(ctx).title} sub={emptyCopy(ctx).sub} cta={emptyCta(ctx)} />
       <AiPane ctx={ctx} rows={rows} />
     </section>)
@@ -1922,7 +1854,6 @@ function ChatView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
   }
   return (
     <section className="space-y-4">
-      <InsightsPanel ctx={ctx} rows={rows} />
       <div className="flex flex-wrap items-center gap-3">
         <Tabs ariaLabel="Chat mode" active={mode} onChange={(id) => setMode(id as 'messages' | 'ai')}
           tabs={[{ id: 'messages', label: 'Messages', badge: threads.length },
@@ -2032,7 +1963,6 @@ function DetailView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
   const liveRow = ctx.liveActive && !isCreatedRow(ctx, row)
   return (
     <section className="space-y-4">
-      <InsightsPanel ctx={ctx} rows={rows} />
       <div className="generic-no-print flex flex-wrap items-center gap-2">
         <Tabs ariaLabel="Detail tabs" active={tab} onChange={setTab}
           tabs={[{ id: 'overview', label: 'Overview' }, { id: 'activity', label: 'Activity' },
@@ -2121,7 +2051,6 @@ function KpiStrip({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
     ? Math.round(progresses.reduce((s, p) => s + p.value, 0) / progresses.length) : null
   const moneyTotal = ctx.role === 'support_worker' ? 0
     : rows.reduce((s, r) => s + (rowMoney(r)?.value ?? 0), 0)
-  const stages = workflowCounts(ctx, rows).filter((s) => s.count > 0)
   const items = [
     { label: ctx.liveActive ? 'Live records' : 'Total records', value: rows.length,
       sub: ctx.expansion.kpiLabels?.[0] ?? (ctx.demo ? 'demo data' : 'in this view') },
@@ -2137,85 +2066,18 @@ function KpiStrip({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
     { label: 'Active / open', value: rows.filter(isActive).length, sub: 'in flight now' },
     { label: 'Saved on device', value: ctx.createdRows.length,
       sub: 'created here, not live yet' },
-  ].slice(0, 8)
+  ].slice(0, 4)
   return (
     <section className="space-y-3" aria-label="Key measures">
       <StatGrid items={items} />
-      {stages.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[12px] font-extrabold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
-            Workflow
-          </span>
-          {workflowCounts(ctx, rows).map(({ stage, count }, i, arr) => (
-            <span key={stage} className="inline-flex items-center gap-1.5">
-              <span className="badge !px-2.5 !py-1"
-                style={count
-                  ? { background: 'var(--surface-2)', border: '1px solid var(--border)' }
-                  : { background: 'transparent', color: 'var(--muted)', border: '1px dashed var(--border)' }}>
-                {stage}: <b>{count}</b>
-              </span>
-              {i < arr.length - 1 && <ArrowRight size={13} style={{ color: 'var(--muted)' }} />}
-            </span>))}
-        </div>)}
     </section>
-  )
-}
-
-function InsightsPanel({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
-  const recs = recommendations(ctx, rows)
-  const prompts = (ctx.expansion.insights ?? []).slice(0, 4)
-  if (!recs.length && !prompts.length) return null
-  return (
-    <InfoCard title={`Insights & recommendations — ${ctx.def.label}`} icon={Sparkles}>
-      <div className="grid gap-5 lg:grid-cols-2">
-        <div>
-          <h3 className="mb-2.5 text-sm font-extrabold">What the data says</h3>
-          {recs.length ? (
-            <ul className="space-y-2.5">
-              {recs.map((r, i) => {
-                const [bg, fg] = toneSoft(r.tone)
-                return (
-                  <li key={i} className="flex items-start gap-2.5 rounded-2xl px-3.5 py-3 text-sm leading-relaxed"
-                    style={{ background: bg, color: fg }}>
-                    {r.tone === 'green'
-                      ? <CheckCircle2 size={17} className="mt-0.5 shrink-0" />
-                      : <AlertTriangle size={17} className="mt-0.5 shrink-0" />}
-                    <span>{r.text}</span>
-                  </li>)
-              })}
-            </ul>
-          ) : <p className="text-sm" style={{ color: 'var(--muted)' }}>Add records and recommendations will appear here.</p>}
-          {workflowCounts(ctx, rows).some((s) => s.count > 0) && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {workflowCounts(ctx, rows).map(({ stage, count }) => (
-                <span key={stage} className="badge !px-2.5 !py-1"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                  {stage}: <b>{count}</b>
-                </span>))}
-            </div>)}
-        </div>
-        <div>
-          <h3 className="mb-2.5 text-sm font-extrabold">Questions worth asking</h3>
-          <ul className="space-y-2.5">
-            {prompts.map((s, i) => (
-              <li key={i} className="flex items-start gap-2.5 text-sm leading-relaxed">
-                <TrendingUp size={16} color="#2563eb" className="mt-0.5 shrink-0" /><span>{s}</span>
-              </li>))}
-          </ul>
-          <p className="mt-3 text-[12px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-            Computed from the {rows.length} record{rows.length === 1 ? '' : 's'} you can see
-            {ctx.liveActive ? ' (live Supabase records)' : ctx.demo ? ' (demo data)' : ' (labelled demo preview)'}.
-            {ctx.role === 'support_worker' ? ' Scoped to your assigned work only.' : ''}
-          </p>
-        </div>
-      </div>
-    </InfoCard>
   )
 }
 
 function ActivityLog({ ctx }: { ctx: Ctx }) {
   const all = ((ctx.overlay.settings.__activity ?? []) as ActivityEntry[])
   const entries = ctx.role === 'support_worker' ? all.filter((e) => e.actor === ctx.actor) : all
+  if (!entries.length && !ctx.overlay.deleted.length) return null
   return (
     <InfoCard title={`Activity on this page${entries.length ? ` (${entries.length})` : ''}`} icon={Clock}
       action={ctx.overlay.deleted.length > 0 && !ctx.readOnly ? (
@@ -2835,8 +2697,6 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
   const showKpi = ['list', 'table', 'board', 'kanban', 'chart', 'charts', 'report', 'reports',
     'analytics', 'centre', 'center', 'command', 'detail', 'profile', 'record', 'chat',
     'messages', 'ai', 'assistant', 'hub', 'landing', 'directory'].includes(kind)
-  const showRootInsights = ['list', 'table', 'board', 'kanban', 'hub', 'landing', 'directory',
-    'settings', 'setting', 'preferences', 'form', 'intake'].includes(kind)
   const showToolbar = !['settings', 'setting', 'preferences', 'form', 'intake'].includes(kind)
   const viewToggleKinds = ['list', 'table', 'board', 'kanban'].includes(kind)
   const shortcutHints = (expansion.shortcuts?.length ? expansion.shortcuts : [])
@@ -2859,11 +2719,6 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
         .print-summary { position: absolute !important; top: 0; left: 0; width: 100%; }` : ''}
       }`}</style>
       <Hero ctx={ctx} rows={rows} greeting={kind === 'dashboard' || kind === 'home'} />
-      <Banner tone="blue" icon={<Building2 size={17} />}>
-        Organisation context: <strong>{orgName ?? 'No organisation selected'}</strong>
-        {demo ? ' (demo data)' : ''} — records on this page belong to this organisation only.
-        Switching organisation reloads every list; nothing carries across.
-      </Banner>
       {liveLoading && (
         <div className="space-y-3">
           <Banner tone="blue" icon={<RefreshCw size={17} className="animate-spin" />}>
@@ -2895,7 +2750,7 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
         </Banner>)}
       {demo && (
         <Banner tone="amber" icon={<Info size={17} />}>
-          Demo data — explore freely. Creates, edits, notes and checklist ticks save on this device
+          Demo data — explore freely. Creates, edits and notes save on this device
           only and are never presented as live records.
         </Banner>)}
       {usingPreview && !liveLoading && (
@@ -2903,11 +2758,6 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
           Preview content — {page.dataset ? `the “${page.dataset}” dataset` : 'live records'} isn&rsquo;t
           connected yet, so this page shows what {page.label} will cover. Nothing here is a real record,
           but anything you create saves on this device.
-        </Banner>)}
-      {role === 'support_worker' && (
-        <Banner tone="blue" icon={<Users size={17} />}>
-          Support-worker view — only your assigned participants, your shifts and your own records are
-          shown. No admin or organisation finance, and you cannot create participants, workers or organisations.
         </Banner>)}
       {readOnly && (
         <Banner tone="amber" icon={<Lock size={17} />}>
@@ -2943,25 +2793,8 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
           </span>
         </div>)}
       {showKpi && <KpiStrip ctx={ctx} rows={rows} />}
-      {showRootInsights && <InsightsPanel ctx={ctx} rows={rows} />}
       {body}
       <ActivityLog ctx={ctx} />
-      {page.features?.length && !['hub', 'settings', 'form', 'chart'].includes(kind) ? (
-        <InfoCard title={`What ${page.label} covers`} icon={Sparkles}>
-          <p className="mb-3 text-[13px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-            Capability map: records, workflow, notes, checklist, export and print on this page work
-            now. Items without a live record source are roadmap/preview — the banners at the top say
-            exactly what is live, demo or saved on this device.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {page.features.map((f) => (
-              <span key={f} className="badge !px-3 !py-1.5 !text-[13px]"
-                style={{ background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)' }}>
-                <CheckCircle2 size={13} color="#16a34a" /> {f}
-              </span>))}
-          </div>
-        </InfoCard>
-      ) : null}
       <RecordFormDialogue key={formState.nonce} ctx={ctx} open={formState.open}
         row={formState.row ? freshRow(ctx, formState.row) : null}
         onClose={() => setFormState((s) => ({ ...s, open: false }))} />

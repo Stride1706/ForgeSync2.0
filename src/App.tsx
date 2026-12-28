@@ -2135,14 +2135,14 @@ export default function App() {
             ))}
           </div>
         </div>
-        <div className="grid lg:grid-cols-2 gap-5">
-          <div className="card p-5">
+        <div className={`grid gap-5 ${['org_admin','coordinator','support_worker'].includes(myRole) ? 'lg:grid-cols-2' : ''}`}>
+          {['org_admin','coordinator','support_worker'].includes(myRole) && <div className="card p-5">
             <h2 className="font-extrabold text-lg">{c.focusTitle}</h2>
             <ul className="mt-3 space-y-2.5 text-sm">
               {c.focus.map((f, i) => <li key={i} className="flex gap-2.5">
                 <CheckCircle2 size={17} color="#16a34a" className="shrink-0 mt-0.5" /><span>{f}</span></li>)}
             </ul>
-          </div>
+          </div>}
           <div className="card p-5">
             <div className="flex items-center justify-between">
               <h2 className="font-extrabold text-lg">
@@ -2187,25 +2187,6 @@ export default function App() {
     ]
     return (
       <div className="space-y-5">
-        <Hero gradient={HEROES.dashboard} eyebrow={currentOrg ? `${currentOrg.name} · ${sectorLabel(currentOrg.sector)}` : 'ForgeSync'}
-          title={`${greeting}, ${firstName}`}
-          subtitle="Predict funding risks, automate compliance, and empower every role from workers to families — in one modern system."
-          stats={[
-            { label: 'Participants', value: participants.length },
-            { label: 'Upcoming shifts', value: upcomingShifts.length },
-            { label: 'Open incidents', value: openIncidents },
-          ]}
-          cta={{ label: 'Add shift', onClick: () => setModal('shift') }} />
-        {loadingData ? (
-          <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">{[1, 2, 3, 4].map((n) => <div key={n} className="skeleton h-32" />)}</div>
-        ) : (
-          <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
-            <Kpi icon={Users} chip="#dbeafe" label="Participants" value={participants.length} sub={currentOrg ? `In ${currentOrg.name}` : ''} />
-            <Kpi icon={UserRound} chip="#dcfce7" label={live ? 'Team members' : 'Workers'} value={workers.length} sub={`${openClocks.length} clocked in now · ${pendingInvitations.length} pending invite${pendingInvitations.length === 1 ? '' : 's'}`} />
-            <Kpi icon={TriangleAlert} chip="#fee2e2" label="Open incidents" value={openIncidents} sub={openIncidents ? 'Needs coordinator review' : 'All clear'} />
-            <Kpi icon={CalendarClock} chip="#fef3c7" label="Upcoming shifts" value={upcomingShifts.length} sub={`${shifts.filter((s) => /cover/i.test(s.status)).length} need cover`} />
-          </div>
-        )}
         {layoutBoard('dashboard')}
         {!safeMode && currentOrg && featureOn(appConfig, 'customJsPanel')
           && currentCustomCode.js.trim() && (
@@ -2236,11 +2217,7 @@ export default function App() {
                   Organisation Profile <ArrowRight size={15} />
                 </button>
               </div>
-              <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mt-4 text-sm">
-                <div><div className="font-bold">Workforce</div>
-                  <div style={{ color: 'var(--muted)' }}>{members.length} members · {openClocks.length} clocked in · {pendingInvitations.length} pending invites</div></div>
-                <div><div className="font-bold">Quality &amp; safety</div>
-                  <div style={{ color: 'var(--muted)' }}>{openIncidents} open incidents · {participants.length} participants</div></div>
+              <div className="grid sm:grid-cols-2 gap-3 mt-4 text-sm">
                 <div><div className="font-bold">Compliance due</div>
                   <div style={{ color: 'var(--muted)' }}>{due.length ? due.join(' · ') : 'No insurance/policy dates recorded yet'}</div></div>
                 <div><div className="font-bold">Services</div>
@@ -2265,26 +2242,8 @@ export default function App() {
             </section>
           ) : null
         })()}
-        <div className="card card-top p-5">
-          <h2 className="font-extrabold text-lg">Quick Actions</h2>
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mt-4">
-            {quick.map((q) => (
-              <button key={q.label} onClick={q.act} className="rounded-2xl border p-4 text-left hover:-translate-y-0.5 transition-transform"
-                style={{ borderColor: 'var(--border)', background: 'var(--surface-2)' }}>
-                <span className="inline-flex rounded-xl p-2.5" style={{ background: q.chip }}><q.icon size={20} color="#1e3a8a" /></span>
-                <span className="block font-bold text-sm mt-2.5">{q.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="grid xl:grid-cols-5 gap-5">
-          <div className="card p-5 xl:col-span-3">
-            <div className="flex items-center justify-between"><h2 className="font-extrabold text-lg">Upcoming shifts</h2>
-              <button className="text-sm font-bold text-blue-600" onClick={() => go('roster')}>Open roster</button></div>
-            {upcomingShifts.length ? upcomingShifts.slice(0, 5).map((s) => <ShiftRow key={s.id} s={s} />)
-              : <p className="text-sm py-4" style={{ color: 'var(--muted)' }}>No upcoming shifts. Add one from Quick Actions.</p>}
-          </div>
-          <div className="card p-5 xl:col-span-2">
+        <div className="grid gap-5">
+          <div className="card p-5">
             <h2 className="font-extrabold text-lg">Shifts by status</h2>
             <div className="flex items-center gap-5 mt-4">
               <div className="rounded-full shrink-0" style={{ width: 118, height: 118, background: donut, WebkitMask: 'radial-gradient(circle, transparent 56%, #000 57%)', mask: 'radial-gradient(circle, transparent 56%, #000 57%)' }} />
@@ -2359,7 +2318,7 @@ export default function App() {
                 </div>
               )}
               <div className="grid xl:grid-cols-3 gap-5">
-                <InfoCard title="Setup checklist">
+                {setup.some((x) => !x.done) && <InfoCard title="Setup checklist">
                   <div className="flex items-center gap-4 mb-3"><ProgressRing value={setupPct} label="set up" />
                     <p className="text-sm" style={{color:'var(--muted)'}}>{setup.filter((x)=>x.done).length} of {setup.length} steps complete for {currentOrg?.name}.</p></div>
                   <Checklist items={setup} />
@@ -2377,9 +2336,7 @@ export default function App() {
                         <button className="btn-ghost !py-2" onClick={() => go('ai')}>Ask Forge AI →</button>}
                     </div>
                   )}
-                  {setup.every((x) => x.done) &&
-                    <p className="text-sm font-semibold mt-3" style={{ color: '#15803d' }}>Setup complete — your organisation is live in ForgeSync.</p>}
-                </InfoCard>
+                </InfoCard>}
                 <InfoCard title="Incidents — last 14 days"><BarChart bars={trend} height={150} /></InfoCard>
                 <InfoCard title="Workforce by role"><HBars rows={roleRows} /></InfoCard>
               </div>
@@ -2406,12 +2363,6 @@ export default function App() {
             </>
           )
         })()}
-        <div className="card p-5">
-          <div className="flex items-center justify-between"><h2 className="font-extrabold text-lg">Recent incidents</h2>
-            <button className="text-sm font-bold text-blue-600" onClick={() => go('incidents')}>View all</button></div>
-          {incidents.length ? incidents.slice(0, 3).map((i) => <IncidentRow key={i.id} i={i} />)
-            : <p className="text-sm py-4" style={{ color: 'var(--muted)' }}>No incidents reported. Good news travels fast here too.</p>}
-        </div>
       </div>
     )
   }
