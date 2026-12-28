@@ -5,20 +5,56 @@ Public pages only; "NS" = not stated publicly (not proof of absence). ForgeSync 
 
 ## Gap matrix (public features/pricing)
 
-| Platform | Target / pricing public | Claiming/PRODA | SCHADS | Offline | eMAR | Family | Vacant | AI notes | Xero/MYOB/EH |
-|---|---|---|---|---|---|---|---|---|---|
-| ShiftCare | Small–mid NDIS/aged; $8/$13/$20 annual, $9/$15/$25 monthly ex-GST/user, min 5 | Bulk Professional+, direct Premium | Premium | Yes | Premium | Premium | Job Board Professional+ | Yes, completeness/risk | All three |
-| MYP | Mid–large multi-service; quote | PRODA/PACE via HICAPS | Via Employment Hero mainly | NS | NS | Portal reported | SMS offers reported | Voice-to-text reported | All three |
-| Brevity 2.0 | NDIS/aged/SIL; per-participant quote | Bulk; API Enterprise | Professional+ | NS | Beta SIL add-on | myPortal | AI waves Premium+ | Yes, credit-limited | Xero/MYOB; EH Professional+ |
-| SupportAbility | Mid–large NDIS, 30-staff min; annual quote | Bulk CSV myplace/PACE | Payroll interprets | NS | NS | NS | To-be-filled filter | NS | Xero/MYOB/EH exports |
-| Lumary | Salesforce, SIL/SDA/enterprise; quote | Automated claim generation | Built in | NS | NS | NS | NS | NS | Payroll integration stated |
-| CareMaster | NDIS/aged; $16/$26/$36 ex-GST/user + hosting | PRODA bulk | $155/mo add-on | App yes | NS | NS | NS | NS | NS in sources checked |
-| Visualcare | NDIS/aged/Support at Home; quote, month-to-month | Bulk files; Services Australia API | Built in via Pay Cat | App yes | NS | NS | NS | NS | Pay Cat Connect |
-| Astalty | NDIS-only; $64 office + $30 worker incl GST | Bulk upload + remittance | Alerts/interpreter | GPS app | NS | NS | NS | NS | 2-way Xero |
-| FlowLogic | Medium–large/SIL; $225/wk ≤20 users ex-GST indicative | PRODA + direct PACE API | Built in deep | NS | Forms/dose log | FlowPoint | Ranking + offers | NS | Xero/MYOB API; EH CSV |
-| AlayaCare | Mid–enterprise home/aged/NDIS; quote | Bulk files manual upload | Payroll calculates | Yes explicit | BESTMED integration | Yes | Bidding/agent tiers | Layla/agents/summaries | Xero/MYOB; EH NS |
-| Vertex360/Supportly | Small NDIS; participant bands ex-GST, workers free | Invoicing/codes; direct NS | Built in + AI analyser | NS | NS | Family App Elevate+ | Open/emergency | AI Case Notes | Xero/MYOB; EH NS |
-| **ForgeSync after this run** | **$499/$999 setup + $300/10 workers/mo, no tiers** | **Bulk file + validation + PRODA checklist (no lodgement)** | **Indicative interpreter + warnings** | **PWA queue** | **Rounds + stock/PRN/missed signals** | **Portal + visibility controls** | **Explainable matching/job board** | **Local completeness/risk check + Forge AI** | **Distinct CSV exports + settings, no credentials** |
+### Pricing and claiming
+
+| Platform | Public pricing | Claiming |
+|---|---|---|
+| ShiftCare | $8–$20/user/mo ex-GST, min 5 | Bulk Professional+, direct Premium |
+| MYP | Quote | PRODA/PACE via HICAPS |
+| Brevity 2.0 | Per-participant quote | Bulk; API Enterprise |
+| SupportAbility | Quote, 30-staff min | Bulk CSV myplace/PACE |
+| Lumary | Quote, enterprise | Automated claim generation |
+| CareMaster | $16–$36/user ex-GST + hosting | PRODA bulk |
+| Visualcare | Quote, month-to-month | Bulk; Services Australia API |
+| Astalty | $64 office + $30 worker incl GST | Bulk upload + remittance |
+| FlowLogic | $225/wk ≤20 users ex-GST indicative | PRODA + direct PACE API |
+| AlayaCare | Quote | Bulk files, manual upload |
+| Vertex360/Supportly | Participant bands, workers free | Invoicing/codes |
+| **ForgeSync** | **$499/$999 setup + $300/10 workers/mo, no tiers** | **Bulk file + validation + PRODA checklist** |
+
+### Rostering, offline and medication
+
+| Platform | SCHADS | Offline | eMAR |
+|---|---|---|---|
+| ShiftCare | Premium | Yes | Premium |
+| MYP | Via Employment Hero | NS | NS |
+| Brevity 2.0 | Professional+ | NS | Beta SIL add-on |
+| SupportAbility | Payroll interprets | NS | NS |
+| Lumary | Built in | NS | NS |
+| CareMaster | $155/mo add-on | App yes | NS |
+| Visualcare | Via Pay Cat | App yes | NS |
+| Astalty | Alerts/interpreter | GPS app | NS |
+| FlowLogic | Built in deep | NS | Forms/dose log |
+| AlayaCare | Payroll calculates | Yes | BESTMED integration |
+| Vertex360/Supportly | Built in + AI analyser | NS | NS |
+| **ForgeSync** | **Indicative interpreter + warnings** | **PWA queue** | **Rounds + stock/PRN/missed** |
+
+### Family, vacant shifts, AI and integrations
+
+| Platform | Family | Vacant shifts | AI notes | Integrations |
+|---|---|---|---|---|
+| ShiftCare | Premium | Job Board Professional+ | Completeness/risk | Xero/MYOB/EH |
+| MYP | Portal reported | SMS offers reported | Voice-to-text reported | Xero/MYOB/EH |
+| Brevity 2.0 | myPortal | AI waves Premium+ | Credit-limited | Xero/MYOB; EH Professional+ |
+| SupportAbility | NS | To-be-filled filter | NS | Xero/MYOB/EH exports |
+| Lumary | NS | NS | NS | Payroll stated |
+| CareMaster | NS | NS | NS | NS |
+| Visualcare | NS | NS | NS | Pay Cat Connect |
+| Astalty | NS | NS | NS | 2-way Xero |
+| FlowLogic | FlowPoint | Ranking + offers | NS | Xero/MYOB API; EH CSV |
+| AlayaCare | Yes | Bidding/agent tiers | Layla/agents | Xero/MYOB |
+| Vertex360/Supportly | Family App Elevate+ | Open/emergency | AI Case Notes | Xero/MYOB |
+| **ForgeSync** | **Portal + visibility controls** | **Explainable matching** | **Local check + Forge AI** | **CSV exports + settings** |
 
 Sources: shiftcare.com/pricing, /solutions/ndis-provider-software, /platform/schads-rostering-software; mypcorp.com.au, /sidekick/, /myp-integrations/, /partner/employment-hero/; brevity.com.au/brevity-features/, /brevity-2-0-launch-webinar-faqs/; supportability.com.au/features/integrations/, /features/mobile/, /faqs/; flowlogic.com.au/pricing/, kb.flowlogic.com.au/flowlogic-guide/xero-api-and-myob-api; alayacare.com/en-au/ndis-management-software/, /pricing/, /en-au/clinicians/, /en-au/integration/bestmed/; supportly.au/pricing; rostery.com.au/blog/ndis-software-pricing, /blog/best-ndis-rostering-software-2026 (vendor-site checks Oct–Dec 2026, Lumary/CareMaster/Visualcare/Astalty pricing & SCHADS/claiming); titus-crm.com/best-ndis-software.
 
