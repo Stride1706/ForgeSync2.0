@@ -13,3 +13,4 @@ certifications, endorsement or direct PRODA lodgement claims. Static tables
 wrap/scroll contained on phone.
 
 - Stripe test keys configured in Cloudflare 2026-12-28; billing status verification pending redeploy.
+- Webhook secret re-entered 2026-12-28.
