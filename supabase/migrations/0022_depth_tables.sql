@@ -183,6 +183,25 @@ create table if not exists public.integration_connections (
   unique (id, organisation_id),
   unique (organisation_id, provider)
 );
+-- Existing 0007 table: add 0022 columns additively.
+alter table public.integration_connections add column if not exists external_account_label text;
+alter table public.integration_connections add column if not exists external_tenant_id text;
+alter table public.integration_connections add column if not exists scopes text[] not null default '{}';
+alter table public.integration_connections add column if not exists token_ref text;
+alter table public.integration_connections add column if not exists token_expires_at timestamptz;
+alter table public.integration_connections add column if not exists mapping jsonb not null default '{}'::jsonb;
+alter table public.integration_connections add column if not exists sync_direction text not null default 'export_only';
+alter table public.integration_connections add column if not exists sync_entities text[] not null default '{}';
+alter table public.integration_connections add column if not exists last_error text;
+alter table public.integration_connections add column if not exists connected_by uuid references public.profiles(id) on delete set null;
+alter table public.integration_connections add column if not exists created_by uuid references public.profiles(id) on delete set null default auth.uid();
+alter table public.integration_connections add column if not exists updated_by uuid references public.profiles(id) on delete set null;
+alter table public.integration_connections add column if not exists notes text;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname='integration_connections_id_org_key') then
+    alter table public.integration_connections add constraint integration_connections_id_org_key unique (id, organisation_id);
+  end if;
+end $$;
 comment on column public.integration_connections.token_ref is
   'Opaque reference to a server-side vault entry. OAuth tokens are NEVER stored in this table or readable by the browser.';
 
