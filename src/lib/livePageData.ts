@@ -126,3 +126,22 @@ export async function updateLiveRow(
     return { error: describeError(table, e instanceof Error ? e.message : String(e)) }
   }
 }
+
+/** Delete one row, org-scoped, row-count checked. Never throws. */
+export async function deleteLiveRow(
+  table: string, id: string, orgId?: string,
+): Promise<{ error?: string }> {
+  if (!supabase) return { error: NOT_CONFIGURED }
+  if (!validTable(table)) return { error: `Invalid table name "${table}".` }
+  if (!id || !orgId) return { error: 'No row/organisation — refusing unscoped delete.' }
+  if (table === 'organisations') return { error: 'Organisations are never deleted from a generic page.' }
+  try {
+    const { data, error } = await supabase.from(table).delete()
+      .eq('id', id).eq('organisation_id', orgId).select('id')
+    if (error) return { error: describeError(table, error.message) }
+    if (!data?.length) return { error: 'No row deleted — it may not exist, or row-level security blocked it for your role.' }
+    return {}
+  } catch (e) {
+    return { error: describeError(table, e instanceof Error ? e.message : String(e)) }
+  }
+}

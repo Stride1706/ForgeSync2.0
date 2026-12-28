@@ -51,6 +51,7 @@ export const BACKUP_TABLES = [
   'recruitment_candidates', 'training_courses', 'training_enrolments',
   'worker_messages', 'family_messages', 'family_updates', 'notifications',
   'organisation_onboarding', 'printable_reports',
+  'assets', 'external_providers', 'services_catalogue', 'grants_contracts',
 ] as const
 
 /** Never exported, with the reason recorded in every bundle manifest. */
@@ -59,6 +60,7 @@ export const BACKUP_EXCLUDED: Record<string, string> = {
   calendar_feed_tokens: 'Contains calendar feed tokens.',
   push_subscriptions: 'Contains push endpoints and device keys.',
   integration_connections: 'May contain third-party connection secrets.',
+  integration_sync_log: 'Derived sync history; payload hashes only, restored state would forge sync evidence.',
   billing_customers: 'Stripe identifiers; billing state lives in Stripe.',
   billing_invoices: 'Stripe identifiers; billing state lives in Stripe.',
   organisation_subscriptions: 'Stripe identifiers; billing state lives in Stripe.',

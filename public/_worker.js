@@ -1712,6 +1712,14 @@ async function handleStatus(env) {
       aiQuota: { configured: quotaEnforcement, quotaEnforcement },
       billing: billing.connected,
       push: { configured: push.configured, senderReady: push.senderReady },
+      integrations: {
+        // OAuth-ready framework; connected only after server callback +
+        // vault token. Webhook receiver is a labelled fail-closed stub
+        // until INTEGRATION_WEBHOOK_SECRET is set.
+        oauthReady: true, connected: false,
+        webhookStub: !envValue(env, 'INTEGRATION_WEBHOOK_SECRET'),
+        providers: ['xero', 'myob', 'employment_hero', 'keypay', 'ndia_proda'],
+      },
       calendarFeed: {
         configured: calendar.configured,
         events: calendar.configured ? 'org-shifts' : 'none',
@@ -1805,6 +1813,23 @@ async function routeRequest(request, env) {
       return rateLimit(request, 'calendar') || handleCalendarFeed(request, env, url)
     }
 
+    if (url.pathname === '/api/integrations/status') {
+      if (request.method !== 'GET') return json({ error: 'Method not allowed.' }, 405)
+      return json({ ok: true, oauthReady: true, connected: false,
+        webhookStub: !envValue(env, 'INTEGRATION_WEBHOOK_SECRET'),
+        note: 'No provider is connected until an organisation admin approves OAuth and the server callback vaults tokens. CSV export works today.' })
+    }
+    if (url.pathname.startsWith('/api/integrations/webhook/')) {
+      if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405)
+      const limited = rateLimit(request, 'calendar')
+      if (limited) return limited
+      // Labelled stub, fail-closed: without a signing secret we accept
+      // nothing and store nothing.
+      if (!envValue(env, 'INTEGRATION_WEBHOOK_SECRET')) {
+        return json({ error: 'Integration webhooks are not configured yet (stub). Nothing was accepted or stored.' }, 501)
+      }
+      return json({ error: 'Webhook verification not yet enabled for this provider. Nothing was stored.' }, 501)
+    }
     if (url.pathname.startsWith('/api/')) {
       return json({ error: 'Not found.' }, 404)
     }

@@ -2490,7 +2490,7 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantLive, liveKey])
   const liveCurrent = live.key === liveKey ? live : { status: wantLive ? 'loading' as const : 'idle' as const, rows: [] as Row[], error: undefined as string | undefined }
-  const liveActive = liveCurrent.status === 'live'
+  const liveActive = liveCurrent.status === 'live' || liveCurrent.status === 'empty' // empty live table: first create must still save live (0022 depth tables)
   const liveLoading = wantLive && liveCurrent.status === 'loading'
 
   /* form / print dialogue state */

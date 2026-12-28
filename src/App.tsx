@@ -4169,6 +4169,18 @@ export default function App() {
                 ))}
               </div>
             </div>
+            <div className="auth-standout">
+              <p className="auth-standout-eyebrow">Global-ready</p>
+              <h2 className="auth-standout-title">Built in Tasmania, <span>ready for the world</span></h2>
+              <p className="auth-standout-sub">
+                Country packs for Australia, New Zealand, the UK, US, Canada and Ireland —
+                local terminology, emergency numbers, tax labels and timezones. Starter
+                translations (Spanish, French, German, Arabic with right-to-left) and
+                indicative multi-currency pricing display. Data lives in Sydney today;
+                regional hosting is on the roadmap as pilots sign in each region. Local
+                compliance is assessed per country before launch there — no shortcuts claimed.
+              </p>
+            </div>
             <h2 className="auth-section-title">Built for every role</h2>
             <ul className="auth-role-strip" aria-label="Roles in ForgeSync">
               {[

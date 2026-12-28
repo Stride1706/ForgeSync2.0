@@ -16,6 +16,7 @@ import { ProgressBar } from './widgets'
 import { OrgLogo } from './appearance'
 import { PoweredByForgeSync } from './ForgeSyncLogo'
 import type { OrgAppearance } from '../lib/appearance'
+import { REGION_PACKS, regionPack } from '../lib/regionPacks'
 
 export type OrgRecord = {
   id: string; name: string; slug: string; sector: string; status: string
@@ -27,7 +28,7 @@ export interface OrgProfile {
   contactEmail: string; contactPhone: string; website: string
   street: string; suburb: string; state: string; postcode: string
   brandColour: string; logoText: string; terminology: string
-  timezone: string; currency: string
+  region: string; timezone: string; currency: string
   rosterDefault: string; payrollDefault: string; claimingDefault: string
   ndisProviderNumber: string; registrationGroups: string
   insuranceProvider: string; insurancePolicy: string; insuranceExpiry: string
@@ -57,7 +58,7 @@ export const emptyOrgProfile = (): OrgProfile => ({
   contactEmail: '', contactPhone: '', website: '',
   street: '', suburb: '', state: 'TAS', postcode: '',
   brandColour: '#2563eb', logoText: '', terminology: 'Participant',
-  timezone: 'Australia/Hobart', currency: 'AUD',
+  region: 'AU', timezone: 'Australia/Hobart', currency: 'AUD',
   rosterDefault: 'Fortnightly roster', payrollDefault: 'Fortnightly pay',
   claimingDefault: 'NDIS bulk upload (CSV)',
   ndisProviderNumber: '', registrationGroups: '',
@@ -80,7 +81,7 @@ export function profileFromSettings(settings: unknown): OrgProfile {
     contactEmail: str('contactEmail'), contactPhone: str('contactPhone'), website: str('website'),
     street: str('street'), suburb: str('suburb'), state: str('state'), postcode: str('postcode'),
     brandColour: str('brandColour'), logoText: str('logoText'), terminology: str('terminology'),
-    timezone: str('timezone'), currency: str('currency'),
+    region: str('region'), timezone: str('timezone'), currency: str('currency'),
     rosterDefault: str('rosterDefault'), payrollDefault: str('payrollDefault'),
     claimingDefault: str('claimingDefault'),
     ndisProviderNumber: str('ndisProviderNumber'), registrationGroups: str('registrationGroups'),
@@ -405,10 +406,24 @@ export function OrgProfileForm({ org, profile, sectors, readOnly, demo, onSave }
           </Field>
           {input('Logo initials / text', 'logoText')}
           {input('Terminology (e.g. Participant, Client, Resident)', 'terminology')}
+          <Field label="Region (loads compliance pack)">
+            <select className="input" disabled={readOnly} value={form.region}
+              onChange={(e) => { const pack = regionPack(e.target.value)
+                patch({ region: pack.id, timezone: pack.timezone, currency: pack.currency,
+                  terminology: pack.terminology, claimingDefault: pack.claimingDefault }) }}>
+              {REGION_PACKS.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+            </select>
+            <span className="text-xs" style={{ color: 'var(--muted)' }}>
+              Auto-applies timezone, currency, terminology and claiming defaults, and loads the
+              region policy/procedure pack (Global tab). Draft guidance, not legal advice —
+              local review required. Emergency {regionPack(form.region).emergency}.
+            </span>
+          </Field>
           <Field label="Timezone">
             <select className="input" disabled={readOnly} value={form.timezone} onChange={(e) => patch({ timezone: e.target.value })}>
               {['Australia/Hobart', 'Australia/Melbourne', 'Australia/Sydney', 'Australia/Brisbane',
-                'Australia/Adelaide', 'Australia/Perth', 'Australia/Darwin', 'Australia/Canberra']
+                'Australia/Adelaide', 'Australia/Perth', 'Australia/Darwin', 'Australia/Canberra',
+                'Pacific/Auckland', 'Europe/London', 'America/New_York', 'America/Toronto', 'Europe/Dublin']
                 .map((s) => <option key={s}>{s}</option>)}
             </select>
           </Field>

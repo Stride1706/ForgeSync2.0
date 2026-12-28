@@ -1,4 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { fetchLiveRows, insertLiveRow, updateLiveRow } from '../lib/livePageData'
+import { PROVIDERS, connectionLabel, providerSpec, syncQueueItem, validateMapping, type IntegrationProvider } from '../lib/integrations'
+import { PACE_PRODA_CHECKLIST, PILOT_ONBOARDING_STEPS, TRUST_GATES, backupSummary, parseRemittanceCsv, reconcileRemittance } from '../lib/readiness'
+import { COUNTRY_PACKS, DATA_RESIDENCY, LOCALES, formatDateLocale, formatMoney, indicativeConvert, localeDir, t, type LocaleId } from '../lib/global'
+import { PACK_CHECKED, REGION_PACKS, policyReviewDate, regionPack } from '../lib/regionPacks'
 import { analyseNote, emarSignals, integrationRows, interpretSchads, ndiaBulkRows, parseClaimCsv, rankVacant, toCsv, validateClaimLines, type ClaimLine } from '../lib/competitorGaps'
 import { loadQueue, saveQueue, enqueue } from '../lib/careEngine'
 
@@ -10,7 +15,7 @@ const demoClaims:ClaimLine[]=[
  {participant:'DEMO Participant B',ndisNumber:'',date:new Date().toISOString().slice(0,10),supportItem:'04_104_0125_6_1',hours:3,unitPrice:72,invoiceRef:'DEMO-2'}]
 
 export function CompetitorGapCentre(ctx:Ctx&{initial?:string}){
- const tabs=['Claiming & PRODA file','SCHADS','Offline queue','eMAR depth','Family portal','Vacant shifts','AI note check','Integrations']
+ const tabs=['Claiming & PRODA file','SCHADS','Offline queue','eMAR depth','Family portal','Vacant shifts','AI note check','Integrations','Remittance & PACE readiness','Trust & pilot gates','Pilot onboarding','Global']
  const [tab,setTab]=useState(ctx.initial&&tabs.includes(ctx.initial)?ctx.initial:tabs[0])
  return <section className="space-y-4" aria-label="Competitor gap-fill centre">
   <div className={card}><div className="flex flex-wrap justify-between gap-3"><div>
@@ -22,6 +27,7 @@ export function CompetitorGapCentre(ctx:Ctx&{initial?:string}){
   {tab===tabs[0]&&<Claiming ctx={ctx}/>} {tab===tabs[1]&&<Schads ctx={ctx}/>} {tab===tabs[2]&&<Offline ctx={ctx}/>}
   {tab===tabs[3]&&<Emar ctx={ctx}/>} {tab===tabs[4]&&<Family ctx={ctx}/>} {tab===tabs[5]&&<Vacant ctx={ctx}/>}
   {tab===tabs[6]&&<NoteCheck ctx={ctx}/>} {tab===tabs[7]&&<Integrations ctx={ctx}/>}
+  {tab===tabs[8]&&<Remittance ctx={ctx}/>} {tab===tabs[9]&&<TrustGates/>} {tab===tabs[10]&&<PilotOnboarding ctx={ctx}/>} {tab===tabs[11]&&<GlobalCentre ctx={ctx}/>}
  </section>
 }
 function Claiming({ctx}:{ctx:Ctx}){
@@ -122,5 +128,134 @@ function Integrations({ctx}:{ctx:Ctx}){
  <label className="text-sm font-bold">Connection status<select className="input mt-1" value={settings.status??'CSV export only'} onChange={e=>save({status:e.target.value})}><option>CSV export only</option><option>OAuth requested</option><option>Not used</option></select></label></div>
  <div className="flex flex-wrap gap-2 mt-4"><button className="btn-primary" onClick={()=>{download(`forgesync-${system.toLowerCase().replace(/\s/g,'-')}-export.csv`,toCsv(integrationRows(system,rows)));ctx.toast('success',`${system} export downloaded — review before importing.`)}}>Download {system} CSV</button>
  <button className="btn-ghost" onClick={()=>download('forgesync-integration-settings.json',JSON.stringify({system,...settings,credentialsStored:false},null,2))}>Export settings</button></div>
- <ul className="text-sm mt-4 space-y-1" style={muted}><li>Xero: invoice/timesheet CSV with contact, date, quantity, unit amount, account code.</li><li>MYOB: customer, date, quantity, price, account, memo.</li><li>Employment Hero/KeyPay: employee, date, hours, pay rate, pay category — payroll verifies SCHADS interpretation.</li></ul></div>
+ <ul className="text-sm mt-4 space-y-1" style={muted}><li>Xero: invoice/timesheet CSV with contact, date, quantity, unit amount, account code.</li><li>MYOB: customer, date, quantity, price, account, memo.</li><li>Employment Hero/KeyPay: employee, date, hours, pay rate, pay category — payroll verifies SCHADS interpretation.</li></ul>
+ <ConnectionPanel ctx={ctx} system={system} mappingCode={settings.code??''}/></div>
+}
+function ConnectionPanel({ctx,system,mappingCode}:{ctx:Ctx;system:string;mappingCode:string}){
+ const providerId=(system.toLowerCase().replace(/\s/g,'_')) as IntegrationProvider
+ const spec=providerSpec(providerId)
+ const [conn,setConn]=useState<any>(null);const [log,setLog]=useState<any[]>([]);const [err,setErr]=useState('')
+ const load=async()=>{ if(ctx.demo||!ctx.orgId){setErr('Demo/device mode — connection records are live-only (migration 0022).');return}
+  const c=await fetchLiveRows('integration_connections',ctx.orgId); const l=await fetchLiveRows('integration_sync_log',ctx.orgId)
+  if(c.error){setErr(c.error);return} setErr(''); setConn(c.rows.find(r=>r.provider===providerId)??null); setLog(l.rows.slice(0,8)) }
+ useEffect(()=>{load()},[providerId,ctx.orgId,ctx.demo])
+ const requestOAuth=async()=>{ if(!ctx.orgId)return
+  const issues=validateMapping(providerId,{defaultAccountCode:mappingCode})
+  if(issues.length){ctx.toast('error',issues[0].message);return}
+  const payload={provider:providerId,status:'oauth_requested',mapping:{defaultAccountCode:mappingCode},scopes:spec?.scopes??[],sync_entities:spec?.entities??[]}
+  const r=conn?await updateLiveRow('integration_connections',conn.id,payload,ctx.orgId)
+    :await insertLiveRow('integration_connections',payload,ctx.orgId)
+  if(r.error){ctx.toast('error',`Could not save connection request (${r.error})`);return}
+  ctx.toast('success',`${system} OAuth requested — not connected until an org admin approves in ${system} and the server callback stores tokens in the vault.`);load() }
+ const queueSync=async()=>{ if(!ctx.orgId)return
+  const item=syncQueueItem(providerId,'timesheets',ctx.workers?.length??0)
+  const r=await insertLiveRow('integration_sync_log',{...item,connection_id:conn?.id},ctx.orgId)
+  if(r.error){ctx.toast('error',`Sync not queued (${r.error})`);return}
+  ctx.toast('success','Sync queued in the log — no sender runs until OAuth is connected; CSV export works today.');load() }
+ return <div className="mt-5 border-t pt-4" style={{borderColor:'var(--border)'}}>
+  <h4 className="font-extrabold">Live connection — {system}</h4>
+  <p className="text-sm mt-1" style={muted}>Status: <b>{connectionLabel(conn?.status)}</b>. {spec?.setupNote} Tokens are never stored in the browser or database tables — server vault reference only. Webhook receiver: <code>/api/integrations/webhook/{providerId}</code> (labelled stub, fail-closed until a signing secret is set).</p>
+  {err&&<p className="text-sm mt-2" style={muted}>{err}</p>}
+  <div className="flex flex-wrap gap-2 mt-3">
+   <button className="btn-ghost" disabled={!!err} onClick={requestOAuth}>Request OAuth connection</button>
+   <button className="btn-ghost" disabled={!!err} onClick={queueSync}>Queue sync (log only)</button>
+   <button className="btn-ghost" onClick={load}>Refresh status</button></div>
+  {log.length>0&&<div className="overflow-x-auto mt-3"><table><thead><tr><th>When</th><th>Provider</th><th>Entity</th><th>Status</th><th>Records</th></tr></thead>
+   <tbody>{log.map((r:any)=><tr key={r.id}><td>{String(r.created_at??'').slice(0,16).replace('T',' ')}</td><td>{r.provider}</td><td>{r.entity}</td><td>{r.status}</td><td>{r.records_total}</td></tr>)}</tbody></table></div>}
+ </div>
+}
+
+function Remittance({ctx}:{ctx:Ctx}){
+ const [text,setText]=useState('Invoice Reference,Amount Paid,Status,Reason\nDEMO-1,140.46,Paid,\nDEMO-2,0,Rejected,Support item not in plan')
+ const [claimedText,setClaimedText]=useState('DEMO-1=140.46\nDEMO-2=144.00')
+ const claimed=Object.fromEntries(claimedText.split(/\n/).map(l=>l.split('=')).filter(x=>x[0]).map(([k,v])=>[k.trim(),Number(v)||0]))
+ const rows=reconcileRemittance(parseRemittanceCsv(text),claimed)
+ return <div className={card}><h3 className="font-extrabold">Remittance import & reconciliation + PACE/PRODA readiness</h3>
+ <p className="text-sm mt-1" style={muted}>Paste the remittance advice from myplace/PACE and your claimed totals. ForgeSync reconciles locally — it does not lodge claims or hold PRODA credentials. Fix rejected lines and re-export only those.</p>
+ <div className="grid md:grid-cols-2 gap-4 mt-4">
+ <label className="text-sm font-bold">Remittance CSV<textarea className="input mt-2 font-mono text-[13px]" rows={6} value={text} onChange={e=>setText(e.target.value)}/></label>
+ <label className="text-sm font-bold">Claimed totals (ref=amount)<textarea className="input mt-2 font-mono text-[13px]" rows={6} value={claimedText} onChange={e=>setClaimedText(e.target.value)}/></label></div>
+ <div className="overflow-x-auto mt-4"><table><thead><tr><th>Reference</th><th>Claimed</th><th>Paid</th><th>Variance</th><th>Outcome</th><th>Reason</th></tr></thead>
+ <tbody>{rows.map((r,i)=><tr key={i}><td>{r.invoiceRef}</td><td>{r.claimed??'—'}</td><td>{r.paid}</td><td>{r.variance??'—'}</td><td><b>{r.outcome.replace(/_/g,' ')}</b></td><td>{r.reason??''}</td></tr>)}</tbody></table></div>
+ <button className="btn-ghost mt-4" onClick={()=>{download('forgesync-remittance-reconciliation.csv',toCsv(rows.map(r=>({Reference:r.invoiceRef,Claimed:r.claimed??'',Paid:r.paid,Variance:r.variance??'',Outcome:r.outcome,Reason:r.reason??''}))));ctx.toast('success','Reconciliation exported.')}}>Export reconciliation</button>
+ <h4 className="font-extrabold mt-6">PACE/PRODA application & readiness checklist</h4>
+ <ol className="list-decimal ml-5 mt-2 text-sm space-y-1" style={muted}>{PACE_PRODA_CHECKLIST.map(x=><li key={x}>{x}</li>)}</ol></div>
+}
+function TrustGates(){
+ const [done,setDone]=useState<Record<string,boolean>>(()=>{try{return JSON.parse(localStorage.getItem('fs-trust-gates')??'{}')}catch{return{}}})
+ const toggle=(id:string)=>{const n={...done,[id]:!done[id]};setDone(n);try{localStorage.setItem('fs-trust-gates',JSON.stringify(n))}catch{}}
+ return <div className={card}><h3 className="font-extrabold">Trust centre readiness gates</h3>
+ <p className="text-sm mt-1" style={muted}>Honest launch gates — ticking here is a local checklist only, not certification. Public pages: /security /privacy /terms /accessibility. Contact forgesync.pro@outlook.com.</p>
+ <div className="overflow-x-auto mt-4"><table><thead><tr><th>Done</th><th>Gate</th><th>Owner</th><th>Evidence</th><th>Blocks</th></tr></thead>
+ <tbody>{TRUST_GATES.map(g=><tr key={g.id}><td><input type="checkbox" aria-label={g.label} checked={!!done[g.id]} onChange={()=>toggle(g.id)}/></td><td><b>{g.label}</b></td><td>{g.owner}</td><td>{g.evidence}</td><td>{g.blocks}</td></tr>)}</tbody></table></div></div>
+}
+function PilotOnboarding({ctx}:{ctx:Ctx}){
+ const key=`fs-pilot-onboarding:${ctx.orgId??'demo'}`
+ const [done,setDone]=useState<Record<number,boolean>>(()=>{try{return JSON.parse(localStorage.getItem(key)??'{}')}catch{return{}}})
+ const [backup,setBackup]=useState('')
+ const toggle=(i:number)=>{const n={...done,[i]:!done[i]};setDone(n);try{localStorage.setItem(key,JSON.stringify(n))}catch{}}
+ const sum=backup?backupSummary(backup):null
+ return <div className={card}><h3 className="font-extrabold">Demo / founding-pilot onboarding wizard</h3>
+ <p className="text-sm mt-1" style={muted}>Fake data first, supervised real-data go-live only after trust gates. Progress is saved on this device for this organisation.</p>
+ <ol className="mt-4 space-y-3">{PILOT_ONBOARDING_STEPS.map((s,i)=><li key={s.step} className="flex gap-3"><input type="checkbox" aria-label={s.step} checked={!!done[i]} onChange={()=>toggle(i)}/><span className="text-sm"><b>{i+1}. {s.step}</b><br/><span style={muted}>{s.detail}</span></span></li>)}</ol>
+ <h4 className="font-extrabold mt-6">Backup drill — verify an export</h4>
+ <p className="text-sm mt-1" style={muted}>Paste a backup bundle JSON to check tables/rows/checksum presence before restore-preview into a test organisation. Live restore stays preview-only by design.</p>
+ <textarea className="input mt-2 font-mono text-[12px]" rows={4} value={backup} onChange={e=>setBackup(e.target.value)} placeholder="Paste backup JSON…"/>
+ {sum&&<p className="text-sm mt-2"><b>{sum.ok?'Looks valid':'Problems found'}</b> — org {sum.org}, {sum.tables} tables, {sum.rows} rows, checksum {sum.checksum}… {sum.problems.join(' ')}</p>}
+ </div>
+}
+
+function GlobalCentre({ctx}:{ctx:Ctx}){
+ const key=`fs-locale:${ctx.orgId??'demo'}`
+ const [locale,setLocale]=useState<LocaleId>(()=>{try{return (localStorage.getItem(key) as LocaleId)||'en-AU'}catch{return 'en-AU'}})
+ const [packId,setPackId]=useState('AU')
+ const pack=COUNTRY_PACKS.find(p=>p.id===packId)??COUNTRY_PACKS[0]
+ const choose=(l:LocaleId)=>{setLocale(l);try{localStorage.setItem(key,l)}catch{}
+  document.documentElement.lang=l;document.documentElement.dir=localeDir(l)}
+ const keys=['home','today','participants','workers','roster','notes','incidents','medication','billing','settings','emergency','firstAid'] as const
+ return <div className={card}><h3 className="font-extrabold">Global-ready: language, country packs, currency, residency</h3>
+ <p className="text-sm mt-1" style={muted}>Starter shell translations (full-app localisation is roadmap). Billing stays AUD — conversions are indicative display only. No country compliance claimed beyond work done.</p>
+ <div className="grid sm:grid-cols-2 gap-3 mt-4">
+ <label className="text-sm font-bold">Language (this organisation, this device)<select className="input mt-1" value={locale} onChange={e=>choose(e.target.value as LocaleId)}>{LOCALES.map(l=><option key={l.id} value={l.id}>{l.label}</option>)}</select></label>
+ <label className="text-sm font-bold">Country pack<select className="input mt-1" value={packId} onChange={e=>setPackId(e.target.value)}>{COUNTRY_PACKS.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select></label></div>
+ <div dir={localeDir(locale)} lang={locale} className="flex flex-wrap gap-2 mt-4">{keys.map(k=><span key={k} className="badge">{t(locale,k)}</span>)}</div>
+ <div className="overflow-x-auto mt-4"><table><tbody>
+ <tr><th>Person / worker terms</th><td>{pack.personTerm} / {pack.workerTerm}</td></tr>
+ <tr><th>Funding</th><td>{pack.fundingLabel}</td></tr>
+ <tr><th>Claiming</th><td>{pack.claimingLabel}</td></tr>
+ <tr><th>Tax label</th><td>{pack.taxLabel}</td></tr>
+ <tr><th>Emergency</th><td><b>{pack.emergencyNumber}</b></td></tr>
+ <tr><th>Timezone</th><td>{pack.timezone} — today: {formatDateLocale(new Date().toISOString(),pack.locale,pack.timezone)}</td></tr>
+ <tr><th>Pricing display</th><td>Setup {formatMoney(499,'AUD',pack.locale)} AUD ≈ {formatMoney(indicativeConvert(499,pack.currency)??499,pack.currency,pack.locale)} indicative; $300/10 workers/mo AUD ≈ {formatMoney(indicativeConvert(300,pack.currency)??300,pack.currency,pack.locale)} indicative</td></tr>
+ <tr><th>Compliance</th><td>{pack.complianceNote}</td></tr>
+ </tbody></table></div>
+ <RegionCompliance ctx={ctx} packId={packId}/>
+ <h4 className="font-extrabold mt-6">Data residency</h4>
+ <ul className="text-sm mt-2 space-y-1" style={muted}>{DATA_RESIDENCY.map(r=><li key={r.region}><b>{r.region}</b> — {r.status}. {r.detail}</li>)}</ul>
+ </div>
+}
+
+function RegionCompliance({ctx,packId}:{ctx:Ctx;packId:string}){
+ const pack=regionPack(packId)
+ const key=`fs-region-pack:${ctx.orgId??'demo'}`
+ const [applied,setApplied]=useState<string>(()=>{try{return localStorage.getItem(key)??''}catch{return ''}})
+ const [audit,setAudit]=useState<string[]>(()=>{try{return JSON.parse(localStorage.getItem(key+':audit')??'[]')}catch{return[]}})
+ const apply=()=>{const note=`${new Date().toISOString()} region pack ${applied||'none'} -> ${pack.id} applied (preview defaults: ${pack.timezone}, ${pack.currency}, ${pack.terminology}); local legal review gate open`
+  const next=[note,...audit].slice(0,20);setApplied(pack.id);setAudit(next)
+  try{localStorage.setItem(key,pack.id);localStorage.setItem(key+':audit',JSON.stringify(next))}catch{}
+  ctx.toast('success',`${pack.label} compliance pack applied for this organisation (device record). Set the same region in Organisation Settings to save it org-wide.`)}
+ return <div className="mt-6 border-t pt-4" style={{borderColor:'var(--border)'}}>
+ <h4 className="font-extrabold">{pack.label} compliance pack — auto-loaded</h4>
+ <p className="text-sm mt-1" style={muted}>Draft guidance, <b>not legal advice</b>. Every entry sourced from an official regulator/government page, checked {PACK_CHECKED}. Local legal/regulatory review is required before relying on this pack. Emergency <b>{pack.emergency}</b> · Poisons {pack.poisons}.</p>
+ <div className="overflow-x-auto mt-3"><table><thead><tr><th>Area</th><th>Summary</th><th>Official source (checked {PACK_CHECKED})</th></tr></thead>
+ <tbody>{pack.entries.map(en=><tr key={en.area}><td><b>{en.area}</b>{en.verifyLocally?' — verify locally':''}</td><td>{en.summary}</td>
+ <td><a href={en.url} target="_blank" rel="noreferrer">{en.source}</a></td></tr>)}</tbody></table></div>
+ <div className="grid md:grid-cols-2 gap-4 mt-4 text-sm">
+ <div><b>Policy templates checklist</b> (review by {policyReviewDate()})<ul className="mt-2 space-y-1" style={muted}>{pack.policies.map(x=><li key={x}>○ {x} — review {policyReviewDate()}</li>)}</ul></div>
+ <div><b>Procedure library</b><ul className="mt-2 space-y-1" style={muted}>{pack.procedures.map(x=><li key={x}>• {x}</li>)}</ul></div></div>
+ <div className="flex flex-wrap gap-2 mt-4 items-center">
+ <button className="btn-primary" onClick={apply}>Apply {pack.label} pack{applied?` (current: ${applied})`:''}</button>
+ <span className="text-sm" style={muted}>Preview: timezone {pack.timezone}, currency {pack.currency}, terminology “{pack.terminology}”, claiming “{pack.claimingDefault}”. Region change is audit-noted below; org-wide save is in Organisation Settings → Region.</span></div>
+ {audit.length>0&&<ul className="text-xs mt-3 space-y-1" style={muted}>{audit.map((a,i)=><li key={i}>{a}</li>)}</ul>}
+ </div>
 }

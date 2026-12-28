@@ -27,5 +27,44 @@
   "scope": "/",
   "short_name": "ForgeSync",
   "start_url": "/",
-  "theme_color": "#0b1220"
+  "theme_color": "#0b1220",
+  "id": "/",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "shortcuts": [
+    {
+      "name": "Today",
+      "short_name": "Today",
+      "url": "/?shortcut=today",
+      "description": "Shifts and tasks today"
+    },
+    {
+      "name": "Progress note",
+      "short_name": "Note",
+      "url": "/?shortcut=note",
+      "description": "Write a progress note"
+    },
+    {
+      "name": "First Aid",
+      "short_name": "First Aid",
+      "url": "/?shortcut=first-aid",
+      "description": "First Aid Hub (emergency: 000)"
+    }
+  ],
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url"
+    }
+  },
+  "categories": [
+    "business",
+    "medical",
+    "productivity"
+  ]
 }

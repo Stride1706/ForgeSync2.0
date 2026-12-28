@@ -893,6 +893,16 @@ const MODULES: Record<string, ModuleSpec> = {
       dt('service_due', 'Service / test-and-tag due', { help: 'Hoists, beds, AEDs and electrical items — overdue servicing is a safety and audit risk.' }),
       num('purchase_cost', 'Purchase cost ($)'),
       sel('status', 'Status', ['in_service', 'in_storage', 'under_repair', 'missing', 'written_off', 'disposed']),
+      tx('brand', 'Brand'), tx('model', 'Model'),
+      sel('condition', 'Condition', ['new', 'good', 'fair', 'poor', 'damaged']),
+      dt('last_service_date', 'Last service date'),
+      num('maintenance_interval_days', 'Maintenance interval (days)'),
+      tx('maintenance_provider', 'Maintenance provider'),
+      num('residual_value', 'Residual value ($)'),
+      num('useful_life_years', 'Useful life (years)', { help: 'Drives straight-line book value for insurance and replacement planning.' }),
+      sel('depreciation_method', 'Depreciation method', ['straight_line', 'diminishing_value', 'none']),
+      tx('insurance_policy_ref', 'Insurance policy reference'),
+      ta('maintenance_notes', 'Maintenance history / notes'),
       ta('notes', 'Notes', { placeholder: 'Condition, accessories, manuals, supplier contact…' }),
     ],
     checklist: [
@@ -914,12 +924,13 @@ const MODULES: Record<string, ModuleSpec> = {
     ],
     kpiLabels: ['Assets in service', 'Service overdue', 'Under repair', 'Missing / unlocated', 'Warranty expiring ≤90d', 'Register value ($)'],
     bulkActions: ['Export asset register', 'Assign custodian', 'Schedule servicing', 'Print asset labels', 'Write off selected'],
-    // No live table: there is no generic assets/equipment table in the
-    // migrations (first_aid_assets covers kits/AEDs only). Rows stay
-    // device/demo-labelled and scoped to the active organisation until an
-    // org-scoped assets table (organisation_id + RLS) is migrated.
+    // Live table assets (migration 0022, coordinator+ RLS). Until 0022 is
+    // applied + exposed, live fetch fails honestly and rows stay
+    // device/demo-labelled.
+    liveTable: 'assets', liveTitleField: 'name', liveStatusField: 'status',
+    liveInsertFields: ['name','category','serial_number','brand','model','location_site','custodian','ownership','condition','purchase_date','warranty_expiry','service_due','last_service_date','maintenance_interval_days','maintenance_provider','maintenance_notes','purchase_cost','residual_value','useful_life_years','depreciation_method','insurance_policy_ref','status','notes'],
     emptyTitle: 'No assets recorded yet',
-    emptySub: 'Record this organisation’s equipment, assistive technology and IT devices with location, custodian and service dates. Device/demo rows are labelled until a live asset register table exists.',
+    emptySub: 'Record this organisation’s equipment, assistive technology and IT devices with location, custodian, service dates and book value. Live once migration 0022 is applied; device/demo rows are labelled until then.',
     createLabel: 'Add asset',
   },
 
@@ -937,6 +948,16 @@ const MODULES: Record<string, ModuleSpec> = {
       ta('fees', 'Fees & billing', { placeholder: 'NDIS price-guide rates, bulk-billing, gap fees, cancellation policy…' }),
       sel('consent_sharing', 'Information-sharing consent', ['consent_on_file', 'consent_per_referral', 'no_sharing'], { help: 'Participant consent governs what can be shared — never assume blanket consent.' }),
       sel('preferred', 'Preferred provider?', ['preferred', 'approved', 'use_with_caution', 'do_not_use']),
+      tx('abn', 'ABN'), tx('registration_number', 'NDIS / AHPRA registration number'),
+      sel('compliance_status', 'Compliance status', ['unchecked', 'verified', 'expiring', 'expired', 'suspended']),
+      dt('insurance_expiry', 'Insurance expiry', { help: 'Public liability / professional indemnity — expired insurance blocks referrals.' }),
+      dt('insurance_verified_date', 'Insurance verified date'),
+      dt('qualifications_verified_date', 'Qualifications verified date'),
+      dt('screening_verified_date', 'Screening verified date'),
+      dt('last_verified_date', 'Last verified'), dt('next_review_date', 'Next review date'),
+      num('report_turnaround_days', 'Report turnaround (days)'),
+      tx('languages', 'Languages'), tx('website', 'Website'),
+      sel('status', 'Status', ['active', 'inactive', 'removed']),
       ta('notes', 'Notes', { placeholder: 'Report quality, turnaround, cultural or language strengths…' }),
     ],
     checklist: [
@@ -957,11 +978,11 @@ const MODULES: Record<string, ModuleSpec> = {
     ],
     kpiLabels: ['Approved providers', 'Preferred providers', 'Avg wait (weeks)', 'Referrals this quarter', 'Reports overdue', 'Do-not-use flags'],
     bulkActions: ['Export provider directory', 'Email selected providers', 'Mark preferred', 'Archive inactive providers'],
-    // No live table: there is no external-providers/contacts table in the
-    // migrations. Rows stay device/demo-labelled and scoped to the active
-    // organisation until an org-scoped providers table is migrated.
+    // Live table external_providers (migration 0022, coordinator+ RLS).
+    liveTable: 'external_providers', liveTitleField: 'name', liveStatusField: 'status',
+    liveInsertFields: ['name','discipline','contact_person','email','phone','suburb','website','abn','registration_number','referral_pathway','wait_time','fees','languages','consent_sharing','preferred','compliance_status','insurance_expiry','insurance_verified_date','qualifications_verified_date','screening_verified_date','last_verified_date','next_review_date','report_turnaround_days','status','notes'],
     emptyTitle: 'No external providers yet',
-    emptySub: 'Build this organisation’s directory of allied health, GPs, pharmacies and community services, with referral pathways and consent arrangements. Device/demo rows are labelled until a live providers table exists.',
+    emptySub: 'Build this organisation’s directory of allied health, GPs, pharmacies and community services, with referral pathways, consent and insurance expiry. Live once migration 0022 is applied; device/demo rows are labelled until then.',
     createLabel: 'Add provider',
   },
 
@@ -979,6 +1000,15 @@ const MODULES: Record<string, ModuleSpec> = {
       sel('intake_status', 'Intake status', ['open', 'waitlist_only', 'closed', 'coming_soon'], { help: 'Keep this honest — families plan around it.' }),
       ta('description', 'Plain-English description', { placeholder: 'What the service is, who it suits, what a typical session looks like…' }),
       ta('eligibility', 'Eligibility & requirements', { placeholder: 'Funding type, assessments, ratios, transport, what participants bring…' }),
+      tx('support_item_name', 'Support item name'),
+      num('price_cap', 'Price-guide cap ($)', { help: 'A price above the cap cannot be saved live — check the current NDIS Pricing Arrangements.' }),
+      dt('price_review_date', 'Price review date'),
+      sel('gst_treatment', 'GST treatment', ['gst_free', 'plus_gst', 'gst_included', 'no_gst_not_registered']),
+      tx('ratio', 'Staff ratio', { placeholder: 'e.g. 1:1, 1:2, 1:4' }),
+      num('min_participants', 'Minimum participants'), num('max_participants', 'Maximum participants'),
+      sel('delivery_mode', 'Delivery mode', ['in_person', 'telehealth', 'hybrid', 'community']),
+      sel('status', 'Catalogue status', ['draft', 'published', 'paused', 'retired']),
+      ta('exclusions', 'Exclusions', { placeholder: 'What this service does not cover…' }),
     ],
     checklist: [
       'Price checked against the current NDIS price guide (or funder schedule)',
@@ -998,12 +1028,12 @@ const MODULES: Record<string, ModuleSpec> = {
     ],
     kpiLabels: ['Services offered', 'Open for intake', 'Total capacity', 'Total waitlist', 'Avg utilisation %', 'Prices to review'],
     bulkActions: ['Export catalogue', 'Publish selected', 'Pause intake', 'Review prices'],
-    // No live catalogue table: services/pricing defaults currently live in
-    // organisation_settings.settings.services (jsonb, migration 0009, edited
-    // in Customisation Studio). Rows here stay device/demo-labelled and
-    // scoped to the active organisation until a services table is migrated.
+    // Live table services_catalogue (migration 0022, coordinator+ RLS);
+    // price <= price_cap enforced in the database.
+    liveTable: 'services_catalogue', liveTitleField: 'name', liveStatusField: 'intake_status',
+    liveInsertFields: ['name','category','line_item','support_item_name','unit','price','price_cap','price_review_date','gst_treatment','capacity','waitlist','ratio','min_participants','max_participants','delivery_sites','delivery_mode','intake_status','status','description','eligibility','exclusions'],
     emptyTitle: 'No services in the catalogue yet',
-    emptySub: 'List the supports this organisation offers, with pricing, capacity and delivery sites, so quotes and agreements stay consistent. Device/demo rows are labelled until a live services table exists.',
+    emptySub: 'List the supports this organisation offers, with NDIS codes, pricing against caps, capacity and delivery sites. Live once migration 0022 is applied; device/demo rows are labelled until then.',
     createLabel: 'Add service',
   },
 
@@ -1022,6 +1052,12 @@ const MODULES: Record<string, ModuleSpec> = {
       sel('status', 'Status', ['prospect', 'applied', 'active', 'reporting', 'acquitting', 'closed', 'unsuccessful']),
       ta('obligations', 'Milestones & obligations', { placeholder: 'Outputs, KPIs, data collections (e.g. DEX), insurance, acknowledgement requirements…' }),
       ta('renewal_notes', 'Renewal / variation notes', { placeholder: 'Extension options, variation history, funder relationship notes…' }),
+      tx('program', 'Program'), num('amount_received', 'Amount received ($)'),
+      num('amount_spent', 'Amount spent ($)'),
+      tx('reporting_frequency', 'Reporting frequency', { placeholder: 'e.g. Quarterly, 6-monthly, annual' }),
+      sel('acquittal_status', 'Acquittal status', ['not_due', 'in_preparation', 'submitted', 'accepted', 'overdue']),
+      tx('next_milestone', 'Next milestone'), dt('next_milestone_due', 'Next milestone due'),
+      ta('variation_notes', 'Variation notes'),
     ],
     checklist: [
       'Signed agreement filed with value, dates and obligations extracted',
@@ -1041,11 +1077,11 @@ const MODULES: Record<string, ModuleSpec> = {
     ],
     kpiLabels: ['Active agreements', 'Total value ($)', 'Reports due ≤90d', 'Acquittals outstanding', 'Expiring ≤12 months', 'Pipeline value ($)'],
     bulkActions: ['Export contract register', 'Assign owner', 'Set reporting reminders', 'Archive closed agreements'],
-    // No live table: there is no grants/contracts table in the migrations.
-    // Rows stay device/demo-labelled and scoped to the active organisation
-    // until an org-scoped grants table (organisation_id + RLS) is migrated.
+    // Live table grants_contracts (migration 0022, coordinator+ RLS).
+    liveTable: 'grants_contracts', liveTitleField: 'name', liveStatusField: 'status',
+    liveInsertFields: ['name','funder','contract_number','program','value','amount_received','amount_spent','starts_at','ends_at','reporting_due','reporting_frequency','acquittal_due','acquittal_status','next_milestone','next_milestone_due','owner','status','obligations','renewal_notes','variation_notes'],
     emptyTitle: 'No grants or contracts yet',
-    emptySub: 'Register this organisation’s grant funding and service contracts with milestones, acquittal dates and owners. Device/demo rows are labelled until a live grants table exists.',
+    emptySub: 'Register this organisation’s grant funding and service contracts with milestones, spend, acquittal dates and owners. Live once migration 0022 is applied; device/demo rows are labelled until then.',
     createLabel: 'Add grant / contract',
   },
 
