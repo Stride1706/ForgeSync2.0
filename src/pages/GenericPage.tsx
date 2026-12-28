@@ -1290,11 +1290,6 @@ function ChartView({ ctx, rows, compact = false }: { ctx: Ctx; rows: Row[]; comp
   const top = [...rows]
     .map((r) => ({ r, m: rowMoney(r), p: rowProgress(r) }))
     .sort((a, b) => (b.m?.value ?? b.p?.value ?? 0) - (a.m?.value ?? a.p?.value ?? 0)).slice(0, 6)
-  const insights = [
-    `${rows.filter(isAttention).length} of ${rows.length} records need attention (expiring, overdue or flagged).`,
-    `${rows.filter(isDone).length} records are complete — ${rows.length ? Math.round((rows.filter(isDone).length / rows.length) * 100) : 0}% of this view.`,
-    segments[0] ? `Largest group is “${segments[0].label}” with ${segments[0].value} records.` : '',
-  ].filter(Boolean)
   if (!rows.length && !compact) return (
     <section className="space-y-4">
       <EmptyState title={emptyCopy(ctx).title} sub={emptyCopy(ctx).sub} cta={emptyCta(ctx)} />
@@ -1315,37 +1310,12 @@ function ChartView({ ctx, rows, compact = false }: { ctx: Ctx; rows: Row[]; comp
           </p>
         </InfoCard>
       </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <InfoCard title="Top records" icon={Zap}>
-          <HBars rows={top.map(({ r, m, p }) => ({
-            label: rowTitle(r), value: m?.value ?? p?.value ?? 1,
-            display: m ? money(m.value) : p ? `${Math.round(p.value)}%` : '1',
-          }))} />
-        </InfoCard>
-        <InfoCard title="What the data says" icon={Sparkles}>
-          <ul className="space-y-2.5">
-            {insights.map((s, i) => (
-              <li key={i} className="flex items-start gap-2.5 text-sm leading-relaxed">
-                <CheckCircle2 size={17} color="#16a34a" className="mt-0.5 shrink-0" /><span>{s}</span>
-              </li>))}
-          </ul>
-          {workflowCounts(ctx, rows).length > 0 && (
-            <div className="mt-4">
-              <div className="mb-2 text-sm font-extrabold">Workflow stages</div>
-              <div className="flex flex-wrap gap-1.5">
-                {workflowCounts(ctx, rows).map(({ stage, count }) => (
-                  <span key={stage} className="badge !px-2.5 !py-1"
-                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                    {stage}: <b>{count}</b>
-                  </span>))}
-              </div>
-            </div>)}
-          {ctx.role !== 'support_worker' && (
-            <button className="btn-ghost mt-4" onClick={() => exportRows(ctx, rows, 'report')}>
-              <Download size={15} /> Export report CSV
-            </button>)}
-        </InfoCard>
-      </div>
+      <InfoCard title="Top records" icon={Zap}>
+        <HBars rows={top.map(({ r, m, p }) => ({
+          label: rowTitle(r), value: m?.value ?? p?.value ?? 1,
+          display: m ? money(m.value) : p ? `${Math.round(p.value)}%` : '1',
+        }))} />
+      </InfoCard>
     </section>
   )
 }

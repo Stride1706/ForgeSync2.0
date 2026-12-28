@@ -212,8 +212,12 @@ check('no generic depth fields/checklists auto-added (2026-12-28 dedupe)',
 const genericSrc = read('src/pages/GenericPage.tsx')
 const appSrc2 = read('src/App.tsx')
 check('no generic how-to/checklist filler panels',
-  !/Getting started checklist|What \$\{ctx\.def\.label\} covers|Insights & recommendations/.test(genericSrc)
+  !/Getting started checklist|What \$\{ctx\.def\.label\} covers|Insights & recommendations|What the data says/.test(genericSrc)
   && !/Quick Actions/.test(appSrc2))
+check('chart workflow/export kept once outside removed insights card',
+  /Export all CSV/.test(genericSrc)
+  && /<b>Workflow:<\/b>/.test(genericSrc)
+  && /workflowCounts\(ctx, rows\)/.test(genericSrc))
 
 // Appearance: colours, group symbols, logo/photos
 const appearanceLib = read('src/lib/appearance.ts')
