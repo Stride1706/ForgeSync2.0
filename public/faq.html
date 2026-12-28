@@ -24,12 +24,12 @@ header.site{background:var(--dark);color:#fff;padding:1rem 1.25rem}header.site .
 nav.main{display:flex;flex-wrap:wrap;gap:.35rem 1rem}nav.main a{color:#fff;text-decoration:none;font-size:.95rem}nav.main a:hover,nav.main a[aria-current]{color:#f5c542;text-decoration:underline}
 main{max-width:960px;margin:0 auto;padding:2rem 1.25rem 3rem}h1{font-size:2.1rem;line-height:1.2;margin:.2rem 0 .5rem}h2{font-size:1.35rem;margin:2rem 0 .5rem;border-bottom:2px solid var(--line);padding-bottom:.3rem}h3{font-size:1.1rem;margin:1.4rem 0 .4rem}
 .meta{color:var(--muted);font-size:.95rem}.notice{background:var(--gold-bg);border:1px solid var(--line);border-left:5px solid #c9920a;border-radius:8px;padding:1rem 1.15rem;margin:1.25rem 0}
-table{border-collapse:collapse;width:100%;margin:1rem 0;background:var(--card)}th,td{border:1px solid var(--line);padding:.65rem .75rem;text-align:left;vertical-align:top}th{background:var(--gold-bg)}
+table{border-collapse:collapse;width:100%;max-width:100%;table-layout:auto;margin:1rem 0;background:var(--card);font-size:.95rem;line-height:1.45}th,td{border:1px solid var(--line);padding:.6rem .7rem;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;min-width:0}th{background:var(--gold-bg)}
 ul,ol{padding-left:1.4rem}li{margin:.3rem 0}details{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.9rem 1.1rem;margin:.7rem 0}summary{font-weight:700;cursor:pointer}
 label{display:block;font-weight:700;margin:1rem 0 .3rem}input,select,textarea{width:100%;padding:.7rem;border:1px solid #999;border-radius:6px;font:inherit;background:#fff}textarea{min-height:160px}
 button{background:#111;color:#f5c542;border:0;border-radius:8px;padding:.85rem 1.4rem;font:inherit;font-weight:800;cursor:pointer;margin-top:1.2rem}button:hover{background:#333}
 footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-size:.93rem}footer.site .wrap{max-width:960px;margin:0 auto}footer.site a{color:#f5c542}footer nav{display:flex;flex-wrap:wrap;gap:.35rem 1rem;margin:.7rem 0}
-@media(max-width:640px){body{font-size:16px}h1{font-size:1.7rem}table{display:block;overflow-x:auto}}
+@media(max-width:640px){body{font-size:16px}h1{font-size:1.7rem}table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}th,td{padding:.5rem .55rem;min-width:7rem}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -45,7 +45,7 @@ footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-si
 <p class="meta">Last updated: 28 December 2026 &middot; ForgeSync, operated by Michael Aylett, sole trader, ABN 60 133 462 897</p>
 
 <details open><summary>What is ForgeSync?</summary>
-<p>ForgeSync is care-operations software for Australian providers &mdash; participant and worker records, rostering, forms, notes, incidents, compliance tracking and reporting in one workspace per organisation, with role-based access controlled by the organisation&rsquo;s owner/administrators.</p></details>
+<p>ForgeSync is care-operations software for Australian providers &mdash; participant and worker records, rostering, eMAR, forms, notes, incidents, compliance, NDIS bulk claiming/remittance, indicative SCHADS, offline queue, family controls, vacant-shift matching, AI note checks, assets/providers/services/grants, OAuth-ready integrations, region packs, starter languages and reporting in one workspace per organisation, with role-based access controlled by the organisation&rsquo;s owner/administrators.</p></details>
 
 <details><summary>How much does ForgeSync cost?</summary>
 <p>A one-off setup fee of <strong>$499 AUD for founding organisations</strong> ($999 AUD standard setup thereafter), plus <strong>$300 AUD per month per 10 workers</strong>, charged in blocks of 10 workers. For example, an organisation with up to 10 workers pays the setup fee plus $300/month; 11&ndash;20 workers is $600/month. See the <a href="/terms">Terms</a> for the full pricing wording.</p></details>
@@ -54,16 +54,28 @@ footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-si
 <p>No. ForgeSync is operated by a sole trader (Michael Aylett, ABN 60 133 462 897) who is not currently registered for GST, so no GST is added to the prices above while that remains the case. If that changes, account owners will be notified before any GST-inclusive pricing applies.</p></details>
 
 <details><summary>Can I sign up, check out or start a trial online today?</summary>
-<p>Not yet. Payment processing (Stripe) is not connected, so there is no online checkout and no self-service trial to start today &mdash; we will not advertise one as available until billing is actually connected. In the meantime, access and demonstrations are arranged directly: <a href="/contact">contact us</a> or email <a href="mailto:forgesync.pro@outlook.com">forgesync.pro@outlook.com</a>. Evaluation access uses demonstration data; see the next questions about real care data.</p></details>
+<p>Not yet. Payment processing (Stripe) is not connected, so there is no online checkout and no self-service trial to start today. Stripe test mode is next; live billing follows legal review and payout approval. We will not advertise checkout/trial until billing is actually connected. In the meantime, access and demonstrations are arranged directly: <a href="/contact">contact us</a> or email <a href="mailto:forgesync.pro@outlook.com">forgesync.pro@outlook.com</a>. Evaluation/pilot access starts with labelled demonstration data; see the next questions about real care data.</p></details>
 
 <details><summary>Where is our data stored?</summary>
 <p>The primary database is hosted with Supabase in the Sydney region, Australia. The application is hosted and delivered via Cloudflare&rsquo;s global network. Some provider support/security processing may occur overseas &mdash; this is explained in the <a href="/privacy">Privacy Policy</a> and on the <a href="/security">Security page</a>.</p></details>
 
 <details><summary>Is ForgeSync proven safe for real participant records?</summary>
-<p>Not yet, and we say so plainly. Tenant isolation and role-based access are built into the design (including database row-level security), but end-to-end support-worker isolation testing is still pending. Until that testing is complete and we confirm it on the <a href="/security">Security page</a>, use demonstration data only and do not enter real participant records.</p></details>
+<p>The live support-worker isolation, form and clock test <strong>passed on 28 December 2026</strong>: assigned participant only, no unassigned participant, no other organisation, no admin/finance, with live clock/note saves. That is strong evidence, not an absolute guarantee or certification. Real-data onboarding still waits for the backup drill, independent legal review and billing readiness, so pilots start with labelled demonstration data. See <a href="/security">Security</a>.</p></details>
+
+<details><summary>What competitor-gap tools are included?</summary>
+<p>All included, no tiers/add-ons: NDIS bulk-file claiming validation, exception export, PRODA/myplace/PACE checklist and remittance reconciliation (ForgeSync does not lodge directly or hold PRODA credentials); indicative SCHADS interpretation with warnings (not a payroll/STP engine); offline PWA queue; eMAR stock/PRN/missed signals; family visibility controls; explainable vacant-shift matching (draft offers only); local AI note completeness/risk check; and distinct Xero/MYOB/Employment Hero/KeyPay CSV exports.</p></details>
+
+<details><summary>Are integrations connected?</summary>
+<p>Not yet. Integration connections/sync log tables are live in the database (migration 0022, row-level security, no anon access) and the framework is OAuth-ready and fail-closed, but no provider is connected and no OAuth tokens are stored in the database or browser. CSV export works today; live sync needs each organisation&rsquo;s scoped OAuth approval and provider setup.</p></details>
+
+<details><summary>Does ForgeSync work outside Australia?</summary>
+<p>Region packs for Australia, New Zealand, the UK, US, Canada and Ireland auto-load terminology, emergency numbers, tax labels, timezones and policy/procedure guidance with official-source links checked 28 December 2026. Starter shell languages include English variants, Spanish, French, German and Arabic (right-to-left). Data is hosted in Sydney today; other data regions and full-app localisation are roadmap. Each country needs local legal/compliance review before launch there.</p></details>
+
+<details><summary>What about assets, providers, services and grants?</summary>
+<p>Live database tables were applied 28 December 2026 (migration 0022): assets with maintenance/depreciation, external providers with compliance/insurance expiry, services catalogue with price-versus-cap checks, and grants/contracts with milestones/acquittal — organisation-scoped, coordinator/admin access only.</p></details>
 
 <details><summary>Who controls access and roles?</summary>
-<p>Your organisation does. There is no public sign-up into your workspace: the account owner/administrators invite users and assign roles. Support workers are designed to see only the participants and functions their role requires; administrators manage the organisation&rsquo;s workspace, settings and branding. Each organisation&rsquo;s data is separated from every other organisation&rsquo;s.</p></details>
+<p>Your organisation does. There is no public sign-up into your workspace: the account owner/administrators invite users and assign roles. Support workers see only assigned participants/shifts plus Forge AI and First Aid (live-tested 28 December 2026); administrators manage the organisation&rsquo;s workspace, settings and branding. Each organisation&rsquo;s data is separated from every other organisation&rsquo;s.</p></details>
 
 <details><summary>Can we see a demo?</summary>
 <p>Yes &mdash; request one via the <a href="/contact">Contact page</a> or by emailing <a href="mailto:forgesync.pro@outlook.com?subject=ForgeSync%20demo%20request">forgesync.pro@outlook.com</a>. Tell us your organisation type and approximate worker numbers. Demos use labelled demonstration data, never real participant records.</p></details>
@@ -79,13 +91,13 @@ footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-si
 <li><strong>Training and go-live</strong> &mdash; administrators first, then support workers, with support by email;</li>
 <li><strong>Ongoing</strong> &mdash; export tools for your records, and pricing per 10 workers as your team grows.</li>
 </ol>
-<p>Onboarding for real care data begins only once the security testing described above is complete.</p></details>
+<p>Isolation testing has passed; onboarding for real care data begins after the backup drill, legal review and billing gates, starting with a fake-data pilot.</p></details>
 
 <details><summary>Does ForgeSync replace our NDIS, medication or first-aid responsibilities?</summary>
 <p>No. ForgeSync is a record-keeping and operations tool. Your organisation remains responsible for NDIS compliance, worker screening, consent, medication policy and clinical decisions. AI-assisted drafting must be reviewed by a qualified human. In an emergency, call 000. See the <a href="/terms">Terms</a>.</p></details>
 
 <details><summary>Can we export our data and leave?</summary>
-<p>Yes. Authorised administrators can export organisation data, and we recommend exporting and verifying a copy before cancelling. After cancellation and a short wind-down period, data is deleted or de-identified as described in the <a href="/privacy">Privacy Policy</a>, except records that must be kept by law.</p></details>
+<p>Yes. Authorised administrators can export organisation data with a checksum and verify the bundle; live restore is preview-only by design. We recommend exporting and verifying a copy before cancelling. After cancellation and a short wind-down period, data is deleted or de-identified as described in the <a href="/privacy">Privacy Policy</a>, except records that must be kept by law.</p></details>
 
 <details><summary>How do we get in touch?</summary>
 <p>Email <a href="mailto:forgesync.pro@outlook.com">forgesync.pro@outlook.com</a> or use the <a href="/contact">Contact page</a> to draft a demo, sales or support message in your own email app. ForgeSync is operated by a sole trader, so there is no guaranteed response-time SLA &mdash; replies come as soon as practicable.</p></details>

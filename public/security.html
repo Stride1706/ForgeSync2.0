@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Security | ForgeSync</title>
-<meta name="description" content="ForgeSync security: Sydney data region, encryption, tenant isolation design and pending testing, backups, breach handling and vulnerability reporting.">
+<meta name="description" content="ForgeSync security: Sydney data region, encryption, tenant isolation live test passed 28 Dec 2026, current limits, backups, breach handling and vulnerability reporting.">
 <link rel="canonical" href="https://forgesync.pages.dev/security">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ForgeSync">
 <meta property="og:title" content="Security | ForgeSync">
-<meta property="og:description" content="ForgeSync security: Sydney data region, encryption, tenant isolation design and pending testing, backups, breach handling and vulnerability reporting.">
+<meta property="og:description" content="ForgeSync security: Sydney data region, encryption, tenant isolation live test passed 28 Dec 2026, current limits, backups, breach handling and vulnerability reporting.">
 <meta property="og:url" content="https://forgesync.pages.dev/security">
 <meta property="og:locale" content="en_AU">
 <meta name="twitter:card" content="summary">
@@ -24,12 +24,12 @@ header.site{background:var(--dark);color:#fff;padding:1rem 1.25rem}header.site .
 nav.main{display:flex;flex-wrap:wrap;gap:.35rem 1rem}nav.main a{color:#fff;text-decoration:none;font-size:.95rem}nav.main a:hover,nav.main a[aria-current]{color:#f5c542;text-decoration:underline}
 main{max-width:960px;margin:0 auto;padding:2rem 1.25rem 3rem}h1{font-size:2.1rem;line-height:1.2;margin:.2rem 0 .5rem}h2{font-size:1.35rem;margin:2rem 0 .5rem;border-bottom:2px solid var(--line);padding-bottom:.3rem}h3{font-size:1.1rem;margin:1.4rem 0 .4rem}
 .meta{color:var(--muted);font-size:.95rem}.notice{background:var(--gold-bg);border:1px solid var(--line);border-left:5px solid #c9920a;border-radius:8px;padding:1rem 1.15rem;margin:1.25rem 0}
-table{border-collapse:collapse;width:100%;margin:1rem 0;background:var(--card)}th,td{border:1px solid var(--line);padding:.65rem .75rem;text-align:left;vertical-align:top}th{background:var(--gold-bg)}
+table{border-collapse:collapse;width:100%;max-width:100%;table-layout:auto;margin:1rem 0;background:var(--card);font-size:.95rem;line-height:1.45}th,td{border:1px solid var(--line);padding:.6rem .7rem;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;min-width:0}th{background:var(--gold-bg)}
 ul,ol{padding-left:1.4rem}li{margin:.3rem 0}details{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.9rem 1.1rem;margin:.7rem 0}summary{font-weight:700;cursor:pointer}
 label{display:block;font-weight:700;margin:1rem 0 .3rem}input,select,textarea{width:100%;padding:.7rem;border:1px solid #999;border-radius:6px;font:inherit;background:#fff}textarea{min-height:160px}
 button{background:#111;color:#f5c542;border:0;border-radius:8px;padding:.85rem 1.4rem;font:inherit;font-weight:800;cursor:pointer;margin-top:1.2rem}button:hover{background:#333}
 footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-size:.93rem}footer.site .wrap{max-width:960px;margin:0 auto}footer.site a{color:#f5c542}footer nav{display:flex;flex-wrap:wrap;gap:.35rem 1rem;margin:.7rem 0}
-@media(max-width:640px){body{font-size:16px}h1{font-size:1.7rem}table{display:block;overflow-x:auto}}
+@media(max-width:640px){body{font-size:16px}h1{font-size:1.7rem}table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}th,td{padding:.5rem .55rem;min-width:7rem}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -43,13 +43,15 @@ footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-si
 
 <h1>Security</h1>
 <p class="meta">Last updated: 28 December 2026 &middot; ForgeSync, operated by Michael Aylett, sole trader, ABN 60 133 462 897</p>
-<div class="notice"><strong>Honest status:</strong> ForgeSync is built with tenant isolation and role-based access by design, and our primary database is hosted in Sydney, Australia. However, end-to-end support-worker isolation testing is still pending. Until that testing is complete and we confirm it here, ForgeSync should <strong>not</strong> be relied on as proven safe for real care data. Evaluation access should use demonstration data only.</div>
+<div class="notice"><strong>Honest status (28 December 2026):</strong> the live support-worker isolation, form and clock test <strong>passed</strong> — the test worker saw only the assigned participant, no unassigned participant, no other organisation and no admin/finance, with clock and progress-note saves persisting. Primary database: Sydney, Australia. Real-data onboarding still waits for the backup drill, independent legal review and billing readiness; pilots use labelled demonstration data first. We claim no security certification or NDIS endorsement.</div>
 
 <h2>Where data lives</h2>
 <ul>
 <li><strong>Primary database:</strong> Supabase, Sydney region (Australia) &mdash; participant, worker and operational records are stored there.</li>
 <li><strong>Hosting and delivery:</strong> Cloudflare hosts and delivers the application over its global network, with DNS and network-level protections.</li>
-<li><strong>Payments:</strong> Stripe will process payments when connected. Stripe is <strong>not yet connected</strong>, so no card checkout is currently available and ForgeSync does not store card details.</li>
+<li><strong>Payments:</strong> Stripe is <strong>not yet connected</strong>; test mode is next, then live billing only after legal review and payout approval. No card checkout is available today and ForgeSync does not store card details.</li>
+<li><strong>Integrations:</strong> Xero/MYOB/Employment Hero/KeyPay/PRODA tooling is OAuth-ready and CSV-capable, but <strong>not connected</strong>. No OAuth tokens are stored in the database or browser; a future server-side flow would hold only an opaque vault reference.</li>
+<li><strong>Region packs &amp; languages:</strong> AU/NZ/UK/US/CA/IE packs carry official-source links checked 28 December 2026. Starter shell languages are in; data residency outside Sydney is roadmap, not live.</li>
 </ul>
 
 <h2>Encryption</h2>
@@ -65,13 +67,14 @@ footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-si
 <li>Role-based permissions are designed so support workers see only the participants and functions their role requires, while organisation administrators manage their own workspace.</li>
 <li>Audit logging records key actions to support accountability and investigation.</li>
 </ul>
-<p><strong>Pending test, stated plainly:</strong> design is not proof. A dedicated support-worker isolation test &mdash; signing in as a test support worker and verifying they cannot see other participants, other organisations, or administrator functions &mdash; is still to be completed. We will update this page when it passes. Until then, do not enter real participant records on the assumption isolation is proven.</p>
+<p><strong>Live test passed 28 December 2026:</strong> a fake test support worker in the Test Organisation saw only the assigned participant (unassigned participant absent from lists, dropdowns and search), no BroCare/other organisation, and no admin, finance, create-participant or create-worker access. Forge AI and First Aid Hub were present. Clock in/out and a typed progress note saved live and persisted after refresh. Wrong-email invitation acceptance was also blocked. Test records were cleaned up/archived and BroCare was untouched. One passed test is evidence, not a guarantee — hence the remaining gates above.</p>
+<p><strong>Depth tables:</strong> migration 0022 was applied 28 December 2026, adding organisation-scoped assets, external providers, services catalogue, grants/contracts, integration connections and sync log with row-level security, four policies per table and zero anon/PUBLIC grants verified.</p>
 
 <h2>Backups, export and restore limits</h2>
 <ul>
 <li>Database backups are provided through our database provider&rsquo;s platform.</li>
-<li>Authorised administrators can export organisation data, and export/restore tooling includes a preview step so administrators can inspect what an export or restore contains before applying it.</li>
-<li><strong>Limit:</strong> a preview is not a full disaster-recovery guarantee. Restore testing is limited, backups expire on a rolling cycle, and no backup system can promise zero data loss. Organisations should keep their own verified exports for records they must retain.</li>
+<li>Authorised administrators can export organisation data with a checksum and verify a backup bundle. <strong>Live restore is preview-only by design</strong> — it shows counts/conflicts and refuses mismatched-organisation backups; it does not overwrite live records.</li>
+<li><strong>Limit:</strong> preview-only restore is not disaster recovery. The backup/restore drill is still a gate, backups expire on a rolling cycle, and no backup system can promise zero data loss. Organisations should keep their own verified exports.</li>
 </ul>
 
 <h2>How we handle incidents and breaches</h2>
@@ -91,7 +94,7 @@ footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-si
 <ul>
 <li>We do not claim ISO 27001, SOC 2, IRAP or any other security certification &mdash; ForgeSync does not hold them.</li>
 <li>We do not claim NDIS Commission endorsement or approval.</li>
-<li>We do not claim the service is proven safe for real care data until the pending isolation testing described above is complete.</li>
+<li>We do not claim customers, testimonials, penetration-test results or absolute safety. Isolation testing passed; backup drill, legal review and pilot proof remain.</li>
 </ul>
 <p>Security questions: <a href="mailto:forgesync.pro@outlook.com?subject=ForgeSync%20security%20enquiry">forgesync.pro@outlook.com</a> &middot; Michael Aylett, sole trader, ABN 60 133 462 897. See also <a href="/privacy">Privacy</a> and <a href="/terms">Terms</a>.</p>
 

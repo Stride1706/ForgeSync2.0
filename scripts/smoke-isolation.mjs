@@ -388,10 +388,11 @@ check('trust wording: Supabase/Cloudflare, RLS, safe-mode, sandbox, assigned-onl
   && /row-level-security \(RLS\)/.test(ultimate) && /\?safe-mode=1/.test(ultimate)
   && /sandboxed iframe \(allow-scripts, no same-origin/.test(ultimate)
   && /support workers are assigned-only/i.test(ultimate))
-check('trust wording: real care data waits for support-worker isolation live test (pending 2026-12-27)',
-  /Real care data should wait until the support-worker isolation live test passes/.test(ultimate)
-  && /pending as at 27 December 2026/.test(ultimate)
-  && /support-worker isolation live test passes/.test(registry))
+check('trust wording: isolation live test passed 2026-12-28, gates remain',
+  /passed on\s+28 December 2026/.test(ultimate)
+  && /backup drill, independent legal review/.test(ultimate)
+  && /isolation live test passed 28 Dec 2026/.test(registry)
+  && !/isolation testing is still pending/.test(read('public/security.html') + read('public/faq.html') + read('public/privacy.html')))
 check('no false trust claims (certification/PITR/residency/every-view-audited)',
   /Not claimed:/.test(ultimate)
   && !/Point-in-time recovery options/.test(registry)
@@ -576,7 +577,7 @@ const pub = (f) => { try { return read('public/' + f) } catch { return '' } }
 check('legal pages exist with version/date/ABN',
   ['privacy.html','terms.html','accessibility.html','security.html','contact.html','faq.html']
     .every((f) => pub(f).includes('28 December 2026') && pub(f).includes('60 133 462 897'))
-  && /Version 1\.0|v1\.0/i.test(pub('privacy.html')) && /Version 1\.0|v1\.0/i.test(pub('terms.html')))
+  && /Version 1\.1/.test(pub('privacy.html')) && /Version 1\.1/.test(pub('terms.html')) && /forgesync\.pro@outlook\.com/.test(pub('contact.html')))
 check('robots/sitemap/security.txt present',
   /Sitemap:/.test(pub('robots.txt')) && /Disallow: \/api\//.test(pub('robots.txt'))
   && ['/privacy','/terms','/security','/faq'].every((r) => pub('sitemap.xml').includes(r))
@@ -617,6 +618,13 @@ check('logo small transform + manifest honest sizes + no supabase preload config
 check('form count substantiated 26x14x3=1092',
   /26 categories/.test(read('src/lib/formTemplates.ts')))
 
+check('public info 2026-12-28: gap/depth/global/OAuth/Stripe/legal factual',
+  /migration 0022/i.test(pub('security.html')) && /OAuth-ready/.test(pub('faq.html'))
+  && /not connected/.test(pub('faq.html')) && /official-source/.test(pub('faq.html'))
+  && /Stripe test mode is next/.test(pub('faq.html') + pub('terms.html') + read('index.html'))
+  && /pending independent Australian legal review/.test(pub('privacy.html') + pub('terms.html'))
+  && /preview-only/.test(pub('security.html')) && /No GST is added while/i.test(read('index.html'))
+  && /overflow-wrap:anywhere/.test(pub('security.html')))
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)
 // 2026-12-28 worker live test fixes

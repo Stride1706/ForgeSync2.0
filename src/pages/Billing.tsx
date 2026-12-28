@@ -177,7 +177,8 @@ export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
         <div className={card} role="note" style={{ borderColor: '#f59e0b' }}>
           <p className="text-sm font-semibold">
             Billing not yet connected — no payment or trial checkout is available yet;
-            pricing shown for planning, talk to us.
+            Stripe test mode is next, then live billing only after legal review and payout approval.
+            Pricing shown for planning, talk to us at forgesync.pro@outlook.com.
           </p>
         </div>
       )}
@@ -187,7 +188,7 @@ export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
         <ul className="text-sm space-y-2 mt-3" style={muted}>
           {billingConnected
             ? <li>• {TRIAL_DAYS}-day trial through Stripe Checkout. Card details go to Stripe, never ForgeSync.</li>
-            : <li>• Stripe checkout (including any trial) opens only once billing is connected — until then there is nothing to pay and no card is taken.</li>}
+            : <li>• Stripe test mode is next; checkout (including any trial) opens only once live billing is connected after legal review — until then there is nothing to pay and no card is taken.</li>}
           <li>• Monthly price is counted in blocks of {PRICING.workersPerBlock} active workers — 1–10 workers is {aud(300)}/month, 11–20 is {aud(600)}/month, and so on.</li>
           <li>• If payment fails, the organisation gets a {GRACE_DAYS}-day grace period, then read-only mode.</li>
           <li>• Safety tools stay available in read-only mode: clock in/out, incident reporting, First Aid Hub and Medication Reference.</li>
@@ -199,6 +200,7 @@ export function PricingPage(ctx: BillingCtx & { publicView?: boolean }) {
           <li>• <b>Setup deliverables:</b> organisation setup, branding, worker/participant import and training are included in the setup fee.</li>
           <li>• <b>Migration scope:</b> standard import of workers/participants is included; large or messy historical migrations are scoped and quoted before work starts.</li>
           <li>• <b>Cancellation:</b> cancel the monthly plan and export your organisation data; setup fees cover work already done.</li>
+          <li>• <b>Included, no add-ons:</b> claiming/remittance tools, indicative SCHADS, offline queue, eMAR depth, family controls, vacant-shift matching, AI note check, assets/providers/services/grants, OAuth-ready integrations (not connected yet), region packs and starter languages.</li>
         </ul>
         {ctx.publicView && ctx.onSignIn && (
           <button className="btn-primary mt-4" onClick={ctx.onSignIn}>

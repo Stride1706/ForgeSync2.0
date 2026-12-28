@@ -24,12 +24,12 @@ header.site{background:var(--dark);color:#fff;padding:1rem 1.25rem}header.site .
 nav.main{display:flex;flex-wrap:wrap;gap:.35rem 1rem}nav.main a{color:#fff;text-decoration:none;font-size:.95rem}nav.main a:hover,nav.main a[aria-current]{color:#f5c542;text-decoration:underline}
 main{max-width:960px;margin:0 auto;padding:2rem 1.25rem 3rem}h1{font-size:2.1rem;line-height:1.2;margin:.2rem 0 .5rem}h2{font-size:1.35rem;margin:2rem 0 .5rem;border-bottom:2px solid var(--line);padding-bottom:.3rem}h3{font-size:1.1rem;margin:1.4rem 0 .4rem}
 .meta{color:var(--muted);font-size:.95rem}.notice{background:var(--gold-bg);border:1px solid var(--line);border-left:5px solid #c9920a;border-radius:8px;padding:1rem 1.15rem;margin:1.25rem 0}
-table{border-collapse:collapse;width:100%;margin:1rem 0;background:var(--card)}th,td{border:1px solid var(--line);padding:.65rem .75rem;text-align:left;vertical-align:top}th{background:var(--gold-bg)}
+table{border-collapse:collapse;width:100%;max-width:100%;table-layout:auto;margin:1rem 0;background:var(--card);font-size:.95rem;line-height:1.45}th,td{border:1px solid var(--line);padding:.6rem .7rem;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;min-width:0}th{background:var(--gold-bg)}
 ul,ol{padding-left:1.4rem}li{margin:.3rem 0}details{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.9rem 1.1rem;margin:.7rem 0}summary{font-weight:700;cursor:pointer}
 label{display:block;font-weight:700;margin:1rem 0 .3rem}input,select,textarea{width:100%;padding:.7rem;border:1px solid #999;border-radius:6px;font:inherit;background:#fff}textarea{min-height:160px}
 button{background:#111;color:#f5c542;border:0;border-radius:8px;padding:.85rem 1.4rem;font:inherit;font-weight:800;cursor:pointer;margin-top:1.2rem}button:hover{background:#333}
 footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-size:.93rem}footer.site .wrap{max-width:960px;margin:0 auto}footer.site a{color:#f5c542}footer nav{display:flex;flex-wrap:wrap;gap:.35rem 1rem;margin:.7rem 0}
-@media(max-width:640px){body{font-size:16px}h1{font-size:1.7rem}table{display:block;overflow-x:auto}}
+@media(max-width:640px){body{font-size:16px}h1{font-size:1.7rem}table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}th,td{padding:.5rem .55rem;min-width:7rem}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>

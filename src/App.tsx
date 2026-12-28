@@ -4112,13 +4112,13 @@ export default function App() {
                 { icon: Users, title: 'Participants & care plans', body: 'Intake, goals, risks, contacts and plans in one record per person.' },
                 { icon: Clock3, title: 'Support worker app', body: 'Workers clock in and out and see only their assigned shifts and people.' },
                 { icon: ShieldAlert, title: 'Incidents & reportable triage', body: 'Log it fast, triage severity, and track follow-up to closure.' },
-                { icon: Pill, title: 'Medication', body: 'Medication records, administration sign-off and a built-in reference.' },
+                { icon: Pill, title: 'Medication & eMAR', body: 'Rounds, administration sign-off, stock/PRN/missed-dose signals and a built-in reference.' },
                 { icon: BadgeCheck, title: 'Compliance & credentials', body: 'WWVP, screening, first aid and training expiry alerts before they lapse.' },
-                { icon: Landmark, title: 'NDIS claiming & funding', body: 'Track budgets and prepare claims from the shifts you actually delivered.' },
+                { icon: Landmark, title: 'NDIS claiming & funding', body: 'Bulk-file validation, remittance reconciliation and funding tracking. Direct PRODA lodgement needs NDIA approval.' },
                 { icon: ClipboardList, title: '1,092-form library', body: 'Fillable care-sector forms — assign, draft, submit, print and export.' },
                 { icon: Brain, title: 'Forge AI assistant', body: 'Ask questions and draft notes with AI help inside your organisation.' },
                 { icon: HeartHandshake, title: 'First Aid Hub', body: 'Plain-English first-aid guidance workers can open mid-shift.' },
-                { icon: Baby, title: 'Family portal', body: 'Families see the updates and plans you choose to share — nothing more.' },
+                { icon: Baby, title: 'Family, assets, grants & more', body: 'Family visibility controls, assets, external providers, services catalogue and grants/contracts — included, not add-ons.' },
                 { icon: ScrollText, title: 'Audit trail', body: 'Who did what, when — a record you can stand behind at audit time.' },
               ].map(({ icon: Icon, title, body }) => (
                 <li key={title} className="auth-cap-card">
@@ -4173,12 +4173,14 @@ export default function App() {
               <p className="auth-standout-eyebrow">Global-ready</p>
               <h2 className="auth-standout-title">Built in Tasmania, <span>ready for the world</span></h2>
               <p className="auth-standout-sub">
-                Country packs for Australia, New Zealand, the UK, US, Canada and Ireland —
-                local terminology, emergency numbers, tax labels and timezones. Starter
-                translations (Spanish, French, German, Arabic with right-to-left) and
-                indicative multi-currency pricing display. Data lives in Sydney today;
-                regional hosting is on the roadmap as pilots sign in each region. Local
-                compliance is assessed per country before launch there — no shortcuts claimed.
+                Pick a region — Australia, New Zealand, the UK, US, Canada or Ireland — and its
+                pack auto-loads terminology, emergency numbers, tax labels, timezones and
+                policy/procedure guidance sourced from official regulators, checked
+                28 December 2026. Starter shell languages: English variants, Spanish,
+                French, German and Arabic (right-to-left). Indicative multi-currency
+                display; billing is AUD. Data lives in Sydney today; regional hosting and
+                full-app localisation are roadmap. Local legal review is required before
+                launch in each country — no compliance shortcuts claimed.
               </p>
             </div>
             <h2 className="auth-section-title">Built for every role</h2>
@@ -4208,14 +4210,14 @@ export default function App() {
             <ul className="auth-points">
               {[
                 { icon: KeyRound, title: 'Owner-approved access', body: 'Nobody joins by signing up. Owners invite or approve every person and assign their role.' },
-                { icon: Building2, title: 'Strict multi-tenancy', body: 'Each organisation sees only its own data. Support workers see only their assigned shifts and people.' },
+                { icon: Building2, title: 'Strict multi-tenancy — live-tested', body: 'Support-worker isolation, form and clock test passed live 28 Dec 2026: assigned participant only, no other organisation, no admin/finance.' },
                 { icon: ShieldCheck, title: 'Safety built in', body: 'First Aid Hub, medication reference, incident triage and credential-expiry alerts on every shift.' },
                 { icon: LayoutDashboard, title: 'Role-based dashboards', body: 'Each person lands on a dashboard and menu built for exactly their job — no clutter, no admin tools they should not touch.' },
                 { icon: UserCheck, title: 'Assigned-only worker access', body: 'Support workers see only their assigned participants and shifts, never the whole organisation.' },
                 { icon: ScrollText, title: 'Audit trail', body: 'Key changes are logged with who and when, so you can answer questions with evidence, not memory.' },
                 { icon: BadgeCheck, title: 'Credential expiry alerts', body: 'Screening, WWVP, first aid, CPR and licence expiries flagged before a worker becomes non-compliant.' },
                 { icon: Palette, title: 'Your branding, per organisation', body: 'Logo, colours and schemes for your organisation only — never leaking into another provider.' },
-                { icon: DatabaseBackup, title: 'Backup & export', body: 'Export your organisation’s data with a checksum, and preview any restore before anything changes.' },
+                { icon: DatabaseBackup, title: 'Backup & export', body: 'Checksum export and bundle verification; live restore is preview-only by design until the backup drill is complete.' },
               ].map(({ icon: Icon, title, body }) => (
                 <li key={title}>
                   <span className="auth-point-icon"><Icon size={18} aria-hidden /></span>
@@ -4239,7 +4241,7 @@ export default function App() {
             <div className="auth-hero-pricing">
               <div className="min-w-0">
                 <strong>$499 founding setup · $300/month per 10 workers</strong>
-                <span>Every feature included, no tiers. Prices in AUD; billing is not yet connected, so no payment is taken today.</span>
+                <span>Every feature included, no tiers. Prices in AUD, no GST added while not registered; billing is not yet connected (Stripe test mode next), so no payment is taken today.</span>
               </div>
               <button type="button" className="btn-white auth-touch" aria-expanded={showPricing}
                 onClick={() => setShowPricing((v) => !v)}>
@@ -4369,10 +4371,10 @@ export default function App() {
           <h2 className="text-xl font-black">Questions, answered honestly</h2>
           <div className="grid md:grid-cols-2 gap-4 mt-4 text-sm leading-relaxed">
             {[
-              ['What does it cost?', '$499 founding setup ($999 standard), then $300/month per 10 active workers. Every feature, no tiers. Billing is not yet connected, so no payment or trial checkout is available today.'],
-              ['Is my organisation\'s data separate?', 'Yes — owner-approved access, role dashboards and organisation-scoped records by design. Support workers see assigned participants and shifts only.'],
+              ['What does it cost?', '$499 founding setup ($999 standard), then $300/month per 10 active workers. Every feature, no tiers. Prices in AUD; no GST added while ForgeSync is not registered for GST. Billing is not yet connected — Stripe test mode is next — so no payment or trial checkout is available today.'],
+              ['Is my organisation\'s data separate?', 'Yes — owner-approved access, role dashboards and organisation-scoped records. The live support-worker isolation/form/clock test passed 28 Dec 2026. Backup drill and legal review remain gates before real-data onboarding.'],
               ['How many forms and pages?', '1,092 fillable form templates (26 categories × 14 topics × 3 form types) and 179 pages across 11 job-ordered groups — counts from the shipped registry and library.'],
-              ['Where is data hosted?', 'Supabase (Sydney region) for database/auth and Cloudflare for hosting. See Security for region, backup, breach handling and current limits.'],
+              ['Where is data hosted?', 'Supabase (Sydney region) for database/auth and Cloudflare for hosting. Region packs and starter languages are in; other data regions are roadmap. See Security for current limits.'],
               ['Can I look before I buy?', 'Open the Live Dream demo workspace with fictional data, take the guided pricing tour, or book a demo and talk to us.'],
               ['Who runs ForgeSync?', `${LEGAL_ENTITY}, ABN ${ABN}. Sales, support and security contact: ${CONTACT_EMAIL}.`],
             ].map(([q, a]) => (

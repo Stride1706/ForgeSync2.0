@@ -24,12 +24,12 @@ header.site{background:var(--dark);color:#fff;padding:1rem 1.25rem}header.site .
 nav.main{display:flex;flex-wrap:wrap;gap:.35rem 1rem}nav.main a{color:#fff;text-decoration:none;font-size:.95rem}nav.main a:hover,nav.main a[aria-current]{color:#f5c542;text-decoration:underline}
 main{max-width:960px;margin:0 auto;padding:2rem 1.25rem 3rem}h1{font-size:2.1rem;line-height:1.2;margin:.2rem 0 .5rem}h2{font-size:1.35rem;margin:2rem 0 .5rem;border-bottom:2px solid var(--line);padding-bottom:.3rem}h3{font-size:1.1rem;margin:1.4rem 0 .4rem}
 .meta{color:var(--muted);font-size:.95rem}.notice{background:var(--gold-bg);border:1px solid var(--line);border-left:5px solid #c9920a;border-radius:8px;padding:1rem 1.15rem;margin:1.25rem 0}
-table{border-collapse:collapse;width:100%;margin:1rem 0;background:var(--card)}th,td{border:1px solid var(--line);padding:.65rem .75rem;text-align:left;vertical-align:top}th{background:var(--gold-bg)}
+table{border-collapse:collapse;width:100%;max-width:100%;table-layout:auto;margin:1rem 0;background:var(--card);font-size:.95rem;line-height:1.45}th,td{border:1px solid var(--line);padding:.6rem .7rem;text-align:left;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;min-width:0}th{background:var(--gold-bg)}
 ul,ol{padding-left:1.4rem}li{margin:.3rem 0}details{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.9rem 1.1rem;margin:.7rem 0}summary{font-weight:700;cursor:pointer}
 label{display:block;font-weight:700;margin:1rem 0 .3rem}input,select,textarea{width:100%;padding:.7rem;border:1px solid #999;border-radius:6px;font:inherit;background:#fff}textarea{min-height:160px}
 button{background:#111;color:#f5c542;border:0;border-radius:8px;padding:.85rem 1.4rem;font:inherit;font-weight:800;cursor:pointer;margin-top:1.2rem}button:hover{background:#333}
 footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-size:.93rem}footer.site .wrap{max-width:960px;margin:0 auto}footer.site a{color:#f5c542}footer nav{display:flex;flex-wrap:wrap;gap:.35rem 1rem;margin:.7rem 0}
-@media(max-width:640px){body{font-size:16px}h1{font-size:1.7rem}table{display:block;overflow-x:auto}}
+@media(max-width:640px){body{font-size:16px}h1{font-size:1.7rem}table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}th,td{padding:.5rem .55rem;min-width:7rem}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -42,8 +42,8 @@ footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-si
 <main id="main">
 
 <h1>Privacy Policy</h1>
-<p class="meta">Version 1.0 &middot; Last updated: 28 December 2026 &middot; ForgeSync, operated by Michael Aylett, sole trader, ABN 60 133 462 897</p>
-<div class="notice"><strong>Plain-English summary:</strong> ForgeSync is care-operations software for Australian providers. Your organisation controls its participant and worker records; ForgeSync processes that information to provide the service to your organisation. We do not sell personal information. We do not use participant records to train AI models. Questions: <a href="mailto:forgesync.pro@outlook.com?subject=ForgeSync%20privacy%20enquiry">forgesync.pro@outlook.com</a>.</div>
+<p class="meta">Version 1.1 &middot; Last updated: 28 December 2026 &middot; ForgeSync, operated by Michael Aylett, sole trader, ABN 60 133 462 897</p>
+<div class="notice"><strong>Plain-English summary:</strong> ForgeSync is care-operations software for Australian providers. Your organisation controls its participant and worker records; ForgeSync processes that information to provide the service to your organisation. We do not sell personal information. We do not use participant records to train AI models. Questions: <a href="mailto:forgesync.pro@outlook.com?subject=ForgeSync%20privacy%20enquiry">forgesync.pro@outlook.com</a>. <strong>Draft pending independent Australian legal review before payment is taken.</strong></div>
 
 <h2>1. Who we are and the roles that apply</h2>
 <p>ForgeSync (&ldquo;we&rdquo;, &ldquo;us&rdquo;) is operated by Michael Aylett, a sole trader (ABN 60 133 462 897), based in Tasmania, Australia. This policy explains how we handle personal information in line with the <em>Privacy Act 1988</em> (Cth) and the Australian Privacy Principles (APPs), where they apply to us.</p>
@@ -78,7 +78,8 @@ footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-si
 <tbody>
 <tr><td>Supabase</td><td>Database, authentication and file storage</td><td>Primary database hosted in the Sydney region (Australia)</td></tr>
 <tr><td>Cloudflare</td><td>Hosting, content delivery, DNS and network security</td><td>Global network; traffic may pass through points of presence outside Australia</td></tr>
-<tr><td>Stripe</td><td>Payment processing, when connected</td><td>Not yet connected &mdash; no checkout is currently available. When enabled, Stripe will process billing details under its own privacy policy</td></tr>
+<tr><td>Stripe</td><td>Payment processing, when connected</td><td>Not yet connected; test mode next, live only after legal review/payout approval. No checkout today. When enabled, Stripe processes billing details under its own privacy policy; ForgeSync does not store card details</td></tr>
+<tr><td>Integration providers (Xero, MYOB, Employment Hero, KeyPay, NDIA/PRODA)</td><td>Optional accounting/payroll/claiming connections, only if your organisation authorises them</td><td>OAuth-ready but not connected at 28 Dec 2026. No OAuth tokens are stored in our database/browser; CSV exports are generated for your organisation to upload itself</td></tr>
 <tr><td>Configured AI provider(s)</td><td>Optional AI-assisted drafting/summarising features, only where enabled</td><td>Depends on the provider configured; see section 7</td></tr>
 <tr><td>Email provider</td><td>Sending and receiving service and support email</td><td>Used for correspondence you send us</td></tr>
 </tbody>
@@ -91,7 +92,7 @@ footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-si
 <h2>6. Retention, deletion and export</h2>
 <ul>
 <li>Your organisation controls how long its participant and worker records are kept in ForgeSync, subject to its own legal and funding obligations.</li>
-<li>Authorised organisation administrators can export organisation data. We recommend exporting and verifying a copy before cancelling or requesting deletion.</li>
+<li>Authorised organisation administrators can export organisation data with a checksum and verify the bundle. Live restore is preview-only by design. We recommend exporting and verifying a copy before cancelling or requesting deletion.</li>
 <li>When an organisation cancels or asks us to delete its data, we will delete or de-identify the organisation&rsquo;s records within a reasonable period after confirming the request with the account owner, except where we must retain information by law (for example, tax and billing records) or in short-lived backups that are overwritten on their normal cycle.</li>
 <li>Technical and audit logs are kept only as long as reasonably needed for security, troubleshooting and accountability.</li>
 <li>Deletion from live systems does not instantly erase every backup copy; backups expire on a rolling basis and are not used for any other purpose.</li>
@@ -108,7 +109,8 @@ footer.site{background:var(--dark);color:#e8e2d0;padding:1.75rem 1.25rem;font-si
 <p>Your organisation is responsible for deciding whether AI features are appropriate for its participants and for obtaining any consents its policies require.</p>
 
 <h2>8. Security</h2>
-<p>We use access controls, role-based permissions, tenant-isolation design, audit logging, encryption in transit, and provider-managed encryption at rest. No system is perfectly secure, and we are transparent about the current state of testing on our <a href="/security">Security page</a> &mdash; including that support-worker isolation testing is still pending, so ForgeSync should not yet be relied on as proven safe for real care data until that testing is complete and we say so plainly.</p>
+<p>We use access controls, role-based permissions, tenant isolation, audit logging, encryption in transit, and provider-managed encryption at rest. The live support-worker isolation, form and clock test passed on 28 December 2026 (assigned participant only; no other organisation or admin/finance). No system is perfectly secure and we claim no security certification; backup drill and independent legal review remain gates before real-data onboarding. See our <a href="/security">Security page</a>.</p>
+<p>Region packs (AU/NZ/UK/US/CA/IE) contain sourced policy/procedure guidance checked against official sources on 28 December 2026; they are draft guidance, not legal advice, and do not change where data is hosted (Sydney today).</p>
 
 <h2>9. Data breaches</h2>
 <p>If we become aware of a suspected or confirmed data breach involving your organisation&rsquo;s information, we will notify the organisation&rsquo;s account owner promptly, share what we know about the nature and scope of the incident, and cooperate with its assessment. Where the Notifiable Data Breaches (NDB) scheme under the <em>Privacy Act 1988</em> (Cth) applies, the organisation (as controller) is generally responsible for assessing whether the breach is likely to result in serious harm and for notifying the Office of the Australian Information Commissioner (OAIC) and affected individuals; we will support that process and will make any notification that is legally ours to make.</p>

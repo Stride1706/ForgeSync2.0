@@ -358,11 +358,11 @@ function SecurityTab(ctx: TabCtx) {
             <TriangleAlert size={17} color="#b45309" />Before real care data goes in
           </p>
           <p className="text-sm mt-1" style={muted}>
-            Real care data should wait until the support-worker isolation live test passes — signing in as a real
-            support worker and proving they can see only their assigned participants and shifts, and nothing from
-            another organisation. That live test is <b style={{ color: 'var(--text)' }}>pending as at 27 December 2026</b>.
-            Until it passes, use labelled demo/test data only. The same applies to each new migration: code in the
-            repo is not protection until it is applied in Supabase and tested live.
+            The support-worker isolation, form and clock live test <b style={{ color: 'var(--text)' }}>passed on
+            28 December 2026</b>: the test worker saw only the assigned participant, no unassigned participant,
+            no other organisation and no admin/finance, and clock/progress-note saves persisted live. Real-data
+            onboarding still waits for the backup drill, independent legal review and billing readiness. Migration
+            0022 depth tables were applied 28 December 2026 with RLS and no anon access.
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -1511,7 +1511,7 @@ const SALES_SECTIONS: { title: string; body: string }[] = [
   { title: 'Feature block: Care records that hold up', body: 'Progress notes, incidents, behaviour support, eMAR and goals — with an audit trail that shows who did what, when. Built for reportable-incident timelines and NDIS audits.' },
   { title: 'Feature block: Support workers see less, on purpose', body: 'Assigned participants and shifts only. No billing, no payroll, no admin. Less risk, less training, fewer phone calls to the office.' },
   { title: 'Feature block: AI that knows its limits', body: 'Note assist, summaries and roster suggestions with per-organisation quotas, per-user caps and a usage meter you can actually read. Your data stays your data.' },
-  { title: 'Trust & security block', body: 'Organisation-isolated data with row-level security in Supabase, owner-approved email-bound invites, support workers limited to assigned participants and shifts, sandboxed custom code with a safe-mode escape hatch, and demo data that is always labelled demo. No silent sends, no shared logins. Real care data waits until the support-worker isolation live test passes.' },
+  { title: 'Trust & security block', body: 'Organisation-isolated data with row-level security in Supabase, owner-approved email-bound invites, support workers limited to assigned participants and shifts, sandboxed custom code with a safe-mode escape hatch, and demo data that is always labelled demo. No silent sends, no shared logins. Support-worker isolation live test passed 28 Dec 2026; backup drill and legal review remain real-data gates.' },
   { title: 'Pricing teaser', body: 'No tiers: $499 founding setup ($999 standard) covering organisation setup, branding, worker/participant import and training, then $300/month per 10 active workers. Every feature included. Prices in AUD. No GST is added while ForgeSync is not registered for GST. Billing not yet connected — pricing shown for planning.' },
   { title: 'FAQ: Can workers use it without coverage?', body: 'Yes. Notes, clocks and incident drafts queue on the device and sync when the worker is back in range, with clear conflict rules.' },
   { title: 'FAQ: Do we need to change payroll systems?', body: 'No. ForgeSync exports timesheet CSVs shaped for Xero, MYOB, Employment Hero and KeyPay — reconcile and import in the system you already pay for.' },
