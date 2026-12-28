@@ -412,3 +412,18 @@ header{padding-top:env(safe-area-inset-top)}
 .badge{font-size:.78rem}
 /* Decorative icons never intercept taps/clicks. */
 svg[aria-hidden="true"]{pointer-events:none}
+
+/* Tables fit nicely everywhere (28 Dec 2026) */
+#main-content table,.dialogue-body table{width:100%;max-width:100%;border-collapse:collapse;table-layout:auto;font-size:.875rem;line-height:1.45}
+#main-content th,#main-content td,.dialogue-body th,.dialogue-body td{padding:.625rem .75rem;vertical-align:top;text-align:left;overflow-wrap:anywhere;word-break:break-word;hyphens:auto;min-width:0;border-bottom:1px solid var(--border)}
+#main-content thead th,.dialogue-body thead th{font-weight:800;background:var(--surface-2);white-space:normal}
+#main-content tbody tr:nth-child(even),.dialogue-body tbody tr:nth-child(even){background:color-mix(in srgb,var(--surface-2) 55%,transparent)}
+#main-content .overflow-x-auto,.dialogue-body .overflow-x-auto{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-gutter:stable;border-radius:12px}
+#main-content .overflow-x-auto>table{min-width:560px}
+.card{overflow-x:auto;scrollbar-gutter:stable}
+.grid>*{min-width:0}
+@media (max-width:640px){
+  #main-content table,.dialogue-body table{font-size:.8125rem}
+  #main-content th,#main-content td,.dialogue-body th,.dialogue-body td{padding:.5rem .55rem}
+  #main-content .overflow-x-auto>table{min-width:480px}
+}

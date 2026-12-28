@@ -621,3 +621,5 @@ console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)
 // 2026-12-28 worker live test fixes
 assert(support.includes("'ForgeAI'") && support.includes("'ai'"), 'worker Forge AI allowlisted')
+const css = readFileSync('src/index.css','utf8')
+assert(css.includes('Tables fit nicely') && css.includes('overflow-wrap:anywhere'), 'table fit css')
