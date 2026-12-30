@@ -81,6 +81,8 @@ const FirstAidHubPage = lazy(() => import('./pages/FirstAid').then((m) => ({ def
 const MedicationReferencePage = lazy(() => import('./pages/MedicationReference').then((m) => ({ default: m.MedicationReferencePage })))
 const CompetitorGapCentre = lazy(() => import('./pages/CompetitorGaps').then((m) => ({ default: m.CompetitorGapCentre })))
 const BillingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.BillingPage })))
+const AgreementsFundingBundlesCentre = lazy(() => import('./pages/AgreementsFundingBundles').then((m) => ({ default: m.AgreementsFundingBundlesCentre })))
+const FundingAlertStrip = lazy(() => import('./pages/AgreementsFundingBundles').then((m) => ({ default: m.FundingAlertStrip })))
 const PricingPage = lazy(() => import('./pages/Billing').then((m) => ({ default: m.PricingPage })))
 const ExpansionPanel = lazy(() => import('./components/ExpansionPanel').then((m) => ({ default: m.ExpansionPanel })))
 import { PoweredByForgeSync } from './components/ForgeSyncLogo'
@@ -3852,7 +3854,7 @@ export default function App() {
       participants: participants.map((x) => ({ id: x.id, name: x.display_name, goal: x.goal, risk: x.risk_level ?? undefined, notes: x.notes })),
     }
     switch (page) {
-      case 'dashboard': return <><RoleHome />{['developer','org_admin','coordinator'].includes(myRole) && <div className="mt-5"><DashboardPage /></div>}</>
+      case 'dashboard': return <><RoleHome />{['developer','org_admin','coordinator'].includes(myRole) && <><div className="mt-5"><FundingAlertStrip {...careCtx} /></div><div className="mt-5"><DashboardPage /></div></>}</>
       case 'my-shifts': return <MyShiftsPage />
       case 'notifications': return <NotificationsPage />
       case 'participants': return <ParticipantsPage />
@@ -3876,6 +3878,9 @@ export default function App() {
       case 'api': return <ApiPage />
       case 'ParticipantDetail': return <ParticipantDetailPage />
       case 'roster-optimiser': return <div className="space-y-5"><RosterOptimiserPage {...careCtx} /><CompetitorGapCentre {...careCtx} initial="Vacant shifts" /></div>
+      case 'service-agreements': return <AgreementsFundingBundlesCentre {...careCtx} initial="Service agreements" />
+      case 'funding-warnings': return <AgreementsFundingBundlesCentre {...careCtx} initial="Funding warnings" />
+      case 'record-bundles': return <AgreementsFundingBundlesCentre {...careCtx} initial="Bundles" />
       case 'gap-claiming': return <CompetitorGapCentre {...careCtx} initial="Claiming & PRODA file" />
       case 'gap-schads': return <CompetitorGapCentre {...careCtx} initial="SCHADS" />
       case 'gap-offline': return <CompetitorGapCentre {...careCtx} initial="Offline queue" />
@@ -3988,6 +3993,9 @@ export default function App() {
           if (alias === 'medication-reference') return <MedicationReferencePage {...careCtx} />
           if (alias === 'family-portal') return <FamilyPortalPage {...careCtx} />
           if (alias === 'form-library') return <FormLibraryPage {...careCtx} />
+          if (alias === 'service-agreements') return <AgreementsFundingBundlesCentre {...careCtx} initial="Service agreements" />
+          if (alias === 'funding-warnings') return <AgreementsFundingBundlesCentre {...careCtx} initial="Funding warnings" />
+          if (alias === 'record-bundles') return <AgreementsFundingBundlesCentre {...careCtx} initial="Bundles" />
           if (alias.startsWith('gap-')) return <CompetitorGapCentre {...careCtx} initial={alias==='gap-claiming'?'Claiming & PRODA file':alias==='gap-schads'?'SCHADS':alias==='gap-offline'?'Offline queue':alias==='gap-family'?'Family portal':alias==='gap-vacant'?'Vacant shifts':alias==='gap-ai'?'AI note check':'Integrations'} />
         }
         if (def) return (
@@ -4353,7 +4361,7 @@ export default function App() {
             {[
               ['What does it cost?', '$499 founding setup ($999 standard), then $300/month per 10 active workers. Every feature, no tiers. Prices in AUD; no GST added while ForgeSync is not registered for GST. Stripe test mode is connected and passed (test cards only, no real payment); live billing follows legal review and payout approval. Setup fee is due at checkout and the monthly amount starts after the 14-day trial.'],
               ['Is my organisation\'s data separate?', 'Yes — owner-approved access, role dashboards and organisation-scoped records. The live support-worker isolation/form/clock test passed 28 Dec 2026. Backup drill and legal review remain gates before real-data onboarding.'],
-              ['How many forms and pages?', '1,092 fillable form templates (26 categories × 14 topics × 3 form types) and 179 pages across 11 job-ordered groups — counts from the shipped registry and library.'],
+              ['How many forms and pages?', '1,092 fillable form templates (26 categories × 14 topics × 3 form types) and 180 pages across 11 job-ordered groups — counts from the shipped registry and library.'],
               ['Where is data hosted?', 'Supabase (Sydney region) for database/auth and Cloudflare for hosting. Region packs and starter languages are in; other data regions are roadmap. See Security for current limits.'],
               ['Can I look before I buy?', 'Open the Live Dream demo workspace with fictional data, take the guided pricing tour, or book a demo and talk to us.'],
               ['Who runs ForgeSync?', `${LEGAL_ENTITY}, ABN ${ABN}. Sales, support and security contact: ${CONTACT_EMAIL}.`],

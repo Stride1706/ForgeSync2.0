@@ -52,6 +52,7 @@ export const BACKUP_TABLES = [
   'worker_messages', 'family_messages', 'family_updates', 'notifications',
   'organisation_onboarding', 'printable_reports',
   'assets', 'external_providers', 'services_catalogue', 'grants_contracts',
+  'record_bundles', 'record_bundle_items',
 ] as const
 
 /** Never exported, with the reason recorded in every bundle manifest. */

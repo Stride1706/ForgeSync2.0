@@ -1,5 +1,5 @@
 // ForgeSync page expansion — deep, domain-specific scaffolding for every
-// registry page (src/pages/registry.ts, 179 pages).
+// registry page (src/pages/registry.ts, 180 pages).
 //
 // expansionFor(def) returns the workflow stages, create/edit form fields,
 // readiness checklist, insight prompts, KPI labels, bulk actions and

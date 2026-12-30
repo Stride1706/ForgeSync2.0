@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ForgeSync modernisation smoke check (2026-12-23).
-// Asserts: 179 registry pages, unique ids/labels, every page in a declared
+// Asserts: 180 registry pages, unique ids/labels, every page in a declared
 // group, every group non-empty, role-nav sanity (support worker / family
 // default-deny preserved), and exactly ONE create-organisation entry point
 // (Organisation Management). Run: node scripts/smoke-modernisation.mjs
@@ -40,7 +40,7 @@ for (const line of registry.split('\n')) {
     bespoke: bespokeMatch?.[1], dataset: datasetMatch?.[1],
   })
 }
-check('179 registry pages', pages.length === 179, `${pages.length} found`)
+check('180 registry pages', pages.length === 180, `${pages.length} found`)
 check('unique page ids', new Set(pages.map((p) => p.id)).size === pages.length)
 check('unique page labels', new Set(pages.map((p) => p.label)).size === pages.length)
 check('every page in a declared group', pages.every((p) => PAGE_GROUPS.includes(p.group)),
@@ -68,7 +68,7 @@ for (const role of ['developer', 'org_admin', 'coordinator', 'support_worker', '
   counts[role] = pages.filter((p) => roleAllowed(role, p)).length
 }
 console.log('Role nav counts:', counts)
-check('org_admin sees all 179', counts.org_admin === 179)
+check('org_admin sees all 180', counts.org_admin === 180)
 check('coordinator sees fewer than org_admin', counts.coordinator < counts.org_admin)
 check('support_worker nav is a small allowlist', counts.support_worker > 20 && counts.support_worker < 60,
   `${counts.support_worker} pages`)
