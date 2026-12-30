@@ -34,12 +34,13 @@ async function extractText(file:File):Promise<string>{
 export function AgreementsFundingBundlesCentre(ctx:Ctx&{initial?:string}){
   const tabs=['Service agreements','Funding warnings','Bundles']
   const [tab,setTab]=useState(ctx.initial&&tabs.includes(ctx.initial)?ctx.initial:tabs[0])
+  useEffect(()=>{if(ctx.initial&&tabs.includes(ctx.initial))setTab(ctx.initial)},[ctx.initial]) // page entry defaults to its relevant tab
   const manager=['developer','org_admin','coordinator'].includes(ctx.role??'org_admin')
   if(!manager) return <div className={card}><h2 className="font-black text-xl">Agreements, funding & bundles</h2>
     <p className="text-sm mt-2" style={muted}>Coordinator/admin only — agreements and funding are finance records. Support workers keep assigned-participant access only.</p></div>
   return <section className="space-y-4" aria-label="Agreements funding bundles centre">
     <div className={card}><h2 className="text-xl font-black">Service agreements, funding warnings & bundles</h2>
-    <p className="text-sm mt-1" style={muted}>Load agreements by category, get warned before funding runs out, and bundle shift notes, invoices, plans and more. {ctx.demo?'DEMO data labelled.':'Live where tables exist; device-local labelled fallback until migration 0023 is applied. Nothing is sent automatically.'}</p>
+    <p className="text-sm mt-1" style={muted}>Load agreements by category, get warned before funding runs out, and bundle shift notes, invoices, plans and more. {ctx.demo?'DEMO data labelled.':'Live tables are in place (migration 0023 applied); device-local labelled fallback only if a live save fails. Nothing is sent automatically.'}</p>
     <div className="flex flex-wrap gap-2 mt-4" role="tablist">{tabs.map(t=><button key={t} role="tab" aria-selected={tab===t} className={tab===t?'btn-primary':'btn-ghost'} onClick={()=>setTab(t)}>{t}</button>)}</div></div>
     {tab===tabs[0]&&<Agreements ctx={ctx}/>}
     {tab===tabs[1]&&<Funding ctx={ctx}/>}
@@ -88,7 +89,7 @@ function Agreements({ctx}:{ctx:Ctx}){
       :sort==='category'?String(a.category).localeCompare(String(b.category))
       :String(a.participant_name).localeCompare(String(b.participant_name)))
   const byCat=useMemo(()=>{const m=new Map<string,{n:number;total:number;spent:number}>()
-    rows.forEach(r=>{const c=r.category||'Other';const x=m.get(c)??{n:0,total:0,spent:0};x.n++;x.total+=Number(r.total_value||0);x.spent+=Number(r.spent||0);m.set(c,x)});return [...m]},[rows.length]) // eslint-disable-line
+    rows.filter(r=>!(r.archived_at||r.status==='archived'||r.status==='ended')).forEach(r=>{const c=r.category||'Other';const x=m.get(c)??{n:0,total:0,spent:0};x.n++;x.total+=Number(r.total_value||0);x.spent+=Number(r.spent||0);m.set(c,x)});return [...m]},[rows.length]) // eslint-disable-line
   async function onFile(file:File){
     const [text,hash]=await Promise.all([extractText(file),file.arrayBuffer().then(sha256)])
     const hints=extractAgreementHints(text+' '+file.name)
@@ -118,7 +119,7 @@ function Agreements({ctx}:{ctx:Ctx}){
     }else{
       const r=await insertLiveRow('service_agreements',dbPayload,ctx.orgId)
       if(r.error){ setLocal([{...payload,id:'local-'+uid()},...local])
-        ctx.toast('success','Saved on this device (labelled) — live save needs migration 0023 applied/exposed. '+r.error) }
+        ctx.toast('success','Saved on this device (labelled LOCAL) — live save failed: '+r.error) }
       else ctx.toast('success','Agreement saved live.')
     }
     setF(blank);setEditing(null);live.reload()
@@ -131,9 +132,9 @@ function Agreements({ctx}:{ctx:Ctx}){
   }
   const set=(k:string,v:any)=>setF({...f,[k]:v})
   return <div className="space-y-4">
-    {live.errors.service_agreements&&<div className={card} role="alert"><b>Live agreements unavailable:</b> <span className="text-sm">{live.errors.service_agreements}</span><div className="text-sm mt-1" style={muted}>Device-local agreements below are labelled LOCAL. Apply migration 0023 to go live.</div></div>}
-    <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">{byCat.map(([c,x])=><button key={c} className={card+' text-left'} onClick={()=>setCat(c)}>
-      <b>{c}</b><div className="text-sm" style={muted}>{x.n} agreement(s) · {money(x.total)} total · {money(x.spent)} spent</div></button>)}</div>
+    {live.errors.service_agreements&&<div className={card} role="alert"><b>Live agreements unavailable:</b> <span className="text-sm">{live.errors.service_agreements}</span><div className="text-sm mt-1" style={muted}>Device-local agreements below are labelled LOCAL. Migration 0023 is applied — check connection/permissions, then reload.</div></div>}
+    {live.loading&&!ctx.demo?<div className={card} role="status">Loading live agreements…</div>:<div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">{byCat.map(([c,x])=><button key={c} className={card+' text-left'} onClick={()=>setCat(c)}>
+      <b>{c}</b><div className="text-sm" style={muted}>{x.n} agreement(s) · {money(x.total)} total · {money(x.spent)} spent</div></button>)}</div>}
     <div className={card}><h3 className="font-extrabold">{editing?'Edit':'Load / add'} service agreement</h3>
       <label className="block text-sm font-bold mt-3">Load file (PDF/TXT/CSV/JSON — metadata + in-browser text extraction, file itself is not uploaded here)
       <input className="input mt-1" type="file" accept=".pdf,.txt,.md,.csv,.json" onChange={e=>e.target.files?.[0]&&onFile(e.target.files[0])}/></label>
@@ -226,7 +227,7 @@ function Funding({ctx}:{ctx:Ctx}){
         <span className="badge">{lines.filter(l=>l.health.runOutBeforePlanEnd).length} run out before plan end</span>
         <button className="btn-ghost" onClick={()=>dlCsv('funding-warnings.csv',lines.map(l=>({Participant:l.participant,Category:l.category,Source:l.source,Budget:l.budget,Spent:l.spent,Committed:l.committed,RosteredForecast:Math.round(l.rostered),RemainingAfterCommitments:Math.round(l.health.remainingAfterCommitted),RemainingPct:l.health.remainingPct.toFixed(1),BurnPerDay:l.health.burnPerDay.toFixed(2),ProjectedRunOut:l.health.projectedRunOut,PlanEnd:l.end,DaysRemaining:l.health.daysRemaining,Level:l.health.level,Message:l.health.message})))}>Export warnings CSV</button>
         <button className="btn-ghost" onClick={()=>window.print()}>Print</button></div></div>
-    {!lines.length?<div className={card}><p className="text-sm" style={muted}>No funding plans or valued agreements yet. Load a service agreement with a total, or add funding plans, and warnings appear here and on the agreement list.</p></div>:
+    {live.loading&&!ctx.demo?<div className={card} role="status">Loading live funding…</div>:!lines.length?<div className={card}><p className="text-sm" style={muted}>No funding plans or valued agreements yet. Load a service agreement with a total, or add funding plans, and warnings appear here and on the agreement list.</p></div>:
     <div className="grid lg:grid-cols-2 gap-3">{lines.map(l=><div key={l.key} className={card} style={{borderColor:tone(l.health.level)}}>
       <div className="flex justify-between gap-3"><div><b>{l.participant}</b><div className="text-sm" style={muted}>{l.category} · {l.source}</div></div>
       <span className="badge" style={{color:tone(l.health.level)}}>{l.health.level.toUpperCase()}</span></div>
@@ -250,7 +251,7 @@ function Bundles({ctx}:{ctx:Ctx}){
   const [localBundles,setLocalBundles]=useLocal<any[]>(`fs-bundles:${ctx.orgId??'demo'}`,[])
   const [name,setName]=useState('');const [kind,setKind]=useState('Monthly participant pack')
   const [pid,setPid]=useState('');const [cat,setCat]=useState('All');const [from,setFrom]=useState('');const [to,setTo]=useState('')
-  const [picked,setPicked]=useState<Record<string,boolean>>({});const [sel,setSel]=useState<any|null>(null)
+  const [picked,setPicked]=useState<Record<string,boolean>>({});const [sel,setSel]=useState<any|null>(null);const [showArchivedBundles,setShowArchivedBundles]=useState(false)
   const pname=(id?:string)=>ctx.participants?.find(p=>p.id===id)?.name||id||'—'
   const catalogue=useMemo(()=>{
     if(ctx.demo) return [
@@ -272,9 +273,10 @@ function Bundles({ctx}:{ctx:Ctx}){
   const visible=catalogue.filter(i=>(!pid||i.participantId===pid)&&(cat==='All'||i.category===cat||i.type===cat)
     &&(!from||(i.date??'')>=from)&&(!to||(i.date??'')<=to))
   const chosen=visible.filter(i=>picked[i.key])
-  const bundles=[...(live.data.record_bundles??[]).map((b:any)=>({...b,items:(live.data.record_bundle_items??[]).filter((x:any)=>x.bundle_id===b.id)
-      .map((x:any)=>({key:x.id,type:x.item_type,title:x.title,participantId:x.participant_id,category:x.category,date:x.item_date,status:x.status,body:x.metadata?.body??''}))})),
+  const allBundles=[...(live.data.record_bundles??[]).map((b:any)=>({...b,items:(live.data.record_bundle_items??[]).filter((x:any)=>x.bundle_id===b.id)
+      .map((x:any)=>({key:x.id,itemId:x.id,type:x.item_type,title:x.title,participantId:x.participant_id,category:x.category,date:x.item_date,status:x.status,body:x.metadata?.body??''}))})),
     ...localBundles]
+  const bundles=allBundles.filter((b:any)=>showArchivedBundles||b.status!=='archived')
   async function create(items:any[],bundleName:string,bundleKind:string){
     if(ctx.readOnly)return
     if(!items.length){ctx.toast('error','Pick at least one item.');return}
@@ -284,13 +286,36 @@ function Bundles({ctx}:{ctx:Ctx}){
     if(ctx.demo){setLocalBundles([bundle,...localBundles]);ctx.toast('success','DEMO bundle created on this device.');return}
     const r=await insertLiveRow('record_bundles',{name:bundle.name,kind:bundle.kind,participant_id:bundle.participant_id,
       category:bundle.category,date_from:bundle.date_from,date_to:bundle.date_to,status:'draft'},ctx.orgId)
-    if(r.error||!r.row){setLocalBundles([bundle,...localBundles]);ctx.toast('success','Bundle saved on this device (labelled LOCAL) — live bundles need migration 0023.');return}
+    if(r.error||!r.row){setLocalBundles([bundle,...localBundles]);ctx.toast('success','Bundle saved on this device (labelled LOCAL) — live save failed, check connection/permissions.');return}
     for(const [idx,i] of items.entries())
       await insertLiveRow('record_bundle_items',{bundle_id:r.row.id,item_type:i.type,source_table:i.source_table,source_id:String(i.source_id??''),
         title:i.title,participant_id:i.participantId||null,category:i.category||null,item_date:i.date||null,status:i.status||null,
         metadata:{body:String(i.body??'').slice(0,20000)},sort_order:idx},ctx.orgId)
     ctx.toast('success','Bundle saved live.');setPicked({});live.reload()
   }
+  async function setBundleStatus(b:any,status:string){
+    if(ctx.readOnly)return
+    if(String(b.id).startsWith('local-')) setLocalBundles(localBundles.map(x=>x.id===b.id?{...x,status}:x))
+    else{const r=await updateLiveRow('record_bundles',b.id,{status},ctx.orgId);if(r.error){ctx.toast('error',r.error);return}live.reload()}
+    ctx.toast('success',status==='archived'?'Bundle archived.':'Bundle restored.')}
+  async function deleteBundle(b:any){
+    if(ctx.readOnly||!window.confirm(`Delete bundle “${b.name}” and its item list? Source records are not deleted.`))return
+    if(String(b.id).startsWith('local-')) setLocalBundles(localBundles.filter(x=>x.id!==b.id))
+    else{
+      for(const i of (live.data.record_bundle_items??[]).filter((x:any)=>x.bundle_id===b.id)){
+        const r=await deleteLiveRow('record_bundle_items',i.id,ctx.orgId);if(r.error){ctx.toast('error',r.error);return}}
+      const r=await deleteLiveRow('record_bundles',b.id,ctx.orgId);if(r.error){ctx.toast('error',r.error);return}
+      live.reload()}
+    if(sel?.id===b.id)setSel(null);ctx.toast('success','Bundle deleted.')}
+  async function removeBundleItem(b:any,i:any,idx:number){
+    if(ctx.readOnly)return
+    if(String(b.id).startsWith('local-')){
+      const nb={...b,items:b.items.filter((_:any,x:number)=>x!==idx)}
+      setLocalBundles(localBundles.map(x=>x.id===b.id?nb:x));setSel(nb)}
+    else{
+      const r=await deleteLiveRow('record_bundle_items',i.itemId||i.key,ctx.orgId)
+      if(r.error){ctx.toast('error',r.error);return}
+      ctx.toast('success','Item removed from bundle.');live.reload()}}
   function exportBundle(b:any,format:'csv'|'zip'|'print'){
     const rows=b.items.map((i:any,idx:number)=>({Bundle:b.name,Kind:b.kind,Participant:pname(b.participant_id||i.participantId),
       Order:idx+1,Type:i.type,Title:i.title,Category:i.category??'',Date:i.date??'',Status:i.status??''}))
@@ -318,6 +343,8 @@ function Bundles({ctx}:{ctx:Ctx}){
         <label className="text-sm font-bold">To<input className="input mt-1" type="date" value={to} onChange={e=>setTo(e.target.value)}/></label>
         <label className="text-sm font-bold">Bundle name<input className="input mt-1" value={name} onChange={e=>setName(e.target.value)} placeholder={`${kind} — ${pid?pname(pid):'all'}`}/></label>
       </div>
+      <label className="flex gap-2 items-center text-sm font-bold mt-4 min-h-[44px]"><input type="checkbox" className="w-5 h-5" checked={showArchivedBundles} onChange={e=>setShowArchivedBundles(e.target.checked)}/>Show archived bundles</label>
+      {live.loading&&!ctx.demo&&<p className="text-sm mt-2" role="status">Loading live records and bundles…</p>}
       {suggestions.length>0&&<div className="flex flex-wrap gap-2 mt-4"><span className="text-sm font-bold">Auto-suggest:</span>
         {suggestions.map(s=><button key={s.kind} className="btn-ghost" disabled={ctx.readOnly}
           onClick={()=>create(s.items.map((i:any)=>visible.find(v=>v.key===i.key)||i),s.name+(pid?` — ${pname(pid)}`:''),s.kind)}>
@@ -326,7 +353,7 @@ function Bundles({ctx}:{ctx:Ctx}){
         {visible.length?visible.map(i=><label key={i.key} className="flex gap-3 items-start p-2 rounded-lg" style={{background:'var(--surface-2)'}}>
           <input type="checkbox" className="w-5 h-5 mt-0.5" checked={!!picked[i.key]} onChange={e=>setPicked({...picked,[i.key]:e.target.checked})}/>
           <span className="text-sm"><b>{i.type.replace('_',' ')}</b> · {i.title}<span className="block" style={muted}>{pname(i.participantId)} · {i.category||'—'} · {i.date||'no date'} · {i.status||''}</span></span></label>)
-        :<p className="text-sm" style={muted}>No records match these filters yet.</p>}
+        :<p className="text-sm" style={muted}>{live.loading&&!ctx.demo?'Loading records…':'No records match these filters yet.'}</p>}
       </div>
       <button className="btn-primary mt-4" disabled={ctx.readOnly||!chosen.length} onClick={()=>create(chosen,name,kind)}>
         Create bundle ({chosen.length} item{chosen.length===1?'':'s'})</button>
@@ -334,7 +361,7 @@ function Bundles({ctx}:{ctx:Ctx}){
     <div className="grid lg:grid-cols-2 gap-3">{bundles.map((b:any)=>{const c=bundleCompleteness(b.items??[],b.kind)
       return <div key={b.id} className={card}><div className="flex justify-between gap-3">
         <div><b>{b.name}</b><div className="text-sm" style={muted}>{b.kind} · {pname(b.participant_id)} · {(b.items??[]).length} items{String(b.id).startsWith('local-')?' · LOCAL':''}</div></div>
-        <span className="badge">{c.score}% complete</span></div>
+        <span className="badge">{b.status==='archived'?'Archived · ':''}{c.score}% complete</span></div>
         <ul className="text-sm mt-3 space-y-1">{c.checks.map(x=><li key={x.label}>{x.ok?'✅':'⚠️'} {x.label}</li>)}</ul>
         {c.missing.length>0&&<p className="text-sm mt-2"><b>Missing:</b> {c.missing.join(', ')}</p>}
         <div className="flex flex-wrap gap-2 mt-3">
@@ -342,17 +369,17 @@ function Bundles({ctx}:{ctx:Ctx}){
           <button className="btn-ghost" onClick={()=>exportBundle(b,'csv')}>Manifest CSV</button>
           <button className="btn-ghost" onClick={()=>exportBundle(b,'zip')}>ZIP extracts</button>
           <button className="btn-ghost" onClick={()=>exportBundle(b,'print')}>Print / PDF</button>
-          {String(b.id).startsWith('local-')&&<button className="btn-ghost" disabled={ctx.readOnly}
-            onClick={()=>setLocalBundles(localBundles.filter(x=>x.id!==b.id))}>Delete local</button>}
+          {b.status==='archived'
+            ?<button className="btn-ghost" disabled={ctx.readOnly} onClick={()=>setBundleStatus(b,'draft')}>Restore</button>
+            :<button className="btn-ghost" disabled={ctx.readOnly} onClick={()=>setBundleStatus(b,'archived')}>Archive</button>}
+          <button className="btn-ghost" disabled={ctx.readOnly} onClick={()=>deleteBundle(b)}>Delete bundle</button>
         </div>
         {sel?.id===b.id&&<ul className="text-sm mt-3 space-y-1">{(b.items??[]).map((i:any,idx:number)=><li key={idx}>
           {idx+1}. <b>{i.type}</b> — {i.title} <span style={muted}>({i.date||'no date'})</span>
-          {String(b.id).startsWith('local-')&&<button className="btn-ghost !py-0 ml-2" disabled={ctx.readOnly} onClick={()=>{
-            const nb={...b,items:b.items.filter((_:any,x:number)=>x!==idx)}
-            setLocalBundles(localBundles.map(x=>x.id===b.id?nb:x));setSel(nb)}}>Remove</button>}
+          <button className="btn-ghost !py-0 ml-2" disabled={ctx.readOnly} onClick={()=>removeBundleItem(b,i,idx)}>Remove</button>
         </li>)}</ul>}
       </div>})}</div>
-    {!bundles.length&&<div className={card}><p className="text-sm" style={muted}>No bundles yet — use an auto-suggest pack or tick items above.</p></div>}
+    {live.loading&&!ctx.demo?<div className={card} role="status">Loading bundles…</div>:!bundles.length&&<div className={card}><p className="text-sm" style={muted}>{allBundles.length?'No bundles match — archived bundles are hidden.':'No bundles yet — use an auto-suggest pack or tick items above.'}</p></div>}
   </div>
 }
 

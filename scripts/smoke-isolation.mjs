@@ -214,6 +214,10 @@ const appSrc2 = read('src/App.tsx')
 check('no generic how-to/checklist filler panels',
   !/Getting started checklist|What \$\{ctx\.def\.label\} covers|Insights & recommendations|What the data says/.test(genericSrc)
   && !/Quick Actions/.test(appSrc2))
+const agreementsSrc = read('src/pages/AgreementsFundingBundles.tsx')
+check('agreements centre defaults to relevant tab per page', /key="service-agreements"/.test(appSrc2) && /key="funding-warnings"/.test(appSrc2) && /key="record-bundles"/.test(appSrc2) && /setTab\(ctx\.initial\)/.test(agreementsSrc))
+check('bundle archive/restore/delete + item remove live', /deleteLiveRow\('record_bundles'/.test(agreementsSrc) && /deleteLiveRow\('record_bundle_items'/.test(agreementsSrc) && /Show archived bundles/.test(agreementsSrc))
+check('category summary excludes archived, loading not empty, 0023 banner applied', /rows\.filter\(r=>!\(r\.archived_at/.test(agreementsSrc) && /Loading live agreements/.test(agreementsSrc) && /migration 0023 applied/.test(agreementsSrc) && !/until migration 0023 is applied/.test(agreementsSrc))
 check('chart workflow/export kept once outside removed insights card',
   /Export all CSV/.test(genericSrc)
   && /<b>Workflow:<\/b>/.test(genericSrc)

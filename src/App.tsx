@@ -3878,9 +3878,9 @@ export default function App() {
       case 'api': return <ApiPage />
       case 'ParticipantDetail': return <ParticipantDetailPage />
       case 'roster-optimiser': return <div className="space-y-5"><RosterOptimiserPage {...careCtx} /><CompetitorGapCentre {...careCtx} initial="Vacant shifts" /></div>
-      case 'service-agreements': return <AgreementsFundingBundlesCentre {...careCtx} initial="Service agreements" />
-      case 'funding-warnings': return <AgreementsFundingBundlesCentre {...careCtx} initial="Funding warnings" />
-      case 'record-bundles': return <AgreementsFundingBundlesCentre {...careCtx} initial="Bundles" />
+      case 'service-agreements': return <AgreementsFundingBundlesCentre key="service-agreements" {...careCtx} initial="Service agreements" />
+      case 'funding-warnings': return <AgreementsFundingBundlesCentre key="funding-warnings" {...careCtx} initial="Funding warnings" />
+      case 'record-bundles': return <AgreementsFundingBundlesCentre key="record-bundles" {...careCtx} initial="Bundles" />
       case 'gap-claiming': return <CompetitorGapCentre {...careCtx} initial="Claiming & PRODA file" />
       case 'gap-schads': return <CompetitorGapCentre {...careCtx} initial="SCHADS" />
       case 'gap-offline': return <CompetitorGapCentre {...careCtx} initial="Offline queue" />
@@ -3993,9 +3993,9 @@ export default function App() {
           if (alias === 'medication-reference') return <MedicationReferencePage {...careCtx} />
           if (alias === 'family-portal') return <FamilyPortalPage {...careCtx} />
           if (alias === 'form-library') return <FormLibraryPage {...careCtx} />
-          if (alias === 'service-agreements') return <AgreementsFundingBundlesCentre {...careCtx} initial="Service agreements" />
-          if (alias === 'funding-warnings') return <AgreementsFundingBundlesCentre {...careCtx} initial="Funding warnings" />
-          if (alias === 'record-bundles') return <AgreementsFundingBundlesCentre {...careCtx} initial="Bundles" />
+          if (alias === 'service-agreements') return <AgreementsFundingBundlesCentre key="service-agreements" {...careCtx} initial="Service agreements" />
+          if (alias === 'funding-warnings') return <AgreementsFundingBundlesCentre key="funding-warnings" {...careCtx} initial="Funding warnings" />
+          if (alias === 'record-bundles') return <AgreementsFundingBundlesCentre key="record-bundles" {...careCtx} initial="Bundles" />
           if (alias.startsWith('gap-')) return <CompetitorGapCentre {...careCtx} initial={alias==='gap-claiming'?'Claiming & PRODA file':alias==='gap-schads'?'SCHADS':alias==='gap-offline'?'Offline queue':alias==='gap-family'?'Family portal':alias==='gap-vacant'?'Vacant shifts':alias==='gap-ai'?'AI note check':'Integrations'} />
         }
         if (def) return (

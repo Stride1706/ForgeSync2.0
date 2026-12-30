@@ -30,14 +30,13 @@ out, organise shift notes/invoices/plans and other things like bundling.
   registry roles + support allowlist. No sends/invites/real records created.
 
 ## Data / migration
-- `supabase/migrations/0023_agreements_funding_bundles.sql` written, NOT
-  applied by this change: extends `service_agreements` + `funding_plans`,
+- `supabase/migrations/0023_agreements_funding_bundles.sql` written and applied (banner updated 2026-12-30): extends `service_agreements` + `funding_plans`,
   creates `record_bundles` + `record_bundle_items`, manager-only RLS on all
   four (drops legacy broad policies), anon revoked, org immutable triggers.
   Parent to apply in Supabase, then expose new tables to authenticated only
   (never anon; do not let Data API UI override grants).
-- Until applied: live reads where tables exist; agreement/bundle saves fall
-  back to device-local storage labelled LOCAL. File itself is not uploaded
+- Live tables in place; agreement/bundle saves fall back to device-local
+  storage labelled LOCAL only if a live save fails. File itself is not uploaded
   by the loader (metadata + extracted text only) — store originals in
   Photos & Documents / Secure Documents.
 - Backup export includes record_bundles + record_bundle_items.
@@ -47,3 +46,9 @@ Build green (AgreementsFundingBundles chunk code-split).
 test-agreements-funding-bundles (17 checks), smoke-isolation,
 smoke-modernisation (180 pages), test-worker-pure, test-competitor-gaps,
 test-depth/global/region all pass.
+
+## Fixes 2026-12-30
+- Each page defaults to its relevant tab (keyed remount + initial sync).
+- Bundles: archive/restore/delete (live items deleted first, source records kept), item remove live/local, show-archived toggle.
+- Category summary excludes archived/ended agreements.
+- Loading states shown instead of misleading empty states.
