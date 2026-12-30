@@ -216,6 +216,7 @@ check('no generic how-to/checklist filler panels',
   && !/Quick Actions/.test(appSrc2))
 const agreementsSrc = read('src/pages/AgreementsFundingBundles.tsx')
 check('agreements centre defaults to relevant tab per page', /key="service-agreements"/.test(appSrc2) && /key="funding-warnings"/.test(appSrc2) && /key="record-bundles"/.test(appSrc2) && /setTab\(ctx\.initial\)/.test(agreementsSrc))
+check('bundle delete uses in-app Dialogue, no native confirm', !/window\.confirm/.test(agreementsSrc) && /<Dialogue open=\{!!confirmDelete\}/.test(agreementsSrc) && /setConfirmDelete\(b\)/.test(agreementsSrc))
 check('bundle archive/restore/delete + item remove live', /deleteLiveRow\('record_bundles'/.test(agreementsSrc) && /deleteLiveRow\('record_bundle_items'/.test(agreementsSrc) && /Show archived bundles/.test(agreementsSrc))
 check('category summary excludes archived, loading not empty, 0023 banner applied', /rows\.filter\(r=>!\(r\.archived_at/.test(agreementsSrc) && /Loading live agreements/.test(agreementsSrc) && /migration 0023 applied/.test(agreementsSrc) && !/until migration 0023 is applied/.test(agreementsSrc))
 check('chart workflow/export kept once outside removed insights card',

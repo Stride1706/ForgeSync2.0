@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchLiveRows, insertLiveRow, updateLiveRow, deleteLiveRow } from '../lib/livePageData'
+import { Dialogue } from '../components/widgets'
 import {
   AGREEMENT_CATEGORIES, DEFAULT_THRESHOLDS, agreementAlerts, bundleCompleteness,
   extractAgreementHints, fundingHealth, makeZip, suggestBundles, toCsv,
@@ -252,6 +253,7 @@ function Bundles({ctx}:{ctx:Ctx}){
   const [name,setName]=useState('');const [kind,setKind]=useState('Monthly participant pack')
   const [pid,setPid]=useState('');const [cat,setCat]=useState('All');const [from,setFrom]=useState('');const [to,setTo]=useState('')
   const [picked,setPicked]=useState<Record<string,boolean>>({});const [sel,setSel]=useState<any|null>(null);const [showArchivedBundles,setShowArchivedBundles]=useState(false)
+  const [confirmDelete,setConfirmDelete]=useState<any|null>(null);const [deleting,setDeleting]=useState(false)
   const pname=(id?:string)=>ctx.participants?.find(p=>p.id===id)?.name||id||'—'
   const catalogue=useMemo(()=>{
     if(ctx.demo) return [
@@ -299,14 +301,15 @@ function Bundles({ctx}:{ctx:Ctx}){
     else{const r=await updateLiveRow('record_bundles',b.id,{status},ctx.orgId);if(r.error){ctx.toast('error',r.error);return}live.reload()}
     ctx.toast('success',status==='archived'?'Bundle archived.':'Bundle restored.')}
   async function deleteBundle(b:any){
-    if(ctx.readOnly||!window.confirm(`Delete bundle “${b.name}” and its item list? Source records are not deleted.`))return
+    if(ctx.readOnly||deleting)return
+    setDeleting(true)
     if(String(b.id).startsWith('local-')) setLocalBundles(localBundles.filter(x=>x.id!==b.id))
     else{
       for(const i of (live.data.record_bundle_items??[]).filter((x:any)=>x.bundle_id===b.id)){
-        const r=await deleteLiveRow('record_bundle_items',i.id,ctx.orgId);if(r.error){ctx.toast('error',r.error);return}}
-      const r=await deleteLiveRow('record_bundles',b.id,ctx.orgId);if(r.error){ctx.toast('error',r.error);return}
+        const r=await deleteLiveRow('record_bundle_items',i.id,ctx.orgId);if(r.error){setDeleting(false);ctx.toast('error',r.error);return}}
+      const r=await deleteLiveRow('record_bundles',b.id,ctx.orgId);if(r.error){setDeleting(false);ctx.toast('error',r.error);return}
       live.reload()}
-    if(sel?.id===b.id)setSel(null);ctx.toast('success','Bundle deleted.')}
+    if(sel?.id===b.id)setSel(null);setConfirmDelete(null);setDeleting(false);ctx.toast('success','Bundle deleted.')}
   async function removeBundleItem(b:any,i:any,idx:number){
     if(ctx.readOnly)return
     if(String(b.id).startsWith('local-')){
@@ -372,7 +375,7 @@ function Bundles({ctx}:{ctx:Ctx}){
           {b.status==='archived'
             ?<button className="btn-ghost" disabled={ctx.readOnly} onClick={()=>setBundleStatus(b,'draft')}>Restore</button>
             :<button className="btn-ghost" disabled={ctx.readOnly} onClick={()=>setBundleStatus(b,'archived')}>Archive</button>}
-          <button className="btn-ghost" disabled={ctx.readOnly} onClick={()=>deleteBundle(b)}>Delete bundle</button>
+          <button className="btn-ghost" disabled={ctx.readOnly} onClick={()=>setConfirmDelete(b)}>Delete bundle</button>
         </div>
         {sel?.id===b.id&&<ul className="text-sm mt-3 space-y-1">{(b.items??[]).map((i:any,idx:number)=><li key={idx}>
           {idx+1}. <b>{i.type}</b> — {i.title} <span style={muted}>({i.date||'no date'})</span>
@@ -380,6 +383,15 @@ function Bundles({ctx}:{ctx:Ctx}){
         </li>)}</ul>}
       </div>})}</div>
     {live.loading&&!ctx.demo?<div className={card} role="status">Loading bundles…</div>:!bundles.length&&<div className={card}><p className="text-sm" style={muted}>{allBundles.length?'No bundles match — archived bundles are hidden.':'No bundles yet — use an auto-suggest pack or tick items above.'}</p></div>}
+    <Dialogue open={!!confirmDelete} title="Delete bundle?" size="small" dirty={false}
+      onClose={()=>{if(!deleting)setConfirmDelete(null)}}
+      footer={<>
+        <button className="btn-ghost" disabled={deleting} onClick={()=>setConfirmDelete(null)}>Cancel</button>
+        <button className="btn-primary" disabled={!confirmDelete||deleting||ctx.readOnly}
+          onClick={()=>confirmDelete&&deleteBundle(confirmDelete)}>{deleting?'Deleting…':'Delete bundle'}</button>
+      </>}>
+      {confirmDelete&&<p className="text-sm">Delete bundle <b>“{confirmDelete.name}”</b> and its item list? Source records are not deleted.</p>}
+    </Dialogue>
   </div>
 }
 
