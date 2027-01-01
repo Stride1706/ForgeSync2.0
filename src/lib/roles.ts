@@ -88,3 +88,33 @@ export function roleCanOpenPage(id:string|null|undefined,page:string):boolean{
 }
 export const roleAccessSummary=(id:string)=>{const d=roleDef(id);return d?`${d.scopeLabel} · ${d.pages.length||'all'} areas · ${d.capabilities.length?d.capabilities.join(', '):'no admin/finance'}`:'Unknown role — no access'}
 
+
+/** Ranked role search for pickers. Label/id/group/capability matches beat
+ * description mentions, and negated mentions ("no finance") never match,
+ * so searching "finance" surfaces Finance/Payroll/Plan roles first instead
+ * of roles that explicitly have no finance access. */
+export function searchRoles(query:string,excludeDeveloper=false):RoleDef[]{
+  const q=query.trim().toLowerCase()
+  const pool=ROLE_CATALOGUE.filter(r=>!excludeDeveloper||r.id!=='developer')
+  if(!q) return pool
+  const terms=q.split(/\s+/)
+  const score=(r:RoleDef):number=>{
+    const label=r.label.toLowerCase(),id=r.id.replace(/_/g,' '),group=r.group.toLowerCase()
+    const caps=r.capabilities.join(' ')
+    // Strip negated clauses so "no finance/clinical" doesn't match finance.
+    const desc=r.description.toLowerCase().replace(/\b(no|not|never|without)\b[^.;]*/g,' ')
+    let s=0
+    for(const t of terms){const before=s
+      if(label===t)s+=100; else if(label.startsWith(t))s+=60; else if(label.includes(t))s+=45
+      if(id===t)s+=55; else if(id.includes(t))s+=35
+      if(caps.split(' ').includes(t))s+=40
+      if(group.includes(t))s+=20
+      if(desc.includes(t))s+=8
+      if(s===before)return 0
+    }
+    // Money roles first for finance/money queries.
+    if(terms.some(t=>['finance','money','funding','payroll','invoice','invoices','claims'].includes(t))&&r.group==='Money & funding')s+=25
+    return s
+  }
+  return pool.map(r=>({r,s:score(r)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s||a.r.label.localeCompare(b.r.label)).map(x=>x.r)
+}

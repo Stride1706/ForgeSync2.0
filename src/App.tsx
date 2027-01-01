@@ -96,7 +96,7 @@ import {
   assignedParticipantIds, captureGps, directionsUrl, personScope,
   supportWorkerCanOpen, stripWorkerUnsafeFields,
 } from './lib/supportAccess'
-import { ROLE_CATALOGUE, ROLE_GROUPS, APP_ROLE_IDS, roleDef, roleLabel as catalogueRoleLabel, roleCanOpenPage, isAssignedOnlyRole, isReadOnlyRole, hasCapability, roleAccessSummary } from './lib/roles'
+import { ROLE_CATALOGUE, ROLE_GROUPS, APP_ROLE_IDS, roleDef, roleLabel as catalogueRoleLabel, roleCanOpenPage, isAssignedOnlyRole, isReadOnlyRole, hasCapability, roleAccessSummary, searchRoles } from './lib/roles'
 import {
   planAllowsPage, subscriptionAccess,
   type BillingStatusResponse, type OrganisationSubscription,
@@ -154,14 +154,28 @@ const fmtElapsed = (fromIso: string, nowMs: number) => {
 function RoleOptions({excludeDeveloper=false}:{excludeDeveloper?:boolean}){return <>{ROLE_GROUPS.map(g=><optgroup key={g} label={g}>{ROLE_CATALOGUE.filter(r=>r.group===g&&(!excludeDeveloper||r.id!=='developer')).map(r=><option key={r.id} value={r.id}>{r.label} — {r.scopeLabel}</option>)}</optgroup>)}</>}
 function RolePicker({value,onChange,excludeDeveloper=false,ariaLabel='Role'}:{value:string;onChange:(v:string)=>void;excludeDeveloper?:boolean;ariaLabel?:string}){
   const [q,setQ]=useState('')
-  const roles=ROLE_CATALOGUE.filter(r=>(!excludeDeveloper||r.id!=='developer')&&(`${r.label} ${r.group} ${r.description}`.toLowerCase().includes(q.toLowerCase())))
-  const sel=roleDef(value)
+  const roles=searchRoles(q,excludeDeveloper)
+  const sel=roles.find(r=>r.id===value)
+  const onSearch=(next:string)=>{
+    setQ(next)
+    const matches=searchRoles(next,excludeDeveloper)
+    // Auto-select the best match so the description/access summary always
+    // describes the role that will actually be used. No match clears the
+    // selection, which disables the create/request buttons in parents.
+    if(matches.length&&!matches.some(r=>r.id===value))onChange(matches[0].id)
+    else if(next.trim()&&!matches.length&&value)onChange('')
+  }
   return <div className="space-y-2">
-    <input className="input" placeholder="Search roles…" value={q} onChange={e=>setQ(e.target.value)} aria-label="Search roles" />
-    <select className="input" value={value} onChange={e=>onChange(e.target.value)} aria-label={ariaLabel}>
-      {ROLE_GROUPS.map(g=>{const items=roles.filter(r=>r.group===g);return items.length?<optgroup key={g} label={g}>{items.map(r=><option key={r.id} value={r.id}>{r.label} — {r.scopeLabel}</option>)}</optgroup>:null})}
+    <input className="input" placeholder="Search roles…" value={q} onChange={e=>onSearch(e.target.value)} aria-label="Search roles" />
+    <select className="input" value={sel?value:''} disabled={!roles.length} onChange={e=>onChange(e.target.value)} aria-label={ariaLabel}>
+      {!roles.length&&<option value="">No roles match</option>}
+      {q.trim()
+        ? roles.map(r=><option key={r.id} value={r.id}>{r.label} — {r.scopeLabel}</option>)
+        : ROLE_GROUPS.map(g=>{const items=roles.filter(r=>r.group===g);return items.length?<optgroup key={g} label={g}>{items.map(r=><option key={r.id} value={r.id}>{r.label} — {r.scopeLabel}</option>)}</optgroup>:null})}
     </select>
-    {sel&&<p className="text-[13px]" style={{color:'var(--muted)'}}><b>{sel.label}:</b> {sel.description}<br/>Access: {roleAccessSummary(sel.id)}. Only assigned scope is visible.</p>}
+    {roles.length
+      ? sel&&<p className="text-[13px]" style={{color:'var(--muted)'}}><b>{sel.label}:</b> {sel.description}<br/>Access: {roleAccessSummary(sel.id)}. Only assigned scope is visible.</p>
+      : <p className="text-[13px] text-red-600" role="alert">No roles match “{q.trim()}”. Clear the search or try another word — you can’t continue until a role is selected.</p>}
   </div>
 }
 export default function App() {
@@ -1137,6 +1151,7 @@ export default function App() {
         : r.organisation_id === currentOrg?.id))
   async function submitAccessRequest(kind: 'join_org' | 'create_org') {
     setReqError('')
+    if (kind === 'join_org' && !roleDef(reqRole)) { setReqError('Choose a role first — clear the role search if nothing matches.'); return }
     if (kind === 'join_org' && reqOrgCode.trim().length < 2) {
       setReqError('Enter the organisation code the owner gave you.'); return
     }
@@ -1399,6 +1414,7 @@ export default function App() {
   }
 
   async function createInvite() {
+    if (!roleDef(invRole)) { setInvError('Choose a role first — clear the role search if nothing matches.'); return }
     if (!/^\S+@\S+\.\S+$/.test(invEmail.trim())) { setInvError('Enter a valid email address for the invitee.'); return }
     if (members.some((m) => m.email.toLowerCase() === invEmail.trim().toLowerCase())) {
       setInvError('That person is already a member of this organisation.'); return
@@ -3709,7 +3725,7 @@ export default function App() {
                   <input className="input" placeholder="Who you are / why you need access"
                     value={reqMessage} onChange={(e) => setReqMessage(e.target.value)} />
                 </Field>
-                <button className="btn-primary w-full" disabled={busy}
+                <button className="btn-primary w-full" disabled={busy||!roleDef(reqRole)}
                   onClick={() => submitAccessRequest('join_org')}>
                   {busy ? 'Sending…' : 'Request access'}
                 </button>
@@ -4985,7 +5001,7 @@ export default function App() {
           <button className="btn-primary" onClick={() => setModal(null)}>Done</button>
         ) : (<>
           <button className="btn-ghost" onClick={() => setModal(null)}>Cancel</button>
-          <button className="btn-primary" disabled={busy} onClick={createInvite}>
+          <button className="btn-primary" disabled={busy||!roleDef(invRole)} onClick={createInvite}>
             <Link2 size={16} />{busy ? 'Creating…' : 'Create invite link'}
           </button>
         </>)}>
