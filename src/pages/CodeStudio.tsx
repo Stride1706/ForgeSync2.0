@@ -189,7 +189,7 @@ export function CodeStudioPage(ctx: CodeStudioCtx) {
     }
   }
 
-  const btn = 'px-3 py-2 rounded-xl text-sm font-bold border'
+  const btn = 'px-3 py-2 min-h-11 rounded-xl text-sm font-bold border'
   return (
     <div className="space-y-5">
       <div className="rounded-3xl p-5 text-white" style={{ background: 'linear-gradient(120deg,#0f172a,#155e75)' }}>

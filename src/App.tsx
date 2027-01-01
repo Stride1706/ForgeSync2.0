@@ -4667,7 +4667,7 @@ export default function App() {
             </div>
           </div>
           <button onClick={() => setPaletteOpen(true)}
-            className="hidden md:flex flex-1 max-w-md mx-auto items-center gap-2.5 rounded-full px-4 py-2.5 text-sm text-white/85 border border-white/25"
+            className="fs-header-search hidden md:flex flex-1 max-w-md mx-auto items-center gap-2.5 rounded-full px-4 py-2.5 text-sm text-white/85 border border-white/25"
             style={{ background: 'rgba(255,255,255,.14)' }}>
             <Search size={16} /><span className="flex-1 text-left">Search or jump to…</span>
             <kbd className="text-[11px] font-bold bg-white/20 rounded-md px-1.5 py-0.5">Ctrl K</kbd>
@@ -4680,11 +4680,11 @@ export default function App() {
               <span className="absolute -top-0.5 -right-0.5 min-w-[19px] h-[19px] px-1 rounded-full bg-amber-400 text-amber-950 text-[11px] font-black flex items-center justify-center">{unread}</span>
             )}
           </button>
-          <button className="p-2 shrink-0" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          <button className="fs-header-theme p-2 shrink-0" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>
             {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
           </button>
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="fs-header-user flex items-center gap-2.5 shrink-0">
             <Avatar name={userName} photoUrl={myAvatar || null} size={40} shape="circle" tone="amber" />
             <button className="text-left leading-tight" onClick={() => go('security-centre')}
               aria-label="Account, security and two-factor">
@@ -4697,7 +4697,7 @@ export default function App() {
           <button className="flex items-center gap-1.5 shrink-0 rounded-full px-3 py-2 text-sm font-bold border border-white/30"
             style={{ background: 'rgba(255,255,255,.14)' }} onClick={signOut}
             aria-label={live ? 'Sign out' : 'Exit demo and sign in'}>
-            <LogOut size={16} /><span className="hidden sm:inline">{live ? 'Sign out' : 'Sign in'}</span>
+            <LogOut size={16} /><span className="fs-header-signout-label hidden sm:inline">{live ? 'Sign out' : 'Sign in'}</span>
           </button>
         </header>
         {previewAs && (
@@ -4794,7 +4794,7 @@ export default function App() {
         }}>
         {(myRole === 'support_worker'
           ? [['dashboard', LayoutDashboard, 'Home'], ['my-shifts', Clock3, 'My shifts'],
-             ['participants', Users, 'Participants'],
+             ['participants', Users, 'People'],
              ['first-aid-hub', ShieldCheck, 'First Aid'],
              ['notifications', Bell, unread ? `Alerts ${unread}` : 'Alerts']]
           : ['participant', 'family'].includes(myRole)

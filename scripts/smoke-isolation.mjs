@@ -648,6 +648,12 @@ check('public info 2026-12-28: gap/depth/global/OAuth/Stripe/legal factual',
   && /pending independent Australian legal review/.test(pub('privacy.html') + pub('terms.html'))
   && /preview-only/.test(pub('security.html')) && /No GST is added while/i.test(read('index.html'))
   && /overflow-wrap:anywhere/.test(pub('security.html')))
+check('responsive fit 2027-01-01: no page h-scroll, fluid grids, phone dialogs, header',
+  /Responsive fit\/fluid pass/.test(read('src/index.css'))
+  && /overflow-x:clip/.test(read('src/index.css'))
+  && /\.card:has\(table\)\{overflow-x:auto/.test(read('src/index.css'))
+  && /fs-header-user/.test(app) && /\.fs-header-user\{display:none/.test(read('src/index.css'))
+  && /width:min\(264px,calc\(100vw - 24px\)\)/.test(read('src/index.css')))
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL CHECKS PASSED')
 process.exit(failures ? 1 : 0)
 // 2026-12-28 worker live test fixes

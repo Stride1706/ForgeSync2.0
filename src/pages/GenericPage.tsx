@@ -946,9 +946,9 @@ function ListView({ ctx, rows, table = false, heading }: {
   const renderCards = (list: Row[]) => (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
       {list.map((r) => (
-        <div key={rowKey(r)} className="relative">
+        <div key={rowKey(r)} className="relative row-card-selectable">
           {!ctx.readOnly && (
-            <label className="absolute right-3 top-3 z-10 flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl"
+            <label className="absolute right-2 top-2 z-10 flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl"
               style={{ background: 'var(--surface)', border: '1px solid var(--border)' }}
               onClick={(e) => e.stopPropagation()}>
               <input type="checkbox" className="h-5 w-5" checked={checked.has(rowKey(r))}
