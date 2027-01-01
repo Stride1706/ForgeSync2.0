@@ -16,6 +16,7 @@ import * as eco from '../data/ecosystem'
 import { downloadCSV } from '../lib/careEngine'
 import * as mock from '../data/mock'
 import { stripWorkerUnsafeFields, supportWorkerCanOpen } from '../lib/supportAccess'
+import { roleCanOpenPage, isAssignedOnlyRole, isReadOnlyRole, hasCapability } from '../lib/roles'
 import { PAGES } from './registry'
 import { expansionFor, type ExpansionField, type PageExpansion } from '../lib/pageExpansion'
 import { applyOverlay, loadOverlay, saveOverlay, type PageOverlay } from '../lib/pageStore'
@@ -120,7 +121,7 @@ export type DatasetInfo = { rows: Row[]; scoped: boolean; totalAll: number; foun
 
 const strEarly = (v: any): string => (v == null ? '' : String(v))
 export function scopeRowsForSupport(key: string | undefined, rows: Row[], ctx?: Partial<Ctx>): Row[] {
-  if (!ctx || ctx.role !== 'support_worker') return rows
+  if (!ctx || !isAssignedOnlyRole(ctx.role)) return rows
   const dataset = norm(key ?? '')
   const me = ctx.effectiveUserId ?? ''
   const myName = (ctx.effectiveUserName ?? '').toLowerCase()
@@ -130,6 +131,13 @@ export function scopeRowsForSupport(key: string | undefined, rows: Row[], ctx?: 
     (!!myName && [r.worker_name, r.assignee, r.owner, r.reported_by, r.author]
       .some((v) => strEarly(v).toLowerCase() === myName))
   const forAssigned = (r: Row) => assigned.has(strEarly(r.participant_id ?? r.id))
+  // Department roles see their department datasets org-wide (their assigned
+  // function), but participant-linked clinical rows stay assigned-only.
+  const deptDataset = (hasCapability(ctx.role,'finance') && ['funding','fundingplans','plans','invoices','invoice','agreements','agreement','claims','timesheets','payroll'].includes(dataset))
+    || (hasCapability(ctx.role,'hr') && ['workers','worker','staff','team','credentials','credential','training','courses','leave','leaverequests'].includes(dataset))
+    || (hasCapability(ctx.role,'quality') && ['incidents','incident','compliance','risks','risk','audit','auditlog','activity','policies','policy'].includes(dataset))
+    || (hasCapability(ctx.role,'rostering') && ['shifts','shift','roster','clocks','clock','workers','worker','staff','team','leave','leaverequests','availability'].includes(dataset))
+  if (deptDataset) return rows.map((r)=>hasCapability(ctx.role,'finance')||hasCapability(ctx.role,'hr')?r:stripWorkerUnsafeFields(r))
   let out: Row[]
   switch (dataset) {
     case 'participants': case 'participant': out = rows.filter((r) => assigned.has(strEarly(r.id))); break
@@ -342,7 +350,7 @@ const isDone = (r: Row) => /(done|closed|completed|approved|paid|verified|acknow
 const WORKER_FORBIDDEN = new Set(['participants', 'participant', 'workers', 'worker', 'staff',
   'team', 'organisations', 'organizations', 'organisation', 'organization'])
 const workerForbiddenDataset = (ctx: Partial<Ctx>) =>
-  ctx.role === 'support_worker' && WORKER_FORBIDDEN.has(norm(ctx.def?.dataset ?? ''))
+  isAssignedOnlyRole(ctx.role) && !hasCapability(ctx.role,'hr') && WORKER_FORBIDDEN.has(norm(ctx.def?.dataset ?? ''))
 /**
  * Related pages for next-action links. The registry carries no `related`
  * field, so derive same-group pages and filter exactly like the app menu:
@@ -355,20 +363,14 @@ export function relatedPagesFor(def: PageDefLike, role?: string): { id: string; 
   if (def.related?.length) return def.related
   return PAGES.filter((p) => {
     if (p.id === def.id || p.group !== def.group) return false
-    if (role === 'support_worker')
-      return (supportWorkerCanOpen(p.id) || (!!p.bespoke && supportWorkerCanOpen(p.bespoke))) &&
-        (!p.roles || p.roles.includes(role))
-    if (role === 'participant' || role === 'family')
-      return !!p.roles?.includes(role) ||
-        ['Home', 'FamilyDashboard', 'NotificationsCenter', 'AccessibilityCentre'].includes(p.id)
-    return !role || !p.roles || p.roles.includes(role)
+    return !role || roleCanOpenPage(role, p.id)
   }).slice(0, 6).map((p) => ({ id: p.id, label: p.label }))
 }
 const relatedOf = (ctx: Ctx) => relatedPagesFor(ctx.def, ctx.role)
 /** Empty-state copy + next action: never a dead end, never "add your first
  *  participant" to a support worker who cannot create one. */
 function emptyCopy(ctx: Ctx): { title: string; sub: string } {
-  if (ctx.role === 'support_worker') return {
+  if (isAssignedOnlyRole(ctx.role)) return {
     title: 'Nothing assigned to you here yet',
     sub: 'Only your assigned participants, your shifts and your own records appear here. If something you expect is missing, ask your coordinator to check your assignments.',
   }
@@ -519,7 +521,7 @@ function recommendations(ctx: Ctx, rows: Row[]): { tone: Tone; text: string }[] 
   if (topStatus && rows.length >= 5 && topStatus[1] / rows.length >= 0.6)
     out.push({ tone: 'blue',
       text: `Concentration risk: ${Math.round((topStatus[1] / rows.length) * 100)}% of records sit in “${topStatus[0]}”. If that stage stalls, everything stalls — check its capacity.` })
-  if (moneyTotal > 0 && topMoney / moneyTotal >= 0.5 && ctx.role !== 'support_worker')
+  if (moneyTotal > 0 && topMoney / moneyTotal >= 0.5 && !isAssignedOnlyRole(ctx.role))
     out.push({ tone: 'blue',
       text: `One record carries ${Math.round((topMoney / moneyTotal) * 100)}% of the total value here (${money(topMoney)} of ${money(moneyTotal)}). Double-check it before reporting totals.` })
   const attention = rows.filter(isAttention).length
@@ -808,7 +810,7 @@ function RowDrawer({ row: rawRow, ctx, onClose }: { row: Row | null; ctx: Ctx; o
           <button className="btn-ghost" onClick={() => ctx.markReviewed(row)}>
             <CheckCircle2 size={15} /> Mark reviewed
           </button>)}
-        {ctx.role !== 'support_worker' && (
+        {!isAssignedOnlyRole(ctx.role) && (
           <button className="btn-ghost" onClick={() => singleCsv(ctx, row)}>
             <Download size={15} /> Export CSV
           </button>)}
@@ -1040,7 +1042,7 @@ function ListView({ ctx, rows, table = false, heading }: {
             {groupOptions.map((k) => (
               <option key={k} value={k}>{k === 'none' ? 'No grouping' : `Group: ${labelize(k)}`}</option>))}
           </select>
-          {ctx.role !== 'support_worker' && (
+          {!isAssignedOnlyRole(ctx.role) && (
             <button className="btn-ghost !py-2.5" onClick={() => exportRows(ctx, visible, 'filtered')}
               disabled={!visible.length}
               title={visible.length ? 'Export every filtered record (shortcut: e)' : 'Nothing to export — no records match the current filters'}>
@@ -1070,7 +1072,7 @@ function ListView({ ctx, rows, table = false, heading }: {
           <button className="btn-ghost !py-2" onClick={() => { setDateFrom(''); setDateTo('') }}>Clear dates</button>)}
         <span className="ml-auto text-[12px] font-semibold" style={{ color: 'var(--muted)' }}>
           Shortcuts:{ctx.canCreateHere ? <> <b>n</b> new ·</> : null} <b>/</b> search
-          {ctx.role !== 'support_worker' ? <> · <b>e</b> export</> : null} · <b>p</b> print · <b>Esc</b> close
+          {!isAssignedOnlyRole(ctx.role) ? <> · <b>e</b> export</> : null} · <b>p</b> print · <b>Esc</b> close
         </span>
       </div>
       {filters.length > 1 && (
@@ -1098,7 +1100,7 @@ function ListView({ ctx, rows, table = false, heading }: {
             <button className="btn-ghost !py-2" onClick={() => ctx.bulkReviewed(checkedRows)}>
               <CheckCircle2 size={14} /> Mark reviewed
             </button>
-            {ctx.role !== 'support_worker' && (
+            {!isAssignedOnlyRole(ctx.role) && (
               <button className="btn-ghost !py-2" onClick={() => exportRows(ctx, checkedRows, 'selected')}>
                 <Download size={14} /> Export selected CSV
               </button>)}
@@ -1328,10 +1330,10 @@ function computeAlerts(ctx: Ctx): { title: string; sub: string; tone: Tone; page
   if (ctx.role === 'participant' || ctx.role === 'family') return out
   datasetRows('credentials', ctx.orgId, ctx).filter(isAttention).slice(0, 3).forEach((r) =>
     out.push({ title: `${str(r.type ?? 'Credential')} ${str(r.status)}`, tone: 'red',
-      page: ctx.role === 'support_worker' ? 'WorkerCredentials' : 'CredentialExpiryCentre',
-      sub: `${ctx.role === 'support_worker' ? 'Your credential' : str(r.worker_name ?? 'A team member')} · expires ${fmtDate(r.expires_at)}` }))
+      page: isAssignedOnlyRole(ctx.role) ? 'WorkerCredentials' : 'CredentialExpiryCentre',
+      sub: `${isAssignedOnlyRole(ctx.role) ? 'Your credential' : str(r.worker_name ?? 'A team member')} · expires ${fmtDate(r.expires_at)}` }))
   datasetRows('shifts', ctx.orgId, ctx).filter((r) => /cover/i.test(str(r.status))).slice(0, 3).forEach((r) =>
-    out.push({ title: ctx.role === 'support_worker' ? 'Assigned shift needs attention' : 'Shift cover needed', tone: 'amber', page: ctx.role === 'support_worker' ? 'MyShifts' : 'CoverNeededBoard',
+    out.push({ title: isAssignedOnlyRole(ctx.role) ? 'Assigned shift needs attention' : 'Shift cover needed', tone: 'amber', page: isAssignedOnlyRole(ctx.role) ? 'MyShifts' : 'CoverNeededBoard',
       sub: `${fmtDate(r.starts_at)} · ${str(r.location ?? 'Location TBC')}` }))
   datasetRows('incidents', ctx.orgId, ctx).forEach((r) =>
     (Array.isArray(r.follow_ups) ? r.follow_ups : [])
@@ -1356,8 +1358,8 @@ function DashboardView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
   const familyView = ctx.role === 'participant' || ctx.role === 'family'
   const kpis = [
     ...(familyView ? [] : [
-      { label: ctx.role === 'support_worker' ? 'My participants' : 'Participants',
-        value: ctx.role === 'support_worker' ? participants.length : live('participants', participants.length),
+      { label: isAssignedOnlyRole(ctx.role) ? 'My participants' : 'Participants',
+        value: isAssignedOnlyRole(ctx.role) ? participants.length : live('participants', participants.length),
         sub: `${participants.filter(isActive).length} active` },
       { label: 'Team members', value: live('workers', workers.length),
         sub: `${workers.filter((w) => /leave/i.test(str(w.status))).length} on leave` },
@@ -1660,7 +1662,7 @@ function SettingsView({ ctx, rows, form }: { ctx: Ctx; rows: Row[]; form: boolea
             always asks for confirmation plus an admin password in the live app.
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
-            {ctx.role !== 'support_worker' && (
+            {!isAssignedOnlyRole(ctx.role) && (
               <button className="btn-ghost" onClick={() => exportRows(ctx, ctx.allRows, 'export')}>
                 <Download size={15} /> Export page data CSV</button>)}
             <button className="btn-ghost" style={{ color: '#b91c1c', borderColor: '#fecaca' }}
@@ -1948,7 +1950,7 @@ function DetailView({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
           {!ctx.readOnly && (
             <button className="btn-ghost !py-2.5" onClick={() => ctx.markReviewed(row)}>
               <CheckCircle2 size={15} /> Mark reviewed</button>)}
-          {ctx.role !== 'support_worker' && (
+          {!isAssignedOnlyRole(ctx.role) && (
             <button className="btn-ghost !py-2.5" onClick={() => singleCsv(ctx, row)}>
               <Download size={15} /> Export CSV</button>)}
           {!ctx.readOnly && ctx.canEditRow(row) && (confirmDelete ? (<>
@@ -2019,7 +2021,7 @@ function KpiStrip({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
   const progresses = rows.map(rowProgress).filter(Boolean) as { value: number }[]
   const avgProgress = progresses.length
     ? Math.round(progresses.reduce((s, p) => s + p.value, 0) / progresses.length) : null
-  const moneyTotal = ctx.role === 'support_worker' ? 0
+  const moneyTotal = isAssignedOnlyRole(ctx.role) ? 0
     : rows.reduce((s, r) => s + (rowMoney(r)?.value ?? 0), 0)
   const items = [
     { label: ctx.liveActive ? 'Live records' : 'Total records', value: rows.length,
@@ -2046,7 +2048,7 @@ function KpiStrip({ ctx, rows }: { ctx: Ctx; rows: Row[] }) {
 
 function ActivityLog({ ctx }: { ctx: Ctx }) {
   const all = ((ctx.overlay.settings.__activity ?? []) as ActivityEntry[])
-  const entries = ctx.role === 'support_worker' ? all.filter((e) => e.actor === ctx.actor) : all
+  const entries = isAssignedOnlyRole(ctx.role) ? all.filter((e) => e.actor === ctx.actor) : all
   if (!entries.length && !ctx.overlay.deleted.length) return null
   return (
     <InfoCard title={`Activity on this page${entries.length ? ` (${entries.length})` : ''}`} icon={Clock}
@@ -2191,7 +2193,7 @@ function PrintDialogue({ ctx, rows, open, onClose }: {
           <p className="mt-1 text-sm" style={{ color: 'var(--muted)' }}>
             {ctx.orgName ?? 'ForgeSync'} · {fmtDate(new Date().toISOString())} · {rows.length} records ·{' '}
             {ctx.liveActive ? 'Live records from Supabase' : ctx.demo ? 'DEMO DATA' : 'Demo preview data (labelled)'}
-            {ctx.role === 'support_worker' ? ' · scoped to your assigned work' : ''}
+            {isAssignedOnlyRole(ctx.role) ? ' · scoped to your assigned work' : ''}
           </p>
         </div>
         <StatGrid items={[
@@ -2338,23 +2340,23 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
   }
   const info = datasetInfo(page.dataset, orgId, partialCtx)
   const needsRows = !['settings', 'form', 'hub', 'dashboard'].includes(kind)
-  const usingPreview = needsRows && !info.rows.length && role !== 'support_worker' && !liveActive
+  const usingPreview = needsRows && !info.rows.length && !isAssignedOnlyRole(role) && !liveActive
   const ensureId = (r: Row, i: number): Row =>
     r.id != null && r.id !== '' ? r : { ...r, id: `row-${norm(rowTitle(r)) || 'record'}-${i}` }
   const baseRaw: Row[] = liveActive
     ? scopeRowsForSupport(page.dataset, liveCurrent.rows, partialCtx)
     : info.rows.length ? info.rows
-    : (needsRows || kind === 'hub') && role !== 'support_worker' ? featureRows(page)
+    : (needsRows || kind === 'hub') && !isAssignedOnlyRole(role) ? featureRows(page)
     : info.rows
   const applied = applyOverlay(baseRaw.map(ensureId), overlay)
-  const rows: Row[] = role === 'support_worker'
+  const rows: Row[] = isAssignedOnlyRole(role)
     ? scopeRowsForSupport(page.dataset,
         applied.filter((r) => !r._created_by || str(r._created_by) === str(effectiveUserId ?? '')),
         partialCtx)
     : applied
   const createdRows = overlay.created.filter((r) =>
     !overlay.deleted.includes(rowId(r)) &&
-    (role !== 'support_worker' || str(r._created_by ?? '') === str(effectiveUserId ?? '')))
+    (!isAssignedOnlyRole(role) || str(r._created_by ?? '') === str(effectiveUserId ?? '')))
 
   // Support workers create their own frontline records (leave, notes,
   // incident reports, tasks, maintenance jobs) even though org-wide
@@ -2362,15 +2364,15 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
   const SW_CREATE_PAGES = ['LeaveRequests', 'ShiftNotes', 'WorkerIncidents', 'TaskManagement', 'Maintenance']
   // Organisations are created ONLY in Organisation Management — never from a
   // generic page (Organisation Selector, Employers, hub/admin pages, …).
-  const canCreateHere = !readOnly && !workerForbiddenDataset(partialCtx) &&
+  const canCreateHere = !readOnly && !isReadOnlyRole(role) && !workerForbiddenDataset(partialCtx) &&
     page.dataset !== 'organisations' && expansion.canCreate !== false &&
-    (!!canCreate || (role === 'support_worker' && SW_CREATE_PAGES.includes(page.id)))
-  const canEditRow = (r: Row) => !readOnly &&
+    (!!canCreate || (isAssignedOnlyRole(role) && SW_CREATE_PAGES.includes(page.id)))
+  const canEditRow = (r: Row) => !readOnly && !isReadOnlyRole(role) &&
     (!!canCreate || (!!effectiveUserId && str(r._created_by ?? '') === effectiveUserId))
   // Support workers advance only their own created records (and their
   // tasks) — not medication charts, goals or other people's records.
-  const canAdvanceRow = (r: Row) => !readOnly && !workerForbiddenDataset(partialCtx) &&
-    (role !== 'support_worker' || page.id === 'TaskManagement' ||
+  const canAdvanceRow = (r: Row) => !readOnly && !isReadOnlyRole(role) && !workerForbiddenDataset(partialCtx) &&
+    (!isAssignedOnlyRole(role) || page.id === 'TaskManagement' ||
       (!!effectiveUserId && str(r._created_by ?? '') === effectiveUserId))
 
   /* value building shared by create/edit */
@@ -2564,7 +2566,7 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
       if (!canCreateHere) {
         toast('error', workerForbiddenDataset(partialCtx)
           ? 'Support workers cannot create participants, workers or organisations.'
-          : role === 'support_worker'
+          : isAssignedOnlyRole(role)
             ? 'Support workers create leave requests, shift notes, incident reports, tasks and maintenance jobs — ask your coordinator for anything else here.'
             : 'Your role cannot create records here.'); return
       }
@@ -2632,7 +2634,7 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
     else if (e.key === '/') {
       const input = document.querySelector<HTMLInputElement>('[data-generic-search]')
       if (input) { e.preventDefault(); input.focus() }
-    } else if (e.key === 'e' && role !== 'support_worker') {
+    } else if (e.key === 'e' && !isAssignedOnlyRole(role)) {
       e.preventDefault(); exportRows(ctx, rows, 'all')
     } else if (e.key === 'p') {
       e.preventDefault(); ctx.openPrint()
@@ -2670,7 +2672,7 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
   const showToolbar = !['settings', 'setting', 'preferences', 'form', 'intake'].includes(kind)
   const viewToggleKinds = ['list', 'table', 'board', 'kanban'].includes(kind)
   const shortcutHints = (expansion.shortcuts?.length ? expansion.shortcuts : [])
-    .filter((s) => (s.keys !== 'N' || canCreateHere) && (s.keys !== 'E' || role !== 'support_worker'))
+    .filter((s) => (s.keys !== 'N' || canCreateHere) && (s.keys !== 'E' || !isAssignedOnlyRole(role)))
     .map((s) => `${s.keys} ${s.action.toLowerCase()}`).join(' · ') || '/ search · Esc close'
 
   return (
@@ -2701,7 +2703,7 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
         <Banner tone="green" icon={<CheckCircle2 size={17} />}>
           Live records from Supabase — {rows.length} record{rows.length === 1 ? '' : 's'} for{' '}
           {orgName ?? 'your organisation'}
-          {role === 'support_worker' ? ', scoped to your assigned work' : ''}.
+          {isAssignedOnlyRole(role) ? ', scoped to your assigned work' : ''}.
           Edits save live where fields map; notes, attachments and hide/delete save on this device only.
         </Banner>)}
       {!liveLoading && !demo && !liveActive && (
@@ -2739,7 +2741,7 @@ export function GenericPage({ def, orgId, orgName, demo, liveCounts, role, effec
             <button className="btn-primary !py-2.5" onClick={ctx.openCreate} title="Shortcut: n">
               <Plus size={16} /> {expansion.createLabel}
             </button>)}
-          {role !== 'support_worker' && (
+          {!isAssignedOnlyRole(role) && (
             <button className="btn-ghost !py-2.5" onClick={() => exportRows(ctx, rows, 'all')}
               disabled={!rows.length}
               title={rows.length ? 'Shortcut: e' : 'Nothing to export yet — create or load a record first'}>

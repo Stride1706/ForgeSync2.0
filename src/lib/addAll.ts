@@ -179,7 +179,8 @@ export const PERMISSION_ACTIONS = [
   'Manage branding', 'Manage templates',
 ] as const
 
-export const CUSTOM_ROLES = ['developer', 'org_admin', 'coordinator', 'support_worker', 'participant', 'family'] as const
+import { APP_ROLE_IDS, hasCapability, isAdminRole } from './roles'
+export const CUSTOM_ROLES = APP_ROLE_IDS
 
 export function defaultCustomisation(orgName = 'ForgeSync'): OrgCustomisation {
   return {
@@ -192,7 +193,7 @@ export function defaultCustomisation(orgName = 'ForgeSync'): OrgCustomisation {
       shift: 'Shift', organisation: 'Organisation', family: 'Family', incident: 'Incident', goal: 'Goal',
     },
     enabledModules: Object.fromEntries(MODULE_CATALOGUE.map((m) => [m, true])),
-    dashboardWidgets: {
+    dashboardWidgets: { ...Object.fromEntries(APP_ROLE_IDS.map(r=>[r,['Today’s shifts','Quick actions','Announcements']])),
       developer: ['Needs attention', 'Approvals queue', 'Recent activity', 'Quick actions'],
       org_admin: ['Needs attention', 'Cover needed', 'Credential expiries', 'Funding runway', 'Approvals queue'],
       coordinator: ['Cover needed', 'Today’s shifts', 'Team clocked in', 'Open incidents'],
@@ -210,10 +211,14 @@ export function defaultCustomisation(orgName = 'ForgeSync'): OrgCustomisation {
     },
     permissions: Object.fromEntries(CUSTOM_ROLES.map((role) => [role, Object.fromEntries(
       PERMISSION_ACTIONS.map((a) => [a,
-        role === 'developer' || role === 'org_admin' ? true
-          : role === 'coordinator' ? !['Approve access', 'Assign roles', 'View audit trail', 'Manage branding'].includes(a)
-            : role === 'support_worker' ? ['View participants'].includes(a)
-              : false]),
+        isAdminRole(role) ? true
+          : a==='View participants' ? !['participant','family'].includes(role)
+          : a==='Edit participants' ? ['coordinator','case_manager','support_coordinator','specialist_support_coordinator','intake_officer'].includes(role)
+          : a==='Build roster' ? hasCapability(role,'rostering')
+          : a==='Approve expenses' ? hasCapability(role,'finance')
+          : a==='View audit trail' ? hasCapability(role,'quality')
+          : a==='Export data' ? hasCapability(role,'quality')||hasCapability(role,'finance')||hasCapability(role,'hr')
+          : false]),
     )])),
     locations: [
       { id: 'loc-1', name: 'Main hub', kind: 'Hub', suburb: 'Devonport' },

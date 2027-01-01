@@ -30,13 +30,9 @@ export const onboardingStatusLabel = (s: string): string =>
   ONBOARDING_STATUSES.find((x) => x.id === s)?.label ?? s
 
 /** App roles a worker intake may be created for (mirrors public.app_role). */
-export type WorkerAppRole = 'developer' | 'org_admin' | 'coordinator' | 'support_worker'
-export const WORKER_APP_ROLES: { id: WorkerAppRole; label: string }[] = [
-  { id: 'support_worker', label: 'Support Worker' },
-  { id: 'coordinator', label: 'Coordinator' },
-  { id: 'org_admin', label: 'Organisation Admin' },
-  { id: 'developer', label: 'Developer' },
-]
+import { ROLE_CATALOGUE } from './roles'
+export type WorkerAppRole = string
+export const WORKER_APP_ROLES: { id: string; label: string; group: string }[] = ROLE_CATALOGUE.filter(r=>!['participant','family'].includes(r.id)).map(r=>({id:r.id,label:r.label,group:r.group}))
 
 export type EmploymentType = 'casual' | 'part_time' | 'full_time' | 'fixed_term' | 'contractor' | 'volunteer'
 export const EMPLOYMENT_TYPES: { id: EmploymentType; label: string }[] = [

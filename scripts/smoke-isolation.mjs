@@ -145,8 +145,8 @@ const customCode = read('src/lib/customCode.ts')
 const registry = read('src/pages/registry.ts')
 check('Code Studio page exists, DEV-gated in registry',
   /id: 'CodeStudio'[^}]*roles: DEV, bespoke: 'code-studio'/.test(registry))
-check('Code Studio route guard developer/org_admin only',
-  /'code-studio': \['developer', 'org_admin'\]/.test(app))
+check('Code Studio route guard developer/org_admin only (roles catalogue hard block)',
+  /'code-studio','CodeStudio'/.test(read('src/lib/roles.ts')) && /roleCanOpenPage\(myRole, page\)/.test(app))
 check('Code Studio not in support-worker allowlist',
   !/CodeStudio|code-studio/.test(read('src/lib/supportAccess.ts')))
 check('custom CSS injection id fs-custom-css', /fs-custom-css/.test(customCode))
@@ -648,6 +648,7 @@ check('public info 2026-12-28: gap/depth/global/OAuth/Stripe/legal factual',
   && /pending independent Australian legal review/.test(pub('privacy.html') + pub('terms.html'))
   && /preview-only/.test(pub('security.html')) && /No GST is added while/i.test(read('index.html'))
   && /overflow-wrap:anywhere/.test(pub('security.html')))
+check('expanded roles 52 catalogue assigned-only fail-closed', /ROLE_CATALOGUE/.test(read('src/lib/roles.ts')) && /isAssignedOnlyRole/.test(app) && /0024_expanded_roles/.test(read('docs/ROLES-2027-01-01.md')))
 check('responsive fit 2027-01-01: no page h-scroll, fluid grids, phone dialogs, header',
   /Responsive fit\/fluid pass/.test(read('src/index.css'))
   && /overflow-x:clip/.test(read('src/index.css'))

@@ -96,6 +96,7 @@ import {
   assignedParticipantIds, captureGps, directionsUrl, personScope,
   supportWorkerCanOpen, stripWorkerUnsafeFields,
 } from './lib/supportAccess'
+import { ROLE_CATALOGUE, ROLE_GROUPS, APP_ROLE_IDS, roleDef, roleLabel as catalogueRoleLabel, roleCanOpenPage, isAssignedOnlyRole, isReadOnlyRole, hasCapability, roleAccessSummary } from './lib/roles'
 import {
   planAllowsPage, subscriptionAccess,
   type BillingStatusResponse, type OrganisationSubscription,
@@ -107,7 +108,7 @@ const SECTORS = [
   ['security', 'Security'], ['other', 'Other'],
 ] as const
 const sectorLabel = (s?: string | null) => SECTORS.find(([v]) => v === s)?.[1] ?? s ?? '—'
-const roleLabel = (r: string) => r.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+const roleLabel = (r: string) => catalogueRoleLabel(r)
 
 type Org = { id: string; name: string; slug: string; sector: string; status: string; created_at?: string; users?: number; participants?: number }
 type Membership = { organisation_id: string; role: string; status?: string; organisations: Org | null }
@@ -128,7 +129,7 @@ type Member = { id: string; user_id: string; organisation_id: string; role: stri
 type Invitation = { id: string; organisation_id: string; email: string; role: string; token: string; status: string; invited_by?: string | null; expires_at: string; created_at: string }
 type ShiftClock = { id: string; organisation_id: string; shift_id: string; worker_id: string; clock_in: string; clock_out: string | null; clock_in_note: string | null; clock_out_note: string | null; created_at: string; clock_in_latitude?: number | null; clock_in_longitude?: number | null; clock_in_accuracy_m?: number | null; clock_out_latitude?: number | null; clock_out_longitude?: number | null; clock_out_accuracy_m?: number | null }
 type InviteInfo = { organisation_name: string; role: string; email: string; email_match?: boolean; status: string; expires_at: string }
-const APP_ROLES = ['developer', 'org_admin', 'coordinator', 'support_worker', 'participant', 'family'] as const
+const APP_ROLES = APP_ROLE_IDS
 const DEMO_ME = 'demo-me'
 
 const fmtDT = (iso: string) => new Date(iso).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
@@ -149,6 +150,20 @@ const fmtElapsed = (fromIso: string, nowMs: number) => {
   return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`
 }
 
+
+function RoleOptions({excludeDeveloper=false}:{excludeDeveloper?:boolean}){return <>{ROLE_GROUPS.map(g=><optgroup key={g} label={g}>{ROLE_CATALOGUE.filter(r=>r.group===g&&(!excludeDeveloper||r.id!=='developer')).map(r=><option key={r.id} value={r.id}>{r.label} — {r.scopeLabel}</option>)}</optgroup>)}</>}
+function RolePicker({value,onChange,excludeDeveloper=false,ariaLabel='Role'}:{value:string;onChange:(v:string)=>void;excludeDeveloper?:boolean;ariaLabel?:string}){
+  const [q,setQ]=useState('')
+  const roles=ROLE_CATALOGUE.filter(r=>(!excludeDeveloper||r.id!=='developer')&&(`${r.label} ${r.group} ${r.description}`.toLowerCase().includes(q.toLowerCase())))
+  const sel=roleDef(value)
+  return <div className="space-y-2">
+    <input className="input" placeholder="Search roles…" value={q} onChange={e=>setQ(e.target.value)} aria-label="Search roles" />
+    <select className="input" value={value} onChange={e=>onChange(e.target.value)} aria-label={ariaLabel}>
+      {ROLE_GROUPS.map(g=>{const items=roles.filter(r=>r.group===g);return items.length?<optgroup key={g} label={g}>{items.map(r=><option key={r.id} value={r.id}>{r.label} — {r.scopeLabel}</option>)}</optgroup>:null})}
+    </select>
+    {sel&&<p className="text-[13px]" style={{color:'var(--muted)'}}><b>{sel.label}:</b> {sel.description}<br/>Access: {roleAccessSummary(sel.id)}. Only assigned scope is visible.</p>}
+  </div>
+}
 export default function App() {
   const sb = supabase
   const [page, setPage] = useState('dashboard')
@@ -283,6 +298,9 @@ export default function App() {
   const [previewAudit, setPreviewAudit] = useState<AuditRow[]>([])
   const myRole = previewAs?.role ?? actualRole
   const isSupportWorker = myRole === 'support_worker'
+  const isAssignedOnly = isAssignedOnlyRole(myRole)
+  const myRoleDef = roleDef(myRole)
+  const isAdminRoleCheck = (r:string)=>['developer','org_admin'].includes(r)
   const readOnlyPreview = !!previewAs
   const actualUserId = live ? session!.user.id : DEMO_ME
   const actualUserName = live
@@ -326,22 +344,22 @@ export default function App() {
   // switch picks the first active support worker in this organisation so the
   // preview shows a real scoped portal, never the admin's own data.
   const previewWorker = useMemo(() => {
-    if (!isSupportWorker) return null
+    if (!isAssignedOnly) return null
     if (previewAs?.personId) {
       return allMembers.find((m) => m.user_id === previewAs.personId) ?? null
     }
-    if (live && !previewAs && actualRole === 'support_worker') {
+    if (live && !previewAs && isAssignedOnlyRole(actualRole)) {
       return allMembers.find((m) => m.user_id === actualUserId) ?? null
     }
     return [...allMembers]
-      .filter((m) => m.role === 'support_worker' && m.status === 'active')
+      .filter((m) => m.role === myRole && m.status === 'active')
       .sort((a, b) => a.name.localeCompare(b.name))[0] ?? null
-  }, [isSupportWorker, previewAs, allMembers, live, actualRole, actualUserId])
-  const effectiveUserId = isSupportWorker
+  }, [isAssignedOnly, previewAs, allMembers, live, actualRole, actualUserId, myRole])
+  const effectiveUserId = isAssignedOnly
     ? (previewWorker?.user_id ?? previewAs?.personId ?? '')
     : (previewAs?.personId ?? actualUserId)
   const effectiveMember = allMembers.find((m) => m.user_id === effectiveUserId)
-  const userName = isSupportWorker || previewAs
+  const userName = isAssignedOnly || previewAs
     ? (effectiveMember?.name ?? previewAs?.person ?? actualUserName)
     : actualUserName
   const effectiveUserEmail = effectiveMember?.email ?? actualUserEmail
@@ -349,8 +367,8 @@ export default function App() {
   const myUserId = effectiveUserId
   const myPersonScope = personScope(currentOrg?.id, effectiveUserId || actualUserId)
   const assignedIds = useMemo(
-    () => isSupportWorker ? assignedParticipantIds(allShifts, effectiveUserId) : [],
-    [isSupportWorker, allShifts, effectiveUserId],
+    () => isAssignedOnly ? assignedParticipantIds(allShifts, effectiveUserId) : [],
+    [isAssignedOnly, allShifts, effectiveUserId],
   )
   const assignedSet = useMemo(() => new Set(assignedIds), [assignedIds])
 
@@ -358,42 +376,42 @@ export default function App() {
   // receives these, so unassigned/admin/finance data never reaches a
   // support worker's screen. RLS (migration 0010) enforces the same live.
   const participants = useMemo(
-    () => isSupportWorker
+    () => isAssignedOnly
       ? allParticipants.filter((p) => assignedSet.has(p.id))
           .map((p) => stripWorkerUnsafeFields(p as unknown as Record<string, unknown>) as unknown as Participant)
       : allParticipants,
-    [isSupportWorker, allParticipants, assignedSet],
+    [isAssignedOnly, allParticipants, assignedSet],
   )
   const shifts = useMemo(
-    () => isSupportWorker ? allShifts.filter((s) => s.worker_id === effectiveUserId) : allShifts,
-    [isSupportWorker, allShifts, effectiveUserId],
+    () => isAssignedOnly && !['team_leader','sil_house_manager'].includes(myRole) ? allShifts.filter((s) => s.worker_id === effectiveUserId) : allShifts,
+    [isAssignedOnly, allShifts, effectiveUserId, myRole],
   )
   const incidents = useMemo(
-    () => isSupportWorker
+    () => isAssignedOnly && !hasCapability(myRole,'quality')
       ? allIncidents.filter((i) => (i.participant_id && assignedSet.has(i.participant_id)) ||
           (i as unknown as Record<string, unknown>).reported_by === effectiveUserId ||
           (i as unknown as Record<string, unknown>).reported_by === userName)
       : allIncidents,
-    [isSupportWorker, allIncidents, assignedSet, effectiveUserId, userName],
+    [isAssignedOnly, allIncidents, assignedSet, effectiveUserId, userName, myRole],
   )
   const notifications = useMemo(() => {
     const base = (live ? liveNotifications : demoNotifications)
       .filter((n) => !n.organisation_id || n.organisation_id === currentOrg?.id)
-    if (!isSupportWorker) return base
+    if (!isAssignedOnly || hasCapability(myRole,'finance')) return base
     return base.filter((n) => !/funding|invoice|claim|payroll|billing|subscription|approval queue|access request|cover needed|uncovered/i
       .test(`${n.title} ${n.body ?? ''}`))
-  }, [live, liveNotifications, demoNotifications, isSupportWorker, currentOrg?.id])
-  const audit = isSupportWorker ? [] : [...previewAudit, ...(live ? liveAudit.filter((a) => !a.organisation_id || a.organisation_id === currentOrg?.id) : (mockAudit as AuditRow[]))]
+  }, [live, liveNotifications, demoNotifications, isAssignedOnly, currentOrg?.id, myRole])
+  const audit = (isAssignedOnly && !hasCapability(myRole,'quality')) ? [] : [...previewAudit, ...(live ? liveAudit.filter((a) => !a.organisation_id || a.organisation_id === currentOrg?.id) : (mockAudit as AuditRow[]))]
   const unread = notifications.filter((n) => !n.read_at).length
   const members: Member[] = useMemo(
-    () => isSupportWorker
+    () => isAssignedOnly && !hasCapability(myRole,'hr') && !hasCapability(myRole,'rostering')
       ? allMembers
           .filter((m) => m.user_id === effectiveUserId ||
             ['developer', 'org_admin', 'coordinator'].includes(m.role))
           .map((m) => m.user_id === effectiveUserId ? m
             : { ...m, email: '', credentials: '', hours: 0 })
       : allMembers,
-    [isSupportWorker, allMembers, effectiveUserId],
+    [isAssignedOnly, allMembers, effectiveUserId, myRole],
   )
   const workers: Worker[] = useMemo(
     () => members.map((m) => ({
@@ -402,13 +420,13 @@ export default function App() {
     })),
     [members],
   )
-  const invitations = isSupportWorker ? [] : allInvitations
+  const invitations = (isAdminRoleCheck(myRole) || hasCapability(myRole,'hr')) ? allInvitations : []
   const pendingInvitations = invitations.filter(
     (i) => i.status === 'pending' && new Date(i.expires_at) > new Date(),
   )
   const clocks = useMemo(
-    () => isSupportWorker ? allClocks.filter((c) => c.worker_id === effectiveUserId) : allClocks,
-    [isSupportWorker, allClocks, effectiveUserId],
+    () => isAssignedOnly && !hasCapability(myRole,'rostering') ? allClocks.filter((c) => c.worker_id === effectiveUserId) : allClocks,
+    [isAssignedOnly, allClocks, effectiveUserId, myRole],
   )
   const openClocks = clocks.filter((c) => !c.clock_out)
   const canInvite = !readOnlyPreview && ['developer', 'org_admin'].includes(myRole)
@@ -452,9 +470,9 @@ export default function App() {
   const billingAccess = subscriptionAccess(billing?.connected ? billingSubscription : null, new Date(), !!billing?.connected)
   const billingReadOnly = billingAccess.state === 'read_only'
   const safetyPages = ['my-shifts', 'incidents', 'IncidentDetail', 'first-aid-hub', 'medication-reference', 'dashboard']
-  const canWrite = !readOnlyPreview && ['developer', 'org_admin', 'coordinator'].includes(myRole) &&
+  const canWrite = !readOnlyPreview && !isReadOnlyRole(myRole) && ['developer','org_admin','coordinator','operations_manager','team_leader','sil_house_manager','case_manager','support_coordinator','specialist_support_coordinator','intake_officer','finance_officer','plan_manager','hr_officer','recruitment_officer','quality_compliance_officer','safeguarding_officer','incident_manager','clinical_lead','admin_officer','rostering_officer','trainer'].includes(myRole) &&
     (!billingReadOnly || safetyPages.includes(page))
-  const canWorkerWrite = !readOnlyPreview && isSupportWorker &&
+  const canWorkerWrite = !readOnlyPreview && isAssignedOnly && !isReadOnlyRole(myRole) &&
     (!billingReadOnly || safetyPages.includes(page))
   const isAdmin = ['developer', 'org_admin'].includes(myRole)
   const actualIsAdmin = ['developer', 'org_admin'].includes(actualRole)
@@ -2112,7 +2130,14 @@ export default function App() {
           'Message the coordinator if something changes at home.'],
       },
     }
-    const c = cfg[myRole] ?? cfg.support_worker
+    const c = cfg[myRole] ?? (myRoleDef ? {
+      eyebrow: myRoleDef.group, gradient: HEROES.default,
+      title: `${greeting}, ${firstName} — ${myRoleDef.label}`,
+      subtitle: `${myRoleDef.description} Scope: ${myRoleDef.scopeLabel}. You only see work assigned to you/your department.`,
+      stats: [{label:'Assigned participants',value:participants.length},{label:'Upcoming shifts',value:mine.length||upcomingShifts.length},{label:'Open incidents',value:openIncidents},{label:'Unread',value:unread}],
+      actions: myRoleDef.quickActions.filter(a=>roleCanOpenPage(myRole,a)).map(a=>({label:(pageById(a)?.label ?? CORE_PAGE_LABELS[a]?.label ?? a.replace(/-/g,' ')),icon:Sparkles,chip:'#dbeafe',act:()=>go(a)})),
+      focusTitle:'Your assigned work', focus:myRoleDef.focus,
+    } : cfg.support_worker)
     return (
       <div className="space-y-5">
         <Hero gradient={c.gradient} eyebrow={`${c.eyebrow} · ${currentOrg?.name ?? ''}${demo ? ' · DEMO' : ''}`}
@@ -2137,8 +2162,8 @@ export default function App() {
             ))}
           </div>
         </div>
-        <div className={`grid gap-5 ${['org_admin','coordinator','support_worker'].includes(myRole) ? 'lg:grid-cols-2' : ''}`}>
-          {['org_admin','coordinator','support_worker'].includes(myRole) && <div className="card p-5">
+        <div className="grid gap-5 lg:grid-cols-2">
+          {<div className="card p-5">
             <h2 className="font-extrabold text-lg">{c.focusTitle}</h2>
             <ul className="mt-3 space-y-2.5 text-sm">
               {c.focus.map((f, i) => <li key={i} className="flex gap-2.5">
@@ -2152,10 +2177,10 @@ export default function App() {
                   : ['participant', 'family'].includes(myRole) ? 'Upcoming supports'
                   : 'Upcoming shifts'}</h2>
               <button className="text-sm font-bold text-blue-600"
-                onClick={() => go(myRole === 'support_worker' ? 'my-shifts' : 'roster')}>View all</button>
+                onClick={() => go(roleCanOpenPage(myRole,'my-shifts') && isAssignedOnly ? 'my-shifts' : roleCanOpenPage(myRole,'roster') ? 'roster' : 'dashboard')}>View all</button>
             </div>
-            {(myRole === 'support_worker' ? mine : upcomingShifts).length
-              ? (myRole === 'support_worker' ? mine : upcomingShifts).slice(0, 4)
+            {(isAssignedOnly ? mine : upcomingShifts).length
+              ? (isAssignedOnly ? mine : upcomingShifts).slice(0, 4)
                   .map((s) => <ShiftRow key={s.id} s={s} />)
               : <p className="text-sm py-4" style={{ color: 'var(--muted)' }}>
                   Nothing upcoming yet — new supports appear here as soon as they are rostered.</p>}
@@ -2447,8 +2472,7 @@ export default function App() {
   function WorkersPage() {
     const filtered = members.filter((m) =>
       `${m.name} ${m.email} ${roleLabel(m.role)}`.toLowerCase().includes(wSearch.toLowerCase()))
-    const roleOptions = APP_ROLES.filter((r) => r !== 'developer' || myRole === 'developer')
-    return (
+        return (
       <div className="space-y-5">
         <Hero gradient={HEROES.training} eyebrow="People" title="Workers"
           subtitle="No open access: you invite people or approve their request, and you assign every role. Suspended members see nothing."
@@ -2488,8 +2512,7 @@ export default function App() {
                     <select className="input !w-auto ml-2" aria-label={`Role to assign to ${req.email}`}
                       value={assignRoles[req.id] ?? req.requested_role}
                       onChange={(e) => setAssignRoles((a) => ({ ...a, [req.id]: e.target.value }))}>
-                      {APP_ROLES.filter((r) => r !== 'developer' || myRole === 'developer')
-                        .map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
+<RoleOptions excludeDeveloper={myRole!=='developer'} />
                     </select></label>
                 )}
                 <button className="btn-primary" disabled={busy} onClick={() => decideRequest(req, true)}>Approve</button>
@@ -2498,7 +2521,7 @@ export default function App() {
             )) : <p className="text-sm py-3" style={{ color: 'var(--muted)' }}>No pending requests. Share an invite link, or give people your organisation code ({currentOrg?.slug}) to request access.</p>}
           </div>
         )}
-        {canWrite && <div className="flex flex-wrap gap-2"><button className="btn-primary" onClick={() => setShowWorkerIntake(true)}>Worker intake / onboarding</button></div>}
+        {(isAdmin||hasCapability(myRole,'hr')) && <div className="flex flex-wrap gap-2"><button className="btn-primary" onClick={() => setShowWorkerIntake(true)}>Worker intake / onboarding</button></div>}
         {!canInvite && (
           <p className="text-sm" style={{ color: 'var(--muted)' }}>
             Your role ({roleLabel(myRole)}) can view the team. Coordinators and admins send invites and manage roles.
@@ -2534,7 +2557,7 @@ export default function App() {
                     <div className="flex gap-2 mt-4">
                       <select className="input flex-1" aria-label={`Role for ${m.name}`} value={m.role}
                         onChange={(e) => changeMemberRole(m, e.target.value)}>
-                        {roleOptions.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
+                        <RoleOptions excludeDeveloper={myRole!=='developer'} />
                       </select>
                       <button className="btn-ghost" aria-label={`${m.status === 'suspended' ? 'Reactivate' : 'Suspend'} ${m.name}`}
                         onClick={() => setMemberStatus(m, m.status === 'suspended' ? 'active' : 'suspended')}>
@@ -3680,10 +3703,7 @@ export default function App() {
                     onChange={(e) => setReqOrgCode(e.target.value)} autoComplete="off" />
                 </Field>
                 <Field label="Role you are requesting">
-                  <select className="input" value={reqRole} onChange={(e) => setReqRole(e.target.value)}>
-                    {APP_ROLES.filter((r) => r !== 'developer').map((r) =>
-                      <option key={r} value={r}>{roleLabel(r)}</option>)}
-                  </select>
+                  <RolePicker value={reqRole} onChange={setReqRole} excludeDeveloper ariaLabel="Requested role" />
                 </Field>
                 <Field label="Message for the owner (optional)">
                   <input className="input" placeholder="Who you are / why you need access"
@@ -3739,56 +3759,9 @@ export default function App() {
     }
     // Direct navigation guard: a role cannot open a page outside its menu,
     // even via search, a saved link or the bottom nav.
-    const coreAllowed: Record<string, string[]> = {
-      dashboard: [...APP_ROLES], notifications: [...APP_ROLES],
-      'my-shifts': ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      roster: ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      participants: ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      workers: ['developer', 'org_admin', 'coordinator'],
-      incidents: ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      audit: ['developer', 'org_admin'],
-      organisations: ['developer', 'org_admin'],
-      'organisation-selector': ['developer', 'org_admin', 'coordinator'],
-      'organisation-profile': ['developer', 'org_admin', 'coordinator'],
-      'organisation-settings': ['developer', 'org_admin'], 'code-studio': ['developer', 'org_admin'],
-      hubs: ['developer', 'org_admin', 'coordinator'],
-      ai: ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      design: ['developer', 'org_admin'], api: ['developer', 'org_admin'],
-      'alerts-centre': ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      'family-portal': ['developer', 'org_admin', 'coordinator', 'participant', 'family'], 'voice-notes': ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      uploads: [...APP_ROLES], 'calendar-sync': [...APP_ROLES], 'security-centre': [...APP_ROLES],
-      'printable-reports': ['developer', 'org_admin', 'coordinator'],
-      'availability-swaps': ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      'mileage-expenses': ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      'onboarding-wizard': ['developer', 'org_admin'], 'customisation-studio': ['developer', 'org_admin'],
-      'access-matrix': ['developer', 'org_admin'], 'first-aid-hub': [...APP_ROLES],
-      'medication-reference': ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      'form-library': ['developer', 'org_admin', 'coordinator', 'support_worker'], 'ultimate-elite': ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      'roster-optimiser': ['developer', 'org_admin', 'coordinator'],
-      'claims-centre': ['developer', 'org_admin', 'coordinator'],
-      'payroll-centre': ['developer', 'org_admin', 'coordinator'],
-      'behaviour-centre': ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      emar: ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      crm: ['developer', 'org_admin', 'coordinator'],
-      recruitment: ['developer', 'org_admin', 'coordinator'],
-      quality: ['developer', 'org_admin', 'coordinator'],
-      offline: ['developer', 'org_admin', 'coordinator', 'support_worker'],
-      accessibility: [...APP_ROLES],
-      integrations: ['developer', 'org_admin'],
-      billing: ['developer', 'org_admin'], pricing: ['developer', 'org_admin'],
-    }
     const pageDef = pageById(page)
     const ownerOrgBypass = isPlatformOwner && (page === 'organisations' || page === 'OrganizationManagement')
-    const baseAllowed = ownerOrgBypass ? true
-      : coreAllowed[page]
-      ? coreAllowed[page].includes(myRole)
-      : pageDef ? roleAllowed(pageDef.roles, pageDef.id)
-      : ['ParticipantDetail', 'WorkerDetail', 'IncidentDetail'].includes(page)
-        ? ['developer', 'org_admin', 'coordinator', 'support_worker'].includes(myRole)
-        : true
-    const pageAllowed = isSupportWorker
-      ? baseAllowed && supportWorkerCanOpen(page)
-      : baseAllowed
+    const pageAllowed = ownerOrgBypass ? true : roleCanOpenPage(myRole, page)
     if (!pageAllowed) {
       return (
         <div className="space-y-5">
@@ -4391,18 +4364,9 @@ export default function App() {
 
   // Default-deny for participant/family: only pages explicitly shared with
   // them (plus their home/notifications/accessibility) are visible or openable.
-  const roleAllowed = (roles?: string[], id?: string) => {
-    // Platform owner can always reach Organisation Management (the sole
-    // creation place), even with zero memberships. No other page widens.
+  const roleAllowed = (_roles?: string[], id?: string) => {
     if (isPlatformOwner && id === 'OrganizationManagement') return true
-    if (isSupportWorker) {
-      return supportWorkerCanOpen(id ?? '') && (!roles || roles.includes(myRole))
-    }
-    if (['participant', 'family'].includes(myRole)) {
-      return !!roles?.includes(myRole) ||
-        ['Home', 'FamilyDashboard', 'NotificationsCenter', 'AccessibilityCentre'].includes(id ?? '')
-    }
-    return !roles || roles.includes(myRole)
+    return roleCanOpenPage(myRole, id ?? '')
   }
   const configHidden = (d: (typeof PAGES)[number]) => !safeMode
     && !['CodeStudio', 'OrganizationManagement'].includes(d.id)
@@ -4450,8 +4414,7 @@ export default function App() {
       ?? (['ParticipantDetail', 'WorkerDetail', 'IncidentDetail'].includes(page) ? pageById(page) : undefined)
   const showExpansion = !!expansionDef && !!currentOrg && myOrgs.length > 0
     && page !== 'Pricing' && page !== 'pricing' && page !== 'organisation-selector'
-    && !(isSupportWorker && ['Money & Funding', 'Administration', 'Developer Tools'].includes(expansionDef.group) && page !== 'mileage-expenses')
-    && !(['participant', 'family'].includes(myRole) && ['Money & Funding', 'Administration', 'Developer Tools'].includes(expansionDef.group))
+    && roleCanOpenPage(myRole, expansionDef.id)
   // Shared bespoke aliases (Home/Admin Dashboard → dashboard) highlight only
   // their first registry page, never two nav rows at once.
   const isActivePage = (d: (typeof PAGES)[number]) =>
@@ -4533,7 +4496,7 @@ export default function App() {
             <select value={demoRole} aria-label="Preview dashboard as role"
               onChange={(e) => { setDemoRole(e.target.value); localStorage.setItem('fs-demo-role', e.target.value); setPage('dashboard') }}
               className="mt-1.5 w-full rounded-xl px-3 py-2.5 text-sm font-semibold text-white border border-white/25 bg-white/15">
-              {APP_ROLES.map((r) => <option key={r} value={r} className="text-slate-900">{roleLabel(r)}</option>)}
+              {ROLE_GROUPS.map(g=><optgroup key={g} label={g} className="text-slate-900">{ROLE_CATALOGUE.filter(r=>r.group===g).map(r=><option key={r.id} value={r.id} className="text-slate-900">{r.label}</option>)}</optgroup>)}
             </select>
             <div className="text-[12px] text-white/70 mt-1.5">Each role gets a different dashboard and menu.</div>
             <button onClick={openLiveDream} className="mt-3 w-full rounded-xl px-3 py-2.5 text-sm font-bold bg-white/20 border border-white/30">
@@ -5053,10 +5016,7 @@ export default function App() {
                   aria-invalid={!!invError} onChange={(e) => setInvEmail(e.target.value)} />
               </Field>
               <Field label="Role">
-                <select className="input" value={invRole} onChange={(e) => setInvRole(e.target.value)}>
-                  {APP_ROLES.filter((r) => r !== 'developer' || myRole === 'developer')
-                    .map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
-                </select>
+                <RolePicker value={invRole} onChange={setInvRole} excludeDeveloper={myRole!=='developer'} ariaLabel="Invite role" />
               </Field>
               <ul className="text-sm space-y-1.5" style={{ color: 'var(--muted)' }}>
                 <li><b style={{ color: 'var(--text)' }}>Coordinator</b> — rosters shifts, manages participants, invites workers.</li>

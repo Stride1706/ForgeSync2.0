@@ -1,3 +1,4 @@
+import { ROLE_CATALOGUE } from './roles'
 // ForgeSync appearance — per-organisation colours, nav-group symbols and
 // logo, stored in organisation_settings.settings.appearance (merged on
 // save, never clobbering profile/customCode/layout/customisation keys).
@@ -30,15 +31,7 @@ export const fontStackFor = (id: string): string =>
 
 /** Roles that can carry their own accent colour. Keys match the app's
  *  role ids; unknown keys in stored data are kept only if well-formed. */
-export const ROLE_ACCENT_ROLES: { id: string; label: string }[] = [
-  { id: 'owner', label: 'Owner' },
-  { id: 'org_admin', label: 'Org Admin' },
-  { id: 'coordinator', label: 'Coordinator' },
-  { id: 'support_worker', label: 'Support Worker' },
-  { id: 'participant', label: 'Participant' },
-  { id: 'family', label: 'Family' },
-  { id: 'developer', label: 'Developer' },
-]
+export const ROLE_ACCENT_ROLES: { id: string; label: string }[] = ROLE_CATALOGUE.map(r=>({id:r.id,label:r.label}))
 
 export interface Wordmark {
   /** '' = use the organisation name */
